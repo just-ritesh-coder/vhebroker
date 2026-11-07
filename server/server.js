@@ -1,0 +1,100 @@
+require('dotenv').config();
+
+const express = require('express');
+const cors = require('cors');
+const helmet = require('helmet');
+const morgan = require('morgan');
+
+const { connectDB, closeDB } = require('./config/db');
+const healthRoutes = require('./routes/healthRoutes');
+const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
+
+const app = express();
+const PORT = process.env.PORT || 5000;
+
+// ── Security Headers ──
+app.use(helmet());
+
+// ── CORS Configuration (supports comma-separated origins) ──
+const allowedOrigins = (process.env.CORS_ORIGIN || '*')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // Allow requests with no origin (like mobile apps, curl, Postman)
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`CORS origin not allowed: ${origin}`));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  })
+);
+
+// ── Request Logging ──
+if (process.env.NODE_ENV !== 'test') {
+  app.use(morgan('dev'));
+}
+
+// ── Body Parsing ──
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
+// ── Root route ──
+app.get('/', (req, res) => {
+  res.json({
+    service: 'Veer Hanuman Express TBMS API',
+    version: '1.0.0',
+    documentation: '/api/v1/health',
+  });
+});
+
+// ── API Routes ──
+app.use('/api/v1', healthRoutes);
+
+// ── 404 & Centralized Error Handlers ──
+app.use(notFoundHandler);
+app.use(errorHandler);
+
+// ── Server Startup ──
+let server;
+
+const startServer = async () => {
+  // Connect to DB (or mark unconfigured gracefully)
+  await connectDB();
+
+  server = app.listen(PORT, () => {
+    console.log(`[TBMS Server] Backend server running on port ${PORT}`);
+    console.log(`[TBMS Server] Health check available at: http://localhost:${PORT}/api/v1/health`);
+  });
+};
+
+startServer();
+
+// ── Graceful Shutdown Handling ──
+const gracefulShutdown = async (signal) => {
+  console.log(`\n[TBMS Server] Received ${signal}. Initiating graceful shutdown...`);
+  if (server) {
+    server.close(async () => {
+      console.log('[TBMS Server] HTTP server closed.');
+      await closeDB();
+      console.log('[TBMS Server] Process terminated safely.');
+      process.exit(0);
+    });
+  } else {
+    await closeDB();
+    process.exit(0);
+  }
+};
+
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+
+module.exports = app;
+
