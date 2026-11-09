@@ -7,7 +7,9 @@ import {
   MapPin,
   Settings,
   TruckIcon,
+  LogOut,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 const NAV_ITEMS = [
   { to: '/',             icon: LayoutDashboard, label: 'Dashboard' },
@@ -21,6 +23,7 @@ const BOTTOM_NAV = [
 ];
 
 export default function Sidebar() {
+  const { admin, logout } = useAuth();
   return (
     <aside className="w-[230px] flex-shrink-0 bg-navy-950 flex flex-col h-full select-none">
       {/* Logo & Brand */}
@@ -84,14 +87,23 @@ export default function Sidebar() {
         ))}
 
         {/* Admin identifier */}
-        <div className="flex items-center gap-2.5 px-3 py-2.5 mt-2 rounded-lg bg-white/5">
-          <div className="w-7 h-7 rounded-full bg-navy-600 flex items-center justify-center flex-shrink-0">
-            <span className="text-white text-xs font-bold">V</span>
+        <div className="flex items-center justify-between px-3 py-2.5 mt-2 rounded-lg bg-white/5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-7 h-7 rounded-full bg-navy-600 flex items-center justify-center flex-shrink-0">
+              <span className="text-white text-xs font-bold">{(admin?.name || 'A').charAt(0).toUpperCase()}</span>
+            </div>
+            <div className="min-w-0">
+              <p className="text-white text-xs font-semibold truncate">{admin?.name || 'VHE Admin'}</p>
+              <p className="text-navy-400 text-[10px] truncate">{admin?.email || 'Control Panel'}</p>
+            </div>
           </div>
-          <div className="min-w-0">
-            <p className="text-white text-xs font-semibold truncate">VHE Admin</p>
-            <p className="text-navy-400 text-[10px] truncate">Control Panel</p>
-          </div>
+          <button
+            onClick={logout}
+            title="Sign out"
+            className="text-navy-400 hover:text-red-400 p-1 rounded transition-colors flex-shrink-0 ml-1"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
         </div>
       </div>
     </aside>

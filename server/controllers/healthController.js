@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const { getDBStatus } = require('../config/db');
 
 /**
@@ -6,6 +7,7 @@ const { getDBStatus } = require('../config/db');
  */
 const getHealth = (req, res) => {
   const dbStatus = getDBStatus();
+  const registeredModels = mongoose.modelNames();
 
   res.status(200).json({
     success: true,
@@ -16,8 +18,12 @@ const getHealth = (req, res) => {
       timestamp: new Date().toISOString(),
       uptime: `${Math.floor(process.uptime())}s`,
       database: {
-        status: dbStatus,
-        configured: dbStatus !== 'unconfigured',
+        status: dbStatus, // "connected" only when mongoose.connection.readyState === 1
+        configured: Boolean(process.env.MONGODB_URI && process.env.MONGODB_URI.trim()),
+      },
+      models: {
+        count: registeredModels.length,
+        registered: registeredModels,
       },
     },
   });
@@ -26,4 +32,3 @@ const getHealth = (req, res) => {
 module.exports = {
   getHealth,
 };
-

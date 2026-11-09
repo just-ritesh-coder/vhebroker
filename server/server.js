@@ -7,8 +7,19 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 
 const { connectDB, closeDB } = require('./config/db');
+require('./models'); // Register Mongoose models
 const healthRoutes = require('./routes/healthRoutes');
+const authRoutes = require('./routes/authRoutes');
+const brokerRoutes = require('./routes/brokerRoutes');
+const vehicleRoutes = require('./routes/vehicleRoutes');
+const routeRoutes = require('./routes/routeRoutes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
+
+// ── Startup Security Validation ──
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.trim().length < 32) {
+  console.error('[FATAL] JWT_SECRET is missing or shorter than 32 characters in environment variables. Server cannot start securely.');
+  process.exit(1);
+}
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -58,6 +69,10 @@ app.get('/', (req, res) => {
 
 // ── API Routes ──
 app.use('/api/v1', healthRoutes);
+app.use('/api/v1/auth', authRoutes);
+app.use('/api/v1/brokers', brokerRoutes);
+app.use('/api/v1/vehicles', vehicleRoutes);
+app.use('/api/v1/routes', routeRoutes);
 
 // ── 404 & Centralized Error Handlers ──
 app.use(notFoundHandler);
@@ -74,9 +89,12 @@ const startServer = async () => {
     console.log(`[TBMS Server] Backend server running on port ${PORT}`);
     console.log(`[TBMS Server] Health check available at: http://localhost:${PORT}/api/v1/health`);
   });
+  return server;
 };
 
-startServer();
+if (require.main === module) {
+  startServer();
+}
 
 // ── Graceful Shutdown Handling ──
 const gracefulShutdown = async (signal) => {

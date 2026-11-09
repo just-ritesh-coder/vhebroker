@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { Bell, Search, ChevronRight } from 'lucide-react';
+import { Bell, Search, ChevronRight, LogOut } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 
 const PAGE_META = {
   '/':             { title: 'Dashboard',            crumbs: ['Dashboard'] },
@@ -18,8 +19,10 @@ function formatDate() {
 
 export default function Header() {
   const { pathname } = useLocation();
+  const { admin, logout } = useAuth();
   const meta = PAGE_META[pathname] || { title: 'Veer Hanuman Express', crumbs: ['Dashboard'] };
   const [notifOpen, setNotifOpen] = useState(false);
+  const initial = (admin?.name || 'Admin').charAt(0).toUpperCase();
 
   return (
     <header className="h-14 flex-shrink-0 bg-white border-b border-slate-200 flex items-center px-6 gap-4">
@@ -96,12 +99,24 @@ export default function Header() {
           )}
         </div>
 
-        {/* Admin avatar */}
-        <div className="flex items-center gap-2 pl-3 border-l border-slate-200">
-          <div className="w-7 h-7 rounded-full bg-navy-600 flex items-center justify-center flex-shrink-0">
-            <span className="text-white text-xs font-bold">V</span>
+        {/* Admin avatar & logout */}
+        <div className="flex items-center gap-3 pl-3 border-l border-slate-200">
+          <div className="flex items-center gap-2">
+            <div className="w-7 h-7 rounded-full bg-navy-600 flex items-center justify-center flex-shrink-0">
+              <span className="text-white text-xs font-bold">{initial}</span>
+            </div>
+            <div className="hidden lg:block text-left">
+              <p className="text-xs font-semibold text-slate-800 leading-tight">{admin?.name || 'Admin'}</p>
+              <p className="text-[10px] text-slate-400 capitalize">{admin?.role || 'admin'}</p>
+            </div>
           </div>
-          <span className="text-sm font-medium text-slate-700 hidden lg:block">Admin</span>
+          <button
+            onClick={logout}
+            title="Logout"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
         </div>
       </div>
     </header>

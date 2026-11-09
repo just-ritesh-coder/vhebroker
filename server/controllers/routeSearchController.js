@@ -1,0 +1,206 @@
+const mongoose = require('mongoose');
+const { Broker, Vehicle } = require('../models');
+
+/**
+ * Escapes regex special characters
+ */
+const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * GET /api/v1/routes/search
+ * Match available fleet by route corridor (broker service capability),
+ * required quantity, weight capacity, vehicle type, and date.
+ */
+const searchRoutes = async (req, res, next) => {
+  try {
+    const rawFrom = req.query.from || req.query.from_city || '';
+    const rawTo = req.query.to || req.query.to_city || '';
+    const fromCity = typeof rawFrom === 'string' ? rawFrom.trim() : '';
+    const toCity = typeof rawTo === 'string' ? rawTo.trim() : '';
+
+    const reqQty = Math.max(1, parseInt(req.query.required_quantity || req.query.quantity, 10) || 1);
+    const minWeight = req.query.weight || req.query.minCapacity ? Number(req.query.weight || req.query.minCapacity) : null;
+    const vehicleType = req.query.vehicle_type || req.query.vehicleType;
+    const requiredDate = req.query.required_date || req.query.date;
+    const strictQuantity = req.query.strictQuantity === 'true';
+
+    // ── 1. Find Qualified Active Brokers by Route Corridors ──
+    const brokerQuery = {
+      isArchived: false,
+      status: 'active',
+    };
+
+    if (fromCity && toCity) {
+      brokerQuery.routes = {
+        $elemMatch: {
+          from: new RegExp(`^${escapeRegex(fromCity)}$`, 'i'),
+          to: new RegExp(`^${escapeRegex(toCity)}$`, 'i'),
+        },
+      };
+    } else if (fromCity) {
+      brokerQuery['routes.from'] = new RegExp(`^${escapeRegex(fromCity)}$`, 'i');
+    } else if (toCity) {
+      brokerQuery['routes.to'] = new RegExp(`^${escapeRegex(toCity)}$`, 'i');
+    }
+
+    const matchedBrokers = await Broker.find(brokerQuery)
+      .select('_id name companyName contactPerson mobile city state routes')
+      .lean();
+
+    if (matchedBrokers.length === 0) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          results: [],
+          totalMatched: 0,
+          criteria: {
+            fromCity: fromCity || null,
+            toCity: toCity || null,
+            requiredQuantity: reqQty,
+            minWeight: !isNaN(minWeight) ? minWeight : null,
+            vehicleType: vehicleType && vehicleType !== 'All' ? vehicleType : null,
+            requiredDate: requiredDate || null,
+          },
+        },
+      });
+    }
+
+    const brokerMap = new Map();
+    matchedBrokers.forEach((b) => brokerMap.set(String(b._id), b));
+    const matchedBrokerIds = Array.from(brokerMap.keys());
+
+    // ── 2. Find Available Vehicles for these Brokers ──
+    const vehicleQuery = {
+      broker: { $in: matchedBrokerIds },
+      isActive: true,
+      availableQuantity: strictQuantity ? { $gte: reqQty } : { $gt: 0 },
+    };
+
+    if (vehicleType && vehicleType !== 'All') {
+      vehicleQuery.vehicleType = new RegExp(`^${escapeRegex(vehicleType.trim())}$`, 'i');
+    }
+
+    if (minWeight !== null && !isNaN(minWeight) && minWeight > 0) {
+      vehicleQuery.capacityTons = { $gte: minWeight };
+    }
+
+    if (requiredDate) {
+      const parsedDate = new Date(requiredDate);
+      if (!isNaN(parsedDate.getTime())) {
+        vehicleQuery.$or = [
+          { availableDate: { $lte: parsedDate } },
+          { availableDate: null },
+        ];
+      }
+    }
+
+    const vehicles = await Vehicle.find(vehicleQuery)
+      .sort({ capacityTons: -1, availableQuantity: -1, createdAt: -1 })
+      .lean();
+
+    // ── 3. Score and Format Search Results ──
+    const formattedResults = vehicles.map((v) => {
+      const broker = brokerMap.get(String(v.broker));
+      const brokerRoutes = Array.isArray(broker?.routes) ? broker.routes : [];
+
+      // Find best matched route from broker's corridors
+      let matchedRoute = null;
+      let isExactRouteMatch = false;
+
+      if (fromCity && toCity) {
+        const found = brokerRoutes.find(
+          (r) =>
+            r.from.toLowerCase() === fromCity.toLowerCase() &&
+            r.to.toLowerCase() === toCity.toLowerCase()
+        );
+        if (found) {
+          matchedRoute = `${found.from} → ${found.to}`;
+          isExactRouteMatch = true;
+        }
+      } else if (fromCity) {
+        const found = brokerRoutes.find((r) => r.from.toLowerCase() === fromCity.toLowerCase());
+        if (found) {
+          matchedRoute = `${found.from} → ${found.to}`;
+          isExactRouteMatch = true;
+        }
+      } else if (toCity) {
+        const found = brokerRoutes.find((r) => r.to.toLowerCase() === toCity.toLowerCase());
+        if (found) {
+          matchedRoute = `${found.from} → ${found.to}`;
+          isExactRouteMatch = true;
+        }
+      }
+
+      if (!matchedRoute && brokerRoutes.length > 0) {
+        matchedRoute = `${brokerRoutes[0].from} → ${brokerRoutes[0].to}`;
+      }
+
+      const isExactTypeMatch =
+        !vehicleType ||
+        vehicleType === 'All' ||
+        v.vehicleType.toLowerCase() === vehicleType.toLowerCase();
+
+      const isQuantitySufficient = v.availableQuantity >= reqQty;
+      const isExactMatch = isExactRouteMatch && isExactTypeMatch && isQuantitySufficient;
+
+      return {
+        id: v._id,
+        _id: v._id,
+        broker_id: broker?._id,
+        company_name: broker?.companyName || '',
+        contact_person: broker?.contactPerson || broker?.name || '',
+        broker_mobile: broker?.mobile || '',
+        broker_city: broker?.city || '',
+        broker_state: broker?.state || '',
+        broker_routes: brokerRoutes,
+        matched_route: matchedRoute || 'General Service',
+        from_location: fromCity || (brokerRoutes[0]?.from || ''),
+        to_location: toCity || (brokerRoutes[0]?.to || ''),
+        vehicle_type: v.vehicleType,
+        weight_capacity: v.capacityTons,
+        quantity: v.totalQuantity,
+        available_quantity: v.availableQuantity,
+        available_date: v.availableDate || null,
+        notes: v.notes || '',
+        status: v.availabilityStatus || 'Available',
+        // Match quality indicators
+        isExactMatch,
+        isExactRouteMatch,
+        isExactTypeMatch,
+        isQuantitySufficient,
+        required_quantity: reqQty,
+      };
+    });
+
+    // Sort: Exact matches first, then sufficient quantity, then available quantity descending
+    formattedResults.sort((a, b) => {
+      if (a.isExactMatch !== b.isExactMatch) return a.isExactMatch ? -1 : 1;
+      if (a.isExactRouteMatch !== b.isExactRouteMatch) return a.isExactRouteMatch ? -1 : 1;
+      if (a.isQuantitySufficient !== b.isQuantitySufficient) return a.isQuantitySufficient ? -1 : 1;
+      return b.available_quantity - a.available_quantity;
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        results: formattedResults,
+        totalMatched: formattedResults.length,
+        criteria: {
+          fromCity: fromCity || null,
+          toCity: toCity || null,
+          requiredQuantity: reqQty,
+          minWeight: !isNaN(minWeight) ? minWeight : null,
+          vehicleType: vehicleType && vehicleType !== 'All' ? vehicleType : null,
+          requiredDate: requiredDate || null,
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+module.exports = {
+  searchRoutes,
+};
+

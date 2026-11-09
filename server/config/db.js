@@ -46,18 +46,12 @@ const connectDB = async () => {
  * Returns human-readable status for health checks
  */
 const getDBStatus = () => {
-  const states = {
-    0: 'disconnected',
-    1: 'connected',
-    2: 'connecting',
-    3: 'disconnecting',
-  };
-
   if (!process.env.MONGODB_URI || process.env.MONGODB_URI.trim() === '') {
     return 'unconfigured';
   }
 
-  return states[mongoose.connection.readyState] || connectionStatus;
+  // Returns "connected" ONLY when readyState is truly connected (1)
+  return mongoose.connection.readyState === 1 ? 'connected' : 'disconnected';
 };
 
 /**
