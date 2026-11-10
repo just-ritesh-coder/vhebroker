@@ -31,6 +31,7 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 700,
     title: 'Veer Hanuman Express TBMS',
+    icon: path.join(__dirname, '../build/icon.ico'),
     backgroundColor: '#0f172a',
     show: false,
     webPreferences: {

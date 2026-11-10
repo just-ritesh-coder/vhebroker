@@ -37,7 +37,7 @@
     "appId": "com.jhaprojects.vhebroker",
     "productName": "Veer Hanuman Express TBMS",
     "copyright": "Copyright © 2026 Veer Hanuman Express",
-    "icon": "build/icon.png",
+    "icon": "build/icon.ico",
     "asar": true,
     "directories": {
       "output": "dist-electron",
@@ -56,6 +56,7 @@
       "!**/*.log"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -64,7 +65,6 @@
           ]
         }
       ],
-      "icon": "build/icon.ico",
       "requestedExecutionLevel": "asInvoker"
     },
     "nsis": {
