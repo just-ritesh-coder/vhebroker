@@ -144,6 +144,31 @@ const startServer = async () => {
   server = app.listen(PORT, () => {
     console.log(`[TBMS Server] Backend server running on port ${PORT}`);
     console.log(`[TBMS Server] Health check available at: http://localhost:${PORT}/api/v1/health`);
+
+    // ── Render Free Tier Keep-Alive Self-Ping (Every 14m) ──
+    const renderUrl = process.env.RENDER_EXTERNAL_URL;
+    if (renderUrl) {
+      const pingUrl = `${renderUrl.replace(/\/+$/, '')}/api/v1/health`;
+      const FOURTEEN_MINUTES = 14 * 60 * 1000;
+      const client = pingUrl.startsWith('https') ? require('https') : require('http');
+
+      console.log(`[TBMS Keep-Alive] Self-ping active for ${pingUrl} every 14 minutes.`);
+
+      const pingTimer = setInterval(() => {
+        try {
+          const req = client.get(pingUrl, (res) => {
+            res.resume(); // Drain stream to prevent memory leak
+          });
+          req.on('error', (err) => {
+            console.warn(`[TBMS Keep-Alive] Ping warning: ${err.message}`);
+          });
+        } catch (err) {
+          console.warn(`[TBMS Keep-Alive] Execution warning: ${err.message}`);
+        }
+      }, FOURTEEN_MINUTES);
+
+      if (pingTimer.unref) pingTimer.unref();
+    }
   });
   return server;
 };
