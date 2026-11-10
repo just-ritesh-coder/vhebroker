@@ -9,6 +9,7 @@ const ALLOWED_VEHICLE_FIELDS = [
   'weight_capacity',
   'totalQuantity',
   'availableQuantity',
+  'available_quantity',
   'quantity',
   'routes',
   'from_location',
@@ -115,8 +116,9 @@ function validateVehicleInput(body, isUpdate = false) {
   }
 
   // Available Quantity (default = totalQuantity if create)
-  if (body.availableQuantity !== undefined) {
-    const availNum = Number(body.availableQuantity);
+  const rawAvail = body.availableQuantity !== undefined ? body.availableQuantity : body.available_quantity;
+  if (rawAvail !== undefined) {
+    const availNum = Number(rawAvail);
     if (!Number.isInteger(availNum) || availNum < 0) {
       errors.availableQuantity = 'Available quantity must be an integer >= 0';
     } else {
@@ -171,8 +173,21 @@ function validateVehicleInput(body, isUpdate = false) {
   if (rawDate !== undefined) {
     if (!rawDate) {
       sanitized.availableDate = null;
+    } else if (rawDate instanceof Date) {
+      if (isNaN(rawDate.getTime())) {
+        errors.availableDate = 'Invalid date format';
+      } else {
+        sanitized.availableDate = rawDate;
+      }
     } else {
-      const parsed = new Date(rawDate);
+      let parsed = new Date(rawDate);
+      if (isNaN(parsed.getTime()) && typeof rawDate === 'string') {
+        const dmy = rawDate.trim().match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+        if (dmy) {
+          const [, d, m, y] = dmy;
+          parsed = new Date(`${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`);
+        }
+      }
       if (isNaN(parsed.getTime())) {
         errors.availableDate = 'Invalid date format';
       } else {
@@ -190,7 +205,8 @@ function validateVehicleInput(body, isUpdate = false) {
   if (body.isActive !== undefined) {
     sanitized.isActive = Boolean(body.isActive);
   } else if (body.status !== undefined) {
-    sanitized.isActive = String(body.status).toLowerCase() === 'available';
+    const s = String(body.status).toLowerCase();
+    sanitized.isActive = s === 'available' || s === 'active';
   }
 
   return {

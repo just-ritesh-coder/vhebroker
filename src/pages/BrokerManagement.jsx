@@ -1,4 +1,5 @@
 import React, { useState, useContext, useMemo, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Plus, Eye, Pencil, Users, Truck, MapPin, MessageCircle,
   Weight, ChevronDown, ChevronUp, Power, AlertTriangle,
@@ -45,6 +46,33 @@ function formatDate(d) {
   return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+function normalizeDateToIso(dateStr) {
+  if (!dateStr || typeof dateStr !== 'string') return dateStr || null;
+  const trimmed = dateStr.trim();
+  const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  return trimmed;
+}
+
+function formatApiErrorMessage(err, fallback = 'Validation failed') {
+  const details = err.data?.error?.details;
+  if (details && typeof details === 'object' && Object.keys(details).length > 0) {
+    return Object.entries(details)
+      .map(([k, v]) => {
+        const fieldName = k
+          .replace(/([A-Z])/g, ' $1')
+          .replace(/_/g, ' ')
+          .replace(/^./, (s) => s.toUpperCase())
+          .trim();
+        return `${fieldName}: ${v}`;
+      })
+      .join('; ');
+  }
+  return err.data?.error?.message || err.message || fallback;
+}
+
 export default function BrokerManagement() {
   const showToast = useContext(ToastContext);
 
@@ -64,8 +92,10 @@ export default function BrokerManagement() {
   const [statsLoading, setStatsLoading] = useState(true);
 
   // ── Search & Filter States (Debounced 300ms for search) ──
-  const [search, setSearch] = useState('');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [searchParams] = useSearchParams();
+  const initialQuery = searchParams.get('q') || '';
+  const [search, setSearch] = useState(initialQuery);
+  const [debouncedSearch, setDebouncedSearch] = useState(initialQuery);
   const [filterCity, setFilterCity] = useState('All');
   const [filterState, setFilterState] = useState('All');
   const [filterVehicleType, setFilterVehicleType] = useState('All');
@@ -100,6 +130,16 @@ export default function BrokerManagement() {
     }, 300);
     return () => clearTimeout(handler);
   }, [search]);
+
+  // ── Sync Quick Search URL Query Parameter ──
+  useEffect(() => {
+    const q = searchParams.get('q');
+    if (q !== null && q !== search) {
+      setSearch(q);
+      setDebouncedSearch(q);
+      setPage(1);
+    }
+  }, [searchParams]);
 
   // ── Fetch Broker Stats ──
   const fetchStats = async () => {
@@ -434,11 +474,11 @@ export default function BrokerManagement() {
       const brokerId = selected.id || selected._id;
       await vehicleService.create({
         broker: brokerId,
-        vehicle_type: vehicleForm.vehicle_type,
-        weight_capacity: capNum,
-        quantity: qtyNum,
-        available_quantity: availNum,
-        available_date: vehicleForm.available_date || null,
+        vehicleType: vehicleForm.vehicle_type,
+        capacityTons: capNum,
+        totalQuantity: qtyNum,
+        availableQuantity: availNum,
+        availableDate: normalizeDateToIso(vehicleForm.available_date),
         notes: vehicleForm.notes?.trim() || '',
         isActive: vehicleForm.isActive,
       });
@@ -456,7 +496,7 @@ export default function BrokerManagement() {
       if (err.data?.error?.details && typeof err.data.error.details === 'object') {
         setVehicleErrors(err.data.error.details);
       }
-      showToast(err.message || 'Failed to save vehicle entry', 'error');
+      showToast(formatApiErrorMessage(err, 'Failed to save vehicle entry'), 'error');
     } finally {
       setSubmitting(false);
     }
@@ -926,6 +966,13 @@ export default function BrokerManagement() {
               <p className="text-sm text-navy-900 font-bold">{selected.company_name || selected.companyName} ({selected.contact_person || selected.contactPerson || selected.name}) • {selected.mobile}</p>
             </div>
 
+            {(vehicleErrors.unknownFields || vehicleErrors.body || vehicleErrors.broker) && (
+              <div className="col-span-2 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 flex-shrink-0 text-red-500" />
+                <span>{vehicleErrors.unknownFields || vehicleErrors.body || vehicleErrors.broker}</span>
+              </div>
+            )}
+
             <FormSelect
               id="v_type"
               label="Vehicle Type"
@@ -1004,6 +1051,7 @@ export default function BrokerManagement() {
               value={vehicleForm.notes}
               onChange={(e) => setVehicleForm((f) => ({ ...f, notes: e.target.value }))}
               placeholder="GPS enabled, container details, etc."
+              error={vehicleErrors.notes}
               className="col-span-2"
             />
           </div>
@@ -1280,7 +1328,7 @@ function BrokerForm({ form, setField, errors, stateOptions }) {
 
   return (
     <div className="p-6 grid grid-cols-2 gap-4">
-      <FormInput id="company_name" label="Company / Transporter Name" required value={form.company_name} onChange={(e) => setField('company_name', e.target.value)} error={errors.company_name || errors.companyName} placeholder="e.g. Shree Ram Roadways" className="col-span-2" />
+      <FormInput id="company_name" label="Company / Transporter Name" required value={form.company_name} onChange={(e) => setField('company_name', e.target.value)} error={errors.company_name || errors.companyName} placeholder="e.g. ABC Transport Co." className="col-span-2" />
       <FormInput id="contact_person" label="Contact Person" required value={form.contact_person} onChange={(e) => setField('contact_person', e.target.value)} error={errors.contact_person || errors.contactPerson} placeholder="Full name" />
       <FormInput id="mobile" label="Mobile Number" required type="tel" maxLength={10} value={form.mobile} onChange={(e) => setField('mobile', e.target.value)} error={errors.mobile} placeholder="10-digit mobile number" />
       <FormInput id="alt_mobile" label="Alternate Mobile" type="tel" maxLength={10} value={form.alt_mobile || ''} onChange={(e) => setField('alt_mobile', e.target.value)} error={errors.alt_mobile || errors.alternateMobile} placeholder="Optional 10-digit mobile" />

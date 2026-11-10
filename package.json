@@ -1,21 +1,21 @@
 {
   "name": "transport-broker-desktop",
-  "version": "1.0.0",
-  "description": "Transport Broker Management System – Demo Version",
+  "version": "1.0.1",
+  "description": "Veer Hanuman Express — Transport Broker Management System",
   "main": "electron/main.js",
-  "author": "TBMS",
+  "author": "Veer Hanuman Express",
   "private": true,
   "scripts": {
     "dev": "concurrently \"npm run dev:vite\" \"npm run dev:electron\"",
     "dev:vite": "vite",
     "dev:electron": "wait-on http://localhost:5173 && cross-env NODE_ENV=development electron .",
     "build": "vite build",
-    "build:electron": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win",
-    "build:zip": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win --config.win.target=zip",
+    "dist": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win --publish never",
+    "release": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win --publish always",
     "preview": "vite preview"
   },
   "dependencies": {
-    "sql.js": "^1.12.0",
+    "electron-updater": "^6.8.11",
     "lucide-react": "^0.469.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -34,14 +34,11 @@
     "wait-on": "^8.0.1"
   },
   "build": {
-    "appId": "com.tbms.desktop",
-    "productName": "TBMS",
-    "copyright": "Transport Broker Management System – Demo Version",
+    "appId": "com.jhaprojects.vhebroker",
+    "productName": "Veer Hanuman Express TBMS",
+    "copyright": "Copyright © 2026 Veer Hanuman Express",
     "icon": "build/icon.png",
     "asar": true,
-    "asarUnpack": [
-      "node_modules/sql.js/**/*"
-    ],
     "directories": {
       "output": "dist-electron",
       "buildResources": "build"
@@ -49,25 +46,26 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
-      "node_modules/**/*",
-      "!node_modules/.cache/**/*",
-      "!node_modules/**/*.map",
-      "!node_modules/**/test/**/*",
-      "!node_modules/**/tests/**/*",
-      "!node_modules/**/*.md",
-      "!**/.git/**/*"
+      "package.json",
+      "!server/**/*",
+      "!**/*.env*",
+      "!backups/**/*",
+      "!server/backups/**/*",
+      "!scripts/**/*",
+      "!server/scripts/**/*",
+      "!**/*.log"
     ],
     "win": {
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "icon": "build/icon.ico",
-      "requestedExecutionLevel": "asInvoker",
-      "sign": null,
-      "signingHashAlgorithms": null
+      "requestedExecutionLevel": "asInvoker"
     },
     "nsis": {
       "oneClick": false,
@@ -78,8 +76,12 @@
       "installerHeaderIcon": "build/icon.ico",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "TBMS"
+      "shortcutName": "Veer Hanuman Express TBMS"
     },
-    "publish": null
+    "publish": {
+      "provider": "github",
+      "owner": "just-ritesh-coder",
+      "repo": "vhebroker-releases"
+    }
   }
 }

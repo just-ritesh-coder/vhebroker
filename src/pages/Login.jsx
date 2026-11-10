@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Truck, Lock, Mail, Eye, EyeOff, AlertCircle, Loader2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -9,6 +9,13 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [appVersion, setAppVersion] = useState('1.0.0');
+
+  useEffect(() => {
+    if (window.appInfo?.getVersion) {
+      window.appInfo.getVersion().then((v) => { if (v) setAppVersion(v); }).catch(() => {});
+    }
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -144,7 +151,7 @@ export default function Login() {
 
         {/* Footer info */}
         <p className="text-center text-xs text-slate-500 mt-6">
-          Veer Hanuman Express TBMS &bull; Desktop Control Platform
+          Veer Hanuman Express TBMS v{appVersion} &bull; Desktop Control Platform
         </p>
       </div>
     </div>

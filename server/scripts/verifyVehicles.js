@@ -155,6 +155,41 @@ async function runVehicleVerification() {
       console.log('[FAIL] Create vehicle failed:', createRes.data);
     }
 
+    // ── 1b. Create vehicle using frontend form payload shape (date as YYYY-MM-DD, empty notes, no routes) ──
+    const formShapeRes = await request(
+      port,
+      'POST',
+      '/api/v1/vehicles',
+      {
+        broker: activeBroker._id.toString(),
+        vehicleType: 'Trailer',
+        capacityTons: 15,
+        totalQuantity: 5,
+        availableQuantity: 5,
+        availableDate: '2026-11-10',
+        notes: '',
+        isActive: true,
+      },
+      token
+    );
+
+    if (
+      formShapeRes.status === 201 &&
+      formShapeRes.data.success === true &&
+      formShapeRes.data.data?.id &&
+      formShapeRes.data.data.capacityTons === 15 &&
+      formShapeRes.data.data.totalQuantity === 5 &&
+      formShapeRes.data.data.availableQuantity === 5 &&
+      formShapeRes.data.data.availabilityStatus === 'Available' &&
+      Array.isArray(formShapeRes.data.data.routes) &&
+      formShapeRes.data.data.routes.length === 0
+    ) {
+      createdVehicleIds.push(formShapeRes.data.data.id);
+      console.log('[PASS] Create vehicle with frontend form payload shape (date as YYYY-MM-DD, empty notes, no routes)');
+    } else {
+      console.log('[FAIL] Create vehicle with frontend form payload shape failed:', formShapeRes.data);
+    }
+
     // ── 2. Unknown fields 400 ──
     const unknownFieldRes = await request(
       port,

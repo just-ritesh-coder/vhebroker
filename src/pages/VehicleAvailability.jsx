@@ -61,6 +61,33 @@ function formatDate(d) {
   return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
+function normalizeDateToIso(dateStr) {
+  if (!dateStr || typeof dateStr !== 'string') return dateStr || null;
+  const trimmed = dateStr.trim();
+  const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  return trimmed;
+}
+
+function formatApiErrorMessage(err, fallback = 'Validation failed') {
+  const details = err.data?.error?.details;
+  if (details && typeof details === 'object' && Object.keys(details).length > 0) {
+    return Object.entries(details)
+      .map(([k, v]) => {
+        const fieldName = k
+          .replace(/([A-Z])/g, ' $1')
+          .replace(/_/g, ' ')
+          .replace(/^./, (s) => s.toUpperCase())
+          .trim();
+        return `${fieldName}: ${v}`;
+      })
+      .join('; ');
+  }
+  return err.data?.error?.message || err.message || fallback;
+}
+
 export default function VehicleAvailability() {
   const showToast = useContext(ToastContext);
 
@@ -280,11 +307,11 @@ export default function VehicleAvailability() {
     try {
       await vehicleService.create({
         broker: form.broker_id,
-        vehicle_type: form.vehicle_type,
-        weight_capacity: Number(form.weight_capacity),
-        quantity: Number(form.quantity),
-        available_quantity: Number(form.available_quantity),
-        available_date: form.available_date || null,
+        vehicleType: form.vehicle_type,
+        capacityTons: Number(form.weight_capacity),
+        totalQuantity: Number(form.quantity),
+        availableQuantity: Number(form.available_quantity),
+        availableDate: normalizeDateToIso(form.available_date),
         notes: form.notes?.trim() || '',
         isActive: form.isActive,
       });
@@ -295,7 +322,7 @@ export default function VehicleAvailability() {
       if (err.data?.error?.details && typeof err.data.error.details === 'object') {
         setErrors(err.data.error.details);
       }
-      showToast(err.message || 'Failed to add vehicle entry', 'error');
+      showToast(formatApiErrorMessage(err, 'Failed to add vehicle entry'), 'error');
     } finally {
       setSubmitting(false);
     }
@@ -308,11 +335,11 @@ export default function VehicleAvailability() {
     setSubmitting(true);
     try {
       const updated = await vehicleService.update(selected.id || selected._id, {
-        vehicle_type: form.vehicle_type,
-        weight_capacity: Number(form.weight_capacity),
-        quantity: Number(form.quantity),
-        available_quantity: Number(form.available_quantity),
-        available_date: form.available_date || null,
+        vehicleType: form.vehicle_type,
+        capacityTons: Number(form.weight_capacity),
+        totalQuantity: Number(form.quantity),
+        availableQuantity: Number(form.available_quantity),
+        availableDate: normalizeDateToIso(form.available_date),
         notes: form.notes?.trim() || '',
         isActive: form.isActive,
       });
@@ -328,7 +355,7 @@ export default function VehicleAvailability() {
       if (err.data?.error?.details && typeof err.data.error.details === 'object') {
         setErrors(err.data.error.details);
       }
-      showToast(err.message || 'Failed to update vehicle', 'error');
+      showToast(formatApiErrorMessage(err, 'Failed to update vehicle'), 'error');
     } finally {
       setSubmitting(false);
     }
@@ -825,6 +852,13 @@ function VehicleForm({
 }) {
   return (
     <div className="p-6 grid grid-cols-2 gap-4">
+      {(errors.unknownFields || errors.body) && (
+        <div className="col-span-2 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-xs flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0 text-red-500" />
+          <span>{errors.unknownFields || errors.body}</span>
+        </div>
+      )}
+
       {/* Broker Selection (disabled on Edit) */}
       <div className="col-span-2">
         <FormSelect
@@ -953,6 +987,7 @@ function VehicleForm({
         value={form.notes || ''}
         onChange={(e) => setField('notes', e.target.value)}
         placeholder="Body specifications (e.g. 32ft MXL, container high bed), GPS status, driver details..."
+        error={errors.notes}
         className="col-span-2"
         rows={2}
       />
