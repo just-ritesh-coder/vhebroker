@@ -10,11 +10,11 @@ import { PrimaryButton, SecondaryButton } from '../components/Buttons';
 import { FormInput, FormSelect } from '../components/FormFields';
 import EmptyState from '../components/EmptyState';
 import Modal from '../components/Modal';
+import CityAutocomplete from '../components/CityAutocomplete';
 import { ToastContext } from '../layouts/AppLayout';
 import { routeService } from '../services/routeService';
-import { VEHICLE_TYPES, INDIAN_CITIES } from '../data/sampleData';
+import { VEHICLE_TYPES } from '../data/sampleData';
 
-const CITY_OPTIONS = INDIAN_CITIES.map((c) => ({ value: c, label: c }));
 const TYPE_OPTIONS = [
   { value: 'All', label: 'All Types' },
   ...VEHICLE_TYPES.map((t) => ({ value: t, label: t })),
@@ -152,21 +152,19 @@ export default function RouteSearch() {
       {/* Search Form Card (With Required Quantity integration) */}
       <div className="card p-6 mb-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-5">
-          <FormSelect
+          <CityAutocomplete
             id="from_city"
             label="From City (Origin)"
             value={filters.from_city}
-            onChange={(e) => setFilter('from_city', e.target.value)}
-            options={CITY_OPTIONS}
-            placeholder="— Any origin —"
+            onChange={(val) => setFilter('from_city', val)}
+            placeholder="Search city, state, or hub..."
           />
-          <FormSelect
+          <CityAutocomplete
             id="to_city"
             label="To City (Destination)"
             value={filters.to_city}
-            onChange={(e) => setFilter('to_city', e.target.value)}
-            options={CITY_OPTIONS}
-            placeholder="— Any destination —"
+            onChange={(val) => setFilter('to_city', val)}
+            placeholder="Search city, state, or hub..."
           />
           <FormInput
             id="required_quantity"
@@ -313,8 +311,14 @@ export default function RouteSearch() {
                             </strong>{' '}
                             of <span className="font-semibold">{v.quantity}</span> avail
                           </span>
-                          <span className="text-[10px] text-slate-400">
-                            Req: <strong>{reqQty}</strong> truck{reqQty > 1 ? 's' : ''}
+                          <span className="text-[10px] font-medium">
+                            {v.perRouteSummary?.sufficiencyStatus ? (
+                              <span className={v.perRouteSummary.sufficiencyStatus === 'Available' ? 'text-emerald-600' : 'text-amber-600 font-semibold'}>
+                                {v.perRouteSummary.sufficiencyStatus}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">Req: <strong>{reqQty}</strong> truck{reqQty > 1 ? 's' : ''}</span>
+                            )}
                           </span>
                         </div>
                       </td>

@@ -610,6 +610,79 @@ async function runBrokerVerification() {
       console.log('[FAIL] Unauthenticated routes check failed');
     }
 
+    // ── 19. Phase 7C: Broker Route Update reconciles vehicle routes & returns warnings ──
+    const reconMobile = `98${Math.floor(10000000 + Math.random() * 90000000)}`;
+    const reconBrokerRes = await request(
+      port,
+      'POST',
+      '/api/v1/brokers',
+      {
+        company_name: 'TEST Route Reconciliation Transport',
+        contact_person: 'TEST Manager',
+        mobile: reconMobile,
+        city: 'Delhi',
+        state: 'Delhi',
+        routes: [
+          { from: 'Delhi', to: 'Mumbai' },
+          { from: 'Delhi', to: 'Jaipur' },
+        ],
+      },
+      token
+    );
+    const reconBrokerId = reconBrokerRes.data?.data?.id;
+    if (reconBrokerId) createdBrokerIds.push(reconBrokerId);
+
+    // Create a vehicle with servesAllRoutes: false serving only Delhi -> Mumbai
+    const reconVehRes = await request(
+      port,
+      'POST',
+      '/api/v1/vehicles',
+      {
+        broker: reconBrokerId,
+        vehicleType: 'TEST-ReconTruck',
+        capacityTons: 20,
+        totalQuantity: 2,
+        availableQuantity: 2,
+        servesAllRoutes: false,
+        routes: [{ from: 'Delhi', to: 'Mumbai' }],
+      },
+      token
+    );
+    const reconVehId = reconVehRes.data?.data?.id;
+    if (reconVehId) createdVehicleIds.push(reconVehId);
+
+    // Update broker routes to remove Delhi -> Mumbai, leaving only Delhi -> Jaipur
+    const updateBrokerRoutesRes = await request(
+      port,
+      'PUT',
+      `/api/v1/brokers/${reconBrokerId}`,
+      {
+        routes: [{ from: 'Delhi', to: 'Jaipur' }],
+      },
+      token
+    );
+
+    // Check affected vehicle in DB
+    const affectedVeh = await Vehicle.findById(reconVehId);
+    const hasWarnings = Array.isArray(updateBrokerRoutesRes.data?.warnings) && updateBrokerRoutesRes.data.warnings.length > 0;
+
+    if (
+      updateBrokerRoutesRes.status === 200 &&
+      hasWarnings &&
+      affectedVeh &&
+      affectedVeh.servesAllRoutes === false &&
+      affectedVeh.routes.length === 0
+    ) {
+      console.log('[PASS] Broker route removal pulls route from specific vehicles, leaves servesAllRoutes=false with empty list, and returns warnings');
+    } else {
+      console.log('[FAIL] Broker route removal reconciliation failed:', {
+        status: updateBrokerRoutesRes.status,
+        warnings: updateBrokerRoutesRes.data?.warnings,
+        affectedVehRoutes: affectedVeh?.routes,
+        servesAllRoutes: affectedVeh?.servesAllRoutes,
+      });
+    }
+
   } catch (err) {
     console.error('[FAIL] Error during broker verification:', err);
     process.exitCode = 1;

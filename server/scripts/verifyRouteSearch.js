@@ -276,6 +276,143 @@ async function runRouteSearchVerification() {
       console.log('[FAIL] Unauthenticated route search check failed:', unauthSearch.status);
     }
 
+    // ── Test 6: Phase 7C: 3 Routes & 3 Vehicles (All / Two / One), Sufficiency & Direction Strictness ──
+    const mobileTriple = `97${Math.floor(10000000 + Math.random() * 90000000)}`;
+    const bTriple = await Broker.create({
+      name: 'TEST Triple Corridor Logistics',
+      companyName: 'TEST Triple Corridor Logistics',
+      mobile: mobileTriple,
+      status: 'active',
+      routes: [
+        { from: 'Delhi', to: 'Mumbai' },
+        { from: 'Delhi', to: 'Jaipur' },
+        { from: 'Mumbai', to: 'Goa' },
+      ],
+      isArchived: false,
+    });
+    createdBrokerIds.push(bTriple._id);
+
+    // vAll: serves all 3 routes (4 avail)
+    const vAll = await Vehicle.create({
+      broker: bTriple._id,
+      vehicleType: 'Container',
+      capacityTons: 20,
+      totalQuantity: 4,
+      availableQuantity: 4,
+      servesAllRoutes: true,
+      isActive: true,
+    });
+    createdVehicleIds.push(vAll._id);
+
+    // vTwo: serves only Delhi->Mumbai & Delhi->Jaipur (3 avail)
+    const vTwo = await Vehicle.create({
+      broker: bTriple._id,
+      vehicleType: 'Open Body',
+      capacityTons: 20,
+      totalQuantity: 3,
+      availableQuantity: 3,
+      servesAllRoutes: false,
+      routes: [
+        { from: 'Delhi', to: 'Mumbai' },
+        { from: 'Delhi', to: 'Jaipur' },
+      ],
+      isActive: true,
+    });
+    createdVehicleIds.push(vTwo._id);
+
+    // vOne: serves only Mumbai->Goa (2 avail)
+    const vOne = await Vehicle.create({
+      broker: bTriple._id,
+      vehicleType: 'Trailer',
+      capacityTons: 20,
+      totalQuantity: 2,
+      availableQuantity: 2,
+      servesAllRoutes: false,
+      routes: [{ from: 'Mumbai', to: 'Goa' }],
+      isActive: true,
+    });
+    createdVehicleIds.push(vOne._id);
+
+    // 6A: Search Delhi -> Mumbai with required_quantity=5
+    const resR1 = await request(
+      port,
+      'GET',
+      '/api/v1/routes/search?from=Delhi&to=Mumbai&required_quantity=5',
+      null,
+      token
+    );
+    const r1Vehicles = (resR1.data?.data?.results || []).filter(
+      (r) => String(r.brokerSummary?.id || r.broker_id) === String(bTriple._id)
+    );
+    const r1HasAll = r1Vehicles.some((r) => String(r.id) === String(vAll._id));
+    const r1HasTwo = r1Vehicles.some((r) => String(r.id) === String(vTwo._id));
+    const r1HasOne = r1Vehicles.some((r) => String(r.id) === String(vOne._id));
+    const r1Sufficiency = r1Vehicles[0]?.perRouteSummary?.sufficiencyStatus;
+
+    if (resR1.status === 200 && r1HasAll && r1HasTwo && !r1HasOne && r1Sufficiency === 'Available') {
+      console.log('[PASS] Delhi->Mumbai: returns only vAll & vTwo (excludes vOne), sufficiency Available (7 >= 5)');
+    } else {
+      console.log('[FAIL] Delhi->Mumbai match or sufficiency failed:', { r1HasAll, r1HasTwo, r1HasOne, r1Sufficiency });
+    }
+
+    // 6B: Search Mumbai -> Goa with required_quantity=5
+    const resR3 = await request(
+      port,
+      'GET',
+      '/api/v1/routes/search?from=Mumbai&to=Goa&required_quantity=5',
+      null,
+      token
+    );
+    const r3Vehicles = (resR3.data?.data?.results || []).filter(
+      (r) => String(r.brokerSummary?.id || r.broker_id) === String(bTriple._id)
+    );
+    const r3HasAll = r3Vehicles.some((r) => String(r.id) === String(vAll._id));
+    const r3HasTwo = r3Vehicles.some((r) => String(r.id) === String(vTwo._id));
+    const r3HasOne = r3Vehicles.some((r) => String(r.id) === String(vOne._id));
+
+    if (resR3.status === 200 && r3HasAll && !r3HasTwo && r3HasOne) {
+      console.log('[PASS] Mumbai->Goa: returns only vAll & vOne (excludes vTwo)');
+    } else {
+      console.log('[FAIL] Mumbai->Goa match failed:', { r3HasAll, r3HasTwo, r3HasOne });
+    }
+
+    // 6C: Search Delhi -> Jaipur with required_quantity=8 (4 + 3 = 7 available < 8)
+    const resR2 = await request(
+      port,
+      'GET',
+      '/api/v1/routes/search?from=Delhi&to=Jaipur&required_quantity=8',
+      null,
+      token
+    );
+    const r2Vehicles = (resR2.data?.data?.results || []).filter(
+      (r) => String(r.brokerSummary?.id || r.broker_id) === String(bTriple._id)
+    );
+    const r2Sufficiency = r2Vehicles[0]?.perRouteSummary?.sufficiencyStatus;
+
+    if (resR2.status === 200 && r2Sufficiency === '7 of 8 needed') {
+      console.log('[PASS] Delhi->Jaipur: partial sufficiency correctly calculated (7 of 8 needed)');
+    } else {
+      console.log('[FAIL] Delhi->Jaipur partial sufficiency failed:', r2Sufficiency);
+    }
+
+    // 6D: Direction strictness: Mumbai -> Delhi must NOT match Delhi -> Mumbai
+    const resReverse = await request(
+      port,
+      'GET',
+      '/api/v1/routes/search?from=Mumbai&to=Delhi',
+      null,
+      token
+    );
+    const revVehicles = (resReverse.data?.data?.results || []).filter(
+      (r) => String(r.brokerSummary?.id || r.broker_id) === String(bTriple._id)
+    );
+
+    if (resReverse.status === 200 && revVehicles.length === 0) {
+      console.log('[PASS] Direction strictness: Mumbai -> Delhi returns 0 vehicles for Delhi -> Mumbai broker');
+    } else {
+      console.log('[FAIL] Direction strictness check failed: reverse matched', revVehicles.length);
+    }
+
   } catch (err) {
     console.error('[FAIL] Error during route search verification:', err);
     process.exitCode = 1;

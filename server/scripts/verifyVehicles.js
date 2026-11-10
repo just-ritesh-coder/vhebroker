@@ -103,6 +103,10 @@ async function runVehicleVerification() {
       city: 'Delhi',
       state: 'Delhi',
       status: 'active',
+      routes: [
+        { from: 'Delhi', to: 'Mumbai' },
+        { from: 'Delhi', to: 'Jaipur' },
+      ],
       isArchived: false,
     });
     createdBrokerIds.push(activeBroker._id);
@@ -608,6 +612,115 @@ async function runVehicleVerification() {
       console.log('[PASS] All vehicle routes reject unauthenticated requests with 401');
     } else {
       console.log('[FAIL] Unauthenticated routes check failed');
+    }
+
+    // ── 20. Phase 7C: Vehicle <-> Route Link Validation & Querying ──
+    // 20A: servesAllRoutes default true
+    const defaultRouteRes = await request(
+      port,
+      'POST',
+      '/api/v1/vehicles',
+      {
+        broker_id: activeBroker._id,
+        vehicle_type: 'TEST-AllRoutes',
+        weight_capacity: 18,
+        quantity: 2,
+        available_quantity: 2,
+      },
+      token
+    );
+    if (defaultRouteRes.status === 201 && defaultRouteRes.data.data.servesAllRoutes === true) {
+      createdVehicleIds.push(defaultRouteRes.data.data.id);
+      console.log('[PASS] servesAllRoutes defaults to true on creation');
+    } else {
+      console.log('[FAIL] servesAllRoutes default failed:', defaultRouteRes.data);
+    }
+
+    // 20B: servesAllRoutes false with valid subset of broker routes
+    const specificRouteRes = await request(
+      port,
+      'POST',
+      '/api/v1/vehicles',
+      {
+        broker_id: activeBroker._id,
+        vehicle_type: 'TEST-SpecificRoute',
+        weight_capacity: 22,
+        quantity: 3,
+        available_quantity: 3,
+        servesAllRoutes: false,
+        routes: [{ from: 'delhi', to: 'mumbai' }],
+      },
+      token
+    );
+    if (
+      specificRouteRes.status === 201 &&
+      specificRouteRes.data.data.servesAllRoutes === false &&
+      specificRouteRes.data.data.routes?.length === 1 &&
+      specificRouteRes.data.data.routes[0].from === 'Delhi'
+    ) {
+      createdVehicleIds.push(specificRouteRes.data.data.id);
+      console.log('[PASS] servesAllRoutes=false with valid broker route succeeds and normalizes casing');
+    } else {
+      console.log('[FAIL] servesAllRoutes=false valid route failed:', specificRouteRes.data);
+    }
+
+    // 20C: servesAllRoutes false with invalid route not in broker routes -> 400
+    const invalidRouteRes = await request(
+      port,
+      'POST',
+      '/api/v1/vehicles',
+      {
+        broker_id: activeBroker._id,
+        vehicle_type: 'TEST-InvalidRoute',
+        weight_capacity: 20,
+        quantity: 1,
+        servesAllRoutes: false,
+        routes: [{ from: 'Kolkata', to: 'Patna' }],
+      },
+      token
+    );
+    if (invalidRouteRes.status === 400 && invalidRouteRes.data?.error?.details?.routes) {
+      console.log('[PASS] servesAllRoutes=false with unserved route rejected with 400 & details.routes');
+    } else {
+      console.log('[FAIL] servesAllRoutes=false invalid route rejection failed:', invalidRouteRes.data);
+    }
+
+    // 20D: servesAllRoutes false with empty routes -> 400
+    const emptyRouteRes = await request(
+      port,
+      'POST',
+      '/api/v1/vehicles',
+      {
+        broker_id: activeBroker._id,
+        vehicle_type: 'TEST-EmptyRoute',
+        weight_capacity: 20,
+        quantity: 1,
+        servesAllRoutes: false,
+        routes: [],
+      },
+      token
+    );
+    if (emptyRouteRes.status === 400 && emptyRouteRes.data?.error?.details?.routes) {
+      console.log('[PASS] servesAllRoutes=false with empty routes rejected with 400');
+    } else {
+      console.log('[FAIL] servesAllRoutes=false empty route rejection failed:', emptyRouteRes.data);
+    }
+
+    // 20E: Vehicle list filtering by from & to corridors
+    const filterFromToRes = await request(
+      port,
+      'GET',
+      '/api/v1/vehicles?from=Delhi&to=Mumbai',
+      null,
+      token
+    );
+    const filterVehicles = filterFromToRes.data?.data?.vehicles || [];
+    const hasDefault = filterVehicles.some((v) => v.vehicle_type === 'TEST-AllRoutes');
+    const hasSpecific = filterVehicles.some((v) => v.vehicle_type === 'TEST-SpecificRoute');
+    if (filterFromToRes.status === 200 && hasDefault && hasSpecific) {
+      console.log('[PASS] GET /api/v1/vehicles?from=...&to=... filters matching corridor correctly');
+    } else {
+      console.log('[FAIL] Corridor filter on vehicles list failed:', filterFromToRes.data);
     }
   } catch (err) {
     console.error('[FAIL] Error during vehicle verification:', err);

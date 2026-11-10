@@ -14,6 +14,8 @@ const ALLOWED_VEHICLE_FIELDS = [
   'routes',
   'from_location',
   'to_location',
+  'servesAllRoutes',
+  'serves_all_routes',
   'availableDate',
   'available_date',
   'notes',
@@ -39,8 +41,9 @@ function normalizeCityName(cityName) {
  * Validates and normalizes vehicle payload
  * @param {Object} body
  * @param {boolean} isUpdate
+ * @param {Array|null} brokerRoutes - Broker's supported routes for cross-validation
  */
-function validateVehicleInput(body, isUpdate = false) {
+function validateVehicleInput(body, isUpdate = false, brokerRoutes = null) {
   const errors = {};
 
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -137,34 +140,98 @@ function validateVehicleInput(body, isUpdate = false) {
     errors.availableQuantity = 'Available quantity cannot exceed total quantity';
   }
 
+  // servesAllRoutes
+  const rawServesAll = body.servesAllRoutes !== undefined ? body.servesAllRoutes : body.serves_all_routes;
+  const hasExplicitRoutes =
+    (body.routes !== undefined && Array.isArray(body.routes) && body.routes.length > 0) ||
+    Boolean(body.from_location && body.to_location);
+
+  if (rawServesAll !== undefined) {
+    sanitized.servesAllRoutes = Boolean(rawServesAll);
+  } else if (!isUpdate) {
+    sanitized.servesAllRoutes = !hasExplicitRoutes;
+  }
+
   // Routes
-  if (body.routes !== undefined) {
-    if (!Array.isArray(body.routes)) {
-      errors.routes = 'Routes must be an array of { from, to } objects';
+  const rawRoutes = body.routes !== undefined
+    ? body.routes
+    : (body.from_location !== undefined || body.to_location !== undefined)
+    ? [{ from: body.from_location, to: body.to_location }]
+    : undefined;
+
+  if (sanitized.servesAllRoutes === false) {
+    if (rawRoutes === undefined) {
+      if (!isUpdate) {
+        errors.routes = 'At least one route is required when specific routes are selected';
+      }
+    } else if (!Array.isArray(rawRoutes) || rawRoutes.length === 0) {
+      errors.routes = 'At least one route is required when specific routes are selected';
     } else {
       const parsedRoutes = [];
-      for (let i = 0; i < body.routes.length; i++) {
-        const r = body.routes[i];
+      const seen = new Set();
+      for (let i = 0; i < rawRoutes.length; i++) {
+        const r = rawRoutes[i];
         if (!r || typeof r !== 'object' || !r.from || !r.to) {
           errors.routes = `Route at index ${i} must have both 'from' and 'to'`;
           break;
         }
-        parsedRoutes.push({
-          from: normalizeCityName(r.from),
-          to: normalizeCityName(r.to),
-        });
+        const from = normalizeCityName(r.from);
+        const to = normalizeCityName(r.to);
+        if (!from || !to) {
+          errors.routes = `Route at index ${i} must have non-empty 'from' and 'to'`;
+          break;
+        }
+        const key = `${from.toLowerCase()}->${to.toLowerCase()}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          parsedRoutes.push({ from, to });
+        }
       }
+
       if (!errors.routes) {
-        sanitized.routes = parsedRoutes;
+        // Cross-check against broker's supported routes if provided
+        if (Array.isArray(brokerRoutes)) {
+          const brokerRouteSet = new Set(
+            brokerRoutes.map((br) => `${normalizeCityName(br.from).toLowerCase()}->${normalizeCityName(br.to).toLowerCase()}`)
+          );
+          for (const pr of parsedRoutes) {
+            const key = `${pr.from.toLowerCase()}->${pr.to.toLowerCase()}`;
+            if (!brokerRouteSet.has(key)) {
+              errors.routes = `Route '${pr.from} → ${pr.to}' is not in the broker's supported routes`;
+              break;
+            }
+          }
+        }
+        if (!errors.routes) {
+          sanitized.routes = parsedRoutes;
+        }
       }
     }
-  } else if (body.from_location !== undefined || body.to_location !== undefined) {
-    const from = normalizeCityName(body.from_location);
-    const to = normalizeCityName(body.to_location);
-    if (!from || !to) {
-      errors.routes = 'Both from_location and to_location are required for route';
+  } else if (sanitized.servesAllRoutes === true) {
+    sanitized.routes = [];
+  } else if (rawRoutes !== undefined) {
+    if (!Array.isArray(rawRoutes)) {
+      errors.routes = 'Routes must be an array of { from, to } objects';
     } else {
-      sanitized.routes = [{ from, to }];
+      const parsedRoutes = [];
+      const seen = new Set();
+      for (let i = 0; i < rawRoutes.length; i++) {
+        const r = rawRoutes[i];
+        if (!r || typeof r !== 'object' || !r.from || !r.to) {
+          errors.routes = `Route at index ${i} must have both 'from' and 'to'`;
+          break;
+        }
+        const from = normalizeCityName(r.from);
+        const to = normalizeCityName(r.to);
+        if (from && to) {
+          const key = `${from.toLowerCase()}->${to.toLowerCase()}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            parsedRoutes.push({ from, to });
+          }
+        }
+      }
+      sanitized.routes = parsedRoutes;
     }
   }
 

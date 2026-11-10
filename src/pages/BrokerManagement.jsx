@@ -39,6 +39,8 @@ const EMPTY_VEHICLE_FORM = {
   available_date: new Date().toISOString().split('T')[0],
   notes: '',
   isActive: true,
+  servesAllRoutes: true,
+  routes: [],
 };
 
 function formatDate(d) {
@@ -444,6 +446,8 @@ export default function BrokerManagement() {
       available_date: new Date().toISOString().split('T')[0],
       notes: '',
       isActive: true,
+      servesAllRoutes: true,
+      routes: [],
     });
     setVehicleErrors({});
     setAddVehicleModal(true);
@@ -466,6 +470,11 @@ export default function BrokerManagement() {
     } else if (!errs.quantity && availNum > qtyNum) {
       errs.available_quantity = 'Available quantity cannot exceed total quantity';
     }
+    if (vehicleForm.servesAllRoutes === false) {
+      if (!vehicleForm.routes || vehicleForm.routes.length === 0) {
+        errs.routes = 'Please select at least one route this vehicle serves';
+      }
+    }
 
     if (Object.keys(errs).length) { setVehicleErrors(errs); return; }
 
@@ -481,6 +490,8 @@ export default function BrokerManagement() {
         availableDate: normalizeDateToIso(vehicleForm.available_date),
         notes: vehicleForm.notes?.trim() || '',
         isActive: vehicleForm.isActive,
+        servesAllRoutes: vehicleForm.servesAllRoutes !== false,
+        routes: vehicleForm.servesAllRoutes === false ? vehicleForm.routes : [],
       });
 
       setAddVehicleModal(false);
@@ -1045,6 +1056,79 @@ export default function BrokerManagement() {
               ]}
             />
 
+            {/* Routes this vehicle serves */}
+            <div className="col-span-2 border border-slate-200 rounded-lg p-3 bg-slate-50">
+              <label className="block text-xs font-semibold text-slate-700 mb-2">
+                Routes this vehicle serves <span className="text-red-500">*</span>
+              </label>
+              <div className="flex items-center gap-4 text-xs font-medium text-slate-700 mb-2">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="modal_servesAllRoutes"
+                    checked={vehicleForm.servesAllRoutes !== false}
+                    onChange={() => setVehicleForm((f) => ({ ...f, servesAllRoutes: true }))}
+                    className="text-navy-600 focus:ring-navy-500"
+                  />
+                  <span>All routes of this broker</span>
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="modal_servesAllRoutes"
+                    checked={vehicleForm.servesAllRoutes === false}
+                    onChange={() => setVehicleForm((f) => ({ ...f, servesAllRoutes: false }))}
+                    className="text-navy-600 focus:ring-navy-500"
+                  />
+                  <span>Specific routes only</span>
+                </label>
+              </div>
+
+              {vehicleForm.servesAllRoutes === false && (
+                <div className="mt-2 pt-2 border-t border-slate-200">
+                  {(!selected?.routes || selected.routes.length === 0) ? (
+                    <p className="text-xs text-amber-600 italic">This broker has no routes configured. Please add routes to the broker first or select "All routes".</p>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2">
+                      {selected.routes.map((r, idx) => {
+                        const isChecked = (vehicleForm.routes || []).some(
+                          (vr) => vr.from.toLowerCase() === r.from.toLowerCase() && vr.to.toLowerCase() === r.to.toLowerCase()
+                        );
+                        return (
+                          <label key={idx} className="flex items-center gap-2 p-1.5 bg-white rounded border border-slate-200 text-xs text-slate-700 cursor-pointer hover:bg-slate-50">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={(e) => {
+                                setVehicleForm((f) => {
+                                  const cur = f.routes || [];
+                                  if (e.target.checked) {
+                                    return { ...f, routes: [...cur, { from: r.from, to: r.to }] };
+                                  } else {
+                                    return {
+                                      ...f,
+                                      routes: cur.filter(
+                                        (vr) => !(vr.from.toLowerCase() === r.from.toLowerCase() && vr.to.toLowerCase() === r.to.toLowerCase())
+                                      ),
+                                    };
+                                  }
+                                });
+                              }}
+                              className="rounded text-navy-600 focus:ring-navy-500"
+                            />
+                            <span className="truncate">{r.from} → {r.to}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+              {vehicleErrors.routes && (
+                <p className="text-xs text-red-600 mt-1.5">{vehicleErrors.routes}</p>
+              )}
+            </div>
+
             <FormInput
               id="v_notes"
               label="Notes"
@@ -1487,15 +1571,41 @@ function SupportedRoutesSection({ broker = null, vehicles = [], summary = null }
 
   if (routes.length === 0) return <p className="text-xs text-slate-400 italic py-2">No routes recorded.</p>;
 
+  const fleetByRoute = summary?.fleetByRoute || broker?.vehicleSummary?.fleetByRoute || [];
+
   return (
     <div className="border border-slate-200 rounded-lg overflow-hidden">
       <div className="p-3 bg-slate-50 divide-y divide-slate-100 text-xs">
-        {routes.map((r, idx) => (
-          <div key={idx} className="py-1.5 flex items-center gap-2 font-medium text-slate-700">
-            <MapPin className="w-3.5 h-3.5 text-navy-500" />
-            <span>{typeof r === 'object' ? `${r.from} → ${r.to}` : r}</span>
-          </div>
-        ))}
+        {routes.map((r, idx) => {
+          const fromCity = typeof r === 'object' ? r.from : '';
+          const toCity = typeof r === 'object' ? r.to : '';
+          const rFleet = fleetByRoute.find(
+            (f) => f.from?.toLowerCase() === fromCity.toLowerCase() && f.to?.toLowerCase() === toCity.toLowerCase()
+          );
+
+          return (
+            <div key={idx} className="py-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-medium text-slate-700">
+                <MapPin className="w-3.5 h-3.5 text-navy-500 flex-shrink-0" />
+                <span>{typeof r === 'object' ? `${r.from} → ${r.to}` : r}</span>
+              </div>
+              {rFleet ? (
+                <div className="text-[11px] text-slate-600 font-medium">
+                  <span className={rFleet.availableQuantity > 0 ? 'text-emerald-700 font-bold' : 'text-slate-500'}>
+                    {rFleet.availableQuantity} avail
+                  </span>
+                  <span className="text-slate-400 mx-1">/</span>
+                  <span>{rFleet.totalQuantity} total</span>
+                  {rFleet.vehicleTypes?.length > 0 && (
+                    <span className="ml-1 text-[10px] text-slate-400">({rFleet.vehicleTypes.join(', ')})</span>
+                  )}
+                </div>
+              ) : (
+                <span className="text-[10px] text-slate-400 italic">No vehicles</span>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -1509,8 +1619,7 @@ function VehicleRecordsTable({ vehicles = [] }) {
       <table className="w-full text-xs">
         <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
           <tr>
-            <th className="py-2 px-3 text-left">From</th>
-            <th className="py-2 px-3 text-left">To</th>
+            <th className="py-2 px-3 text-left">Routes Served</th>
             <th className="py-2 px-3 text-left">Type</th>
             <th className="py-2 px-3 text-left">Capacity</th>
             <th className="py-2 px-3 text-center">Total Qty</th>
@@ -1520,19 +1629,34 @@ function VehicleRecordsTable({ vehicles = [] }) {
         </thead>
         <tbody className="divide-y divide-slate-100">
           {vehicles.map((v) => {
-            const firstRoute = v.routes?.[0];
-            const fromCity = v.from_location || firstRoute?.from || '—';
-            const toCity = v.to_location || firstRoute?.to || '—';
             const vType = v.vehicle_type || v.vehicleType || '—';
             const cap = v.weight_capacity || v.capacityTons || '—';
             const total = v.quantity || v.totalQuantity || 0;
             const avail = v.available_quantity ?? v.availableQuantity ?? 0;
             const status = v.availabilityStatus || v.status || 'Available';
+            const servesAll = v.servesAllRoutes !== false && v.serves_all_routes !== false;
+            const specificRoutes = v.routes || [];
 
             return (
               <tr key={v.id || v._id}>
-                <td className="py-2 px-3 font-medium text-slate-700">{fromCity}</td>
-                <td className="py-2 px-3 font-medium text-slate-700">{toCity}</td>
+                <td className="py-2 px-3 text-slate-700">
+                  {servesAll ? (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                      All broker routes
+                    </span>
+                  ) : specificRoutes.length > 0 ? (
+                    <div className="flex items-center gap-1 font-medium text-slate-700 truncate max-w-[170px]" title={specificRoutes.map(r => `${r.from} → ${r.to}`).join(', ')}>
+                      <span>{specificRoutes[0].from} → {specificRoutes[0].to}</span>
+                      {specificRoutes.length > 1 && (
+                        <span className="inline-block text-[10px] text-navy-600 bg-navy-50 border border-navy-200 px-1.5 py-0.2 rounded font-semibold whitespace-nowrap">
+                          +{specificRoutes.length - 1}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <span className="text-amber-600 italic text-[11px]">Unassigned (0 routes)</span>
+                  )}
+                </td>
                 <td className="py-2 px-3 text-slate-600">{vType}</td>
                 <td className="py-2 px-3 text-slate-600">{cap}T</td>
                 <td className="py-2 px-3 text-center font-semibold text-slate-700">{total}</td>

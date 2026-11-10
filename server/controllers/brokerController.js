@@ -513,15 +513,60 @@ const updateBroker = async (req, res, next) => {
       }
     }
 
+    // Reconcile vehicle routes if broker routes were modified
+    let affectedVehicles = [];
+    if (sanitized.routes !== undefined) {
+      const newRouteKeys = new Set(
+        sanitized.routes.map(
+          (r) => `${r.from.trim().toLowerCase()}->${r.to.trim().toLowerCase()}`
+        )
+      );
+
+      const specificVehicles = await Vehicle.find({
+        broker: broker._id,
+        servesAllRoutes: false,
+      });
+
+      for (const veh of specificVehicles) {
+        if (!Array.isArray(veh.routes) || veh.routes.length === 0) continue;
+        const initialCount = veh.routes.length;
+        const remainingRoutes = veh.routes.filter((r) =>
+          newRouteKeys.has(`${r.from.trim().toLowerCase()}->${r.to.trim().toLowerCase()}`)
+        );
+
+        if (remainingRoutes.length !== initialCount) {
+          veh.routes = remainingRoutes;
+          await veh.save();
+
+          affectedVehicles.push({
+            vehicleId: veh._id,
+            vehicleType: veh.vehicleType,
+            remainingRoutesCount: remainingRoutes.length,
+            orphaned: remainingRoutes.length === 0,
+            message:
+              remainingRoutes.length === 0
+                ? `Vehicle ${veh._id} (${veh.vehicleType}) has no remaining routes and is flagged for review.`
+                : `Vehicle ${veh._id} routes updated due to removed broker corridor.`,
+          });
+        }
+      }
+    }
+
     // Apply updates
     Object.assign(broker, sanitized);
     await broker.save();
 
-    return res.status(200).json({
+    const responsePayload = {
       success: true,
       message: 'Broker updated successfully',
       data: formatBrokerResponse(broker),
-    });
+    };
+
+    if (affectedVehicles.length > 0) {
+      responsePayload.warnings = affectedVehicles;
+    }
+
+    return res.status(200).json(responsePayload);
   } catch (err) {
     next(err);
   }

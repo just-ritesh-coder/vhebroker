@@ -1,4 +1,4 @@
-const { Vehicle } = require('../models');
+const { Vehicle, Broker } = require('../models');
 
 /**
  * Computes vehicle summary for one or more brokers.
@@ -13,14 +13,34 @@ const { Vehicle } = require('../models');
 async function computeBrokersVehicleSummary(brokerIds, brokerStatusMap = {}) {
   if (!brokerIds || brokerIds.length === 0) return {};
 
-  const vehicles = await Vehicle.find({
-    broker: { $in: brokerIds },
-    isActive: true,
-  }).lean();
+  const [vehicles, brokers] = await Promise.all([
+    Vehicle.find({
+      broker: { $in: brokerIds },
+      isActive: true,
+    }).lean(),
+    Broker.find({ _id: { $in: brokerIds } })
+      .select('_id routes')
+      .lean(),
+  ]);
+
+  const brokerRoutesMap = {};
+  for (const b of brokers) {
+    brokerRoutesMap[String(b._id)] = Array.isArray(b.routes) ? b.routes : [];
+  }
 
   const summaryMap = {};
   for (const id of brokerIds) {
     const idStr = String(id);
+    const bRoutes = brokerRoutesMap[idStr] || [];
+    const initialRoutes = [];
+    const fleetByRoute = {};
+
+    for (const r of bRoutes) {
+      const rKey = `${r.from} → ${r.to}`;
+      initialRoutes.push(rKey);
+      fleetByRoute[rKey] = [];
+    }
+
     summaryMap[idStr] = {
       types: [],
       minCapacity: null,
@@ -29,7 +49,8 @@ async function computeBrokersVehicleSummary(brokerIds, brokerStatusMap = {}) {
       totalQuantity: 0,
       availableQuantity: 0,
       availabilityStatus: 'Unavailable',
-      routes: [],
+      routes: initialRoutes,
+      fleetByRoute,
       recordCount: 0,
     };
   }
@@ -54,15 +75,37 @@ async function computeBrokersVehicleSummary(brokerIds, brokerStatusMap = {}) {
       }
     }
 
-    summary.totalQuantity += Number(v.totalQuantity) || 0;
-    summary.availableQuantity += Number(v.availableQuantity) || 0;
+    const vAvail = Number(v.availableQuantity) || 0;
+    const vTotal = Number(v.totalQuantity) || 0;
+    summary.totalQuantity += vTotal;
+    summary.availableQuantity += vAvail;
 
-    if (Array.isArray(v.routes)) {
+    const servesAll = v.servesAllRoutes !== false;
+    if (servesAll) {
+      const bRoutes = brokerRoutesMap[bId] || [];
+      for (const r of bRoutes) {
+        const rKey = `${r.from} → ${r.to}`;
+        if (!summary.fleetByRoute[rKey]) summary.fleetByRoute[rKey] = [];
+        summary.fleetByRoute[rKey].push({
+          vehicleType: v.vehicleType,
+          availableQuantity: vAvail,
+          totalQuantity: vTotal,
+          capacityTons: v.capacityTons,
+        });
+      }
+    } else if (Array.isArray(v.routes)) {
       for (const r of v.routes) {
-        const routeStr = `${r.from} → ${r.to}`;
-        if (!summary.routes.includes(routeStr)) {
-          summary.routes.push(routeStr);
+        const rKey = `${r.from} → ${r.to}`;
+        if (!summary.routes.includes(rKey)) {
+          summary.routes.push(rKey);
         }
+        if (!summary.fleetByRoute[rKey]) summary.fleetByRoute[rKey] = [];
+        summary.fleetByRoute[rKey].push({
+          vehicleType: v.vehicleType,
+          availableQuantity: vAvail,
+          totalQuantity: vTotal,
+          capacityTons: v.capacityTons,
+        });
       }
     }
   }
@@ -79,11 +122,14 @@ async function computeBrokersVehicleSummary(brokerIds, brokerStatusMap = {}) {
           : `${summary.minCapacity}–${summary.maxCapacity}T`;
     }
 
-    // Inactive broker fleet rule:
-    // If broker is inactive, available fleet is 0 for matching and status is Unavailable
     if (!isBrokerActive) {
       summary.availableQuantity = 0;
       summary.availabilityStatus = 'Unavailable';
+      for (const rKey of Object.keys(summary.fleetByRoute)) {
+        summary.fleetByRoute[rKey].forEach((item) => {
+          item.availableQuantity = 0;
+        });
+      }
     } else if (summary.totalQuantity === 0 || summary.availableQuantity === 0) {
       summary.availabilityStatus = 'Unavailable';
     } else if (summary.availableQuantity < summary.totalQuantity) {

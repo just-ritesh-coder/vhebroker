@@ -185,8 +185,10 @@ export default function Dashboard() {
                     const avail = v.available_quantity ?? v.availableQuantity ?? 0;
                     const total = v.quantity ?? v.totalQuantity ?? 0;
                     const brokerRoutes = v.brokerSummary?.routes || v.broker_routes || [];
-                    const firstRoute = brokerRoutes.length > 0 ? brokerRoutes[0] : null;
-                    const remainingRoutesCount = brokerRoutes.length - 1;
+                    const specificRoutes = (v.servesAllRoutes === false || v.serves_all_routes === false) ? (v.routes || []) : null;
+                    const displayRoutes = specificRoutes !== null ? specificRoutes : brokerRoutes;
+                    const firstRoute = displayRoutes.length > 0 ? displayRoutes[0] : null;
+                    const remainingRoutesCount = displayRoutes.length - 1;
 
                     return (
                       <tr key={vId} className="hover:bg-slate-50 transition-colors">

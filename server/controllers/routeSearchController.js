@@ -98,10 +98,59 @@ const searchRoutes = async (req, res, next) => {
       .sort({ capacityTons: -1, availableQuantity: -1, createdAt: -1 })
       .lean();
 
-    // ── 3. Score and Format Search Results ──
-    const formattedResults = vehicles.map((v) => {
-      const broker = brokerMap.get(String(v.broker));
+    // ── 3. Filter to vehicles that actually serve the searched corridor ──
+    const routeServingVehicles = vehicles.filter((v) => {
+      // If servesAllRoutes is true or not explicitly false, vehicle serves every corridor of its broker
+      if (v.servesAllRoutes !== false) return true;
+
+      // When servesAllRoutes is false, vehicle MUST explicitly list this corridor
+      if (!Array.isArray(v.routes) || v.routes.length === 0) return false;
+
+      if (fromCity && toCity) {
+        return v.routes.some(
+          (r) =>
+            r.from.toLowerCase() === fromCity.toLowerCase() &&
+            r.to.toLowerCase() === toCity.toLowerCase()
+        );
+      }
+      if (fromCity) {
+        return v.routes.some((r) => r.from.toLowerCase() === fromCity.toLowerCase());
+      }
+      if (toCity) {
+        return v.routes.some((r) => r.to.toLowerCase() === toCity.toLowerCase());
+      }
+      return true;
+    });
+
+    // Compute matching vehicles and availability per broker
+    const brokerMatchingVehiclesMap = new Map();
+    for (const v of routeServingVehicles) {
+      const bId = String(v.broker);
+      if (!brokerMatchingVehiclesMap.has(bId)) {
+        brokerMatchingVehiclesMap.set(bId, []);
+      }
+      brokerMatchingVehiclesMap.get(bId).push({
+        id: v._id,
+        vehicleType: v.vehicleType,
+        capacityTons: v.capacityTons,
+        availableQuantity: v.availableQuantity,
+        totalQuantity: v.totalQuantity,
+        availabilityStatus: v.availabilityStatus,
+        servesAllRoutes: v.servesAllRoutes !== false,
+        routes: v.routes || [],
+      });
+    }
+
+    // ── 4. Score and Format Search Results ──
+    const formattedResults = routeServingVehicles.map((v) => {
+      const bId = String(v.broker);
+      const broker = brokerMap.get(bId);
       const brokerRoutes = Array.isArray(broker?.routes) ? broker.routes : [];
+      const matchingVehicles = brokerMatchingVehiclesMap.get(bId) || [];
+      const totalMatchingAvail = matchingVehicles.reduce(
+        (sum, item) => sum + (Number(item.availableQuantity) || 0),
+        0
+      );
 
       // Find best matched route from broker's corridors
       let matchedRoute = null;
@@ -141,7 +190,20 @@ const searchRoutes = async (req, res, next) => {
         v.vehicleType.toLowerCase() === vehicleType.toLowerCase();
 
       const isQuantitySufficient = v.availableQuantity >= reqQty;
+      const isBrokerQuantitySufficient = totalMatchingAvail >= reqQty;
       const isExactMatch = isExactRouteMatch && isExactTypeMatch && isQuantitySufficient;
+
+      const perRouteSummary = {
+        route: matchedRoute || 'General Service',
+        requiredQuantity: reqQty,
+        matchingAvailable: totalMatchingAvail,
+        sufficiencyStatus:
+          totalMatchingAvail >= reqQty
+            ? 'Available'
+            : totalMatchingAvail > 0
+            ? `${totalMatchingAvail} of ${reqQty} needed`
+            : 'Unavailable',
+      };
 
       return {
         id: v._id,
@@ -163,11 +225,18 @@ const searchRoutes = async (req, res, next) => {
         available_date: v.availableDate || null,
         notes: v.notes || '',
         status: v.availabilityStatus || 'Available',
+        servesAllRoutes: v.servesAllRoutes !== false,
+        routes: v.routes || [],
+        matchingVehicles,
+        matching_vehicles: matchingVehicles,
+        perRouteSummary,
+        per_route_summary: perRouteSummary,
         // Match quality indicators
         isExactMatch,
         isExactRouteMatch,
         isExactTypeMatch,
         isQuantitySufficient,
+        isBrokerQuantitySufficient,
         required_quantity: reqQty,
       };
     });

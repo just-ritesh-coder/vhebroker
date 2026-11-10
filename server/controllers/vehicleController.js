@@ -28,13 +28,21 @@ function formatVehicleResponse(vehicleDoc, brokerObj = null) {
         }
       : null;
 
-  const firstRoute = v.routes && v.routes.length > 0 ? v.routes[0] : null;
+  const servesAllRoutes = v.servesAllRoutes !== undefined ? Boolean(v.servesAllRoutes) : true;
+  const servedRoutes = servesAllRoutes
+    ? (brokerSummary?.routes || [])
+    : (Array.isArray(v.routes) ? v.routes : []);
+  const firstRoute = servedRoutes.length > 0 ? servedRoutes[0] : null;
 
   return {
     ...v,
     id: v._id,
     brokerSummary,
     broker_routes: brokerSummary?.routes || [],
+    servesAllRoutes,
+    serves_all_routes: servesAllRoutes,
+    served_routes: servedRoutes,
+    routes: Array.isArray(v.routes) ? v.routes : [],
     // Frontend sampleData aliases
     broker_id: brokerSummary?.id || v.broker,
     company_name: brokerSummary?.companyName || '',
@@ -130,11 +138,39 @@ const getVehicles = async (req, res, next) => {
     // Route from / to
     const routeFrom = req.query.from || req.query.from_location;
     const routeTo = req.query.to || req.query.to_location;
-    if (routeFrom && routeFrom !== 'All') {
-      query['routes.from'] = new RegExp(`^${escapeRegex(routeFrom.trim())}$`, 'i');
-    }
-    if (routeTo && routeTo !== 'All') {
-      query['routes.to'] = new RegExp(`^${escapeRegex(routeTo.trim())}$`, 'i');
+    if ((routeFrom && routeFrom !== 'All') || (routeTo && routeTo !== 'All')) {
+      const brokerRouteFilter = { isArchived: false };
+      if (routeFrom && routeFrom !== 'All' && routeTo && routeTo !== 'All') {
+        brokerRouteFilter.routes = {
+          $elemMatch: {
+            from: new RegExp(`^${escapeRegex(routeFrom.trim())}$`, 'i'),
+            to: new RegExp(`^${escapeRegex(routeTo.trim())}$`, 'i'),
+          },
+        };
+      } else if (routeFrom && routeFrom !== 'All') {
+        brokerRouteFilter['routes.from'] = new RegExp(`^${escapeRegex(routeFrom.trim())}$`, 'i');
+      } else if (routeTo && routeTo !== 'All') {
+        brokerRouteFilter['routes.to'] = new RegExp(`^${escapeRegex(routeTo.trim())}$`, 'i');
+      }
+
+      const matchingBrokers = await Broker.find(brokerRouteFilter).select('_id');
+      const matchingBrokerIds = matchingBrokers.map((b) => b._id);
+
+      const specificRouteMatch = {};
+      if (routeFrom && routeFrom !== 'All') {
+        specificRouteMatch.from = new RegExp(`^${escapeRegex(routeFrom.trim())}$`, 'i');
+      }
+      if (routeTo && routeTo !== 'All') {
+        specificRouteMatch.to = new RegExp(`^${escapeRegex(routeTo.trim())}$`, 'i');
+      }
+
+      query.$and = query.$and || [];
+      query.$and.push({
+        $or: [
+          { broker: { $in: matchingBrokerIds }, servesAllRoutes: { $ne: false } },
+          { routes: { $elemMatch: specificRouteMatch }, servesAllRoutes: false },
+        ],
+      });
     }
 
     // Search q: searches broker name, companyName, vehicleType, and route cities
@@ -242,7 +278,33 @@ const getVehicleById = async (req, res, next) => {
  */
 const createVehicle = async (req, res, next) => {
   try {
-    const validation = validateVehicleInput(req.body, false);
+    const rawBroker = req.body.broker !== undefined ? req.body.broker : req.body.broker_id;
+    let broker = null;
+    if (rawBroker && mongoose.Types.ObjectId.isValid(String(rawBroker))) {
+      broker = await Broker.findById(rawBroker);
+    }
+    if (rawBroker && !broker) {
+      return res.status(404).json({
+        success: false,
+        error: {
+          message: 'Broker not found',
+          statusCode: 404,
+        },
+      });
+    }
+
+    if (broker && broker.isArchived) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          message: 'Cannot create vehicle for an archived broker. Please restore the broker first.',
+          statusCode: 409,
+          details: { brokerId: broker._id },
+        },
+      });
+    }
+
+    const validation = validateVehicleInput(req.body, false, broker ? broker.routes : []);
     if (!validation.isValid) {
       return res.status(400).json({
         success: false,
@@ -255,9 +317,6 @@ const createVehicle = async (req, res, next) => {
     }
 
     const { sanitized } = validation;
-
-    // Check broker existence and archive status
-    const broker = await Broker.findById(sanitized.broker);
     if (!broker) {
       return res.status(404).json({
         success: false,
@@ -268,20 +327,9 @@ const createVehicle = async (req, res, next) => {
       });
     }
 
-    if (broker.isArchived) {
-      return res.status(409).json({
-        success: false,
-        error: {
-          message: 'Cannot create vehicle for an archived broker. Please restore the broker first.',
-          statusCode: 409,
-          details: { brokerId: broker._id },
-        },
-      });
-    }
-
     const vehicle = new Vehicle(sanitized);
     await vehicle.save();
-    await vehicle.populate('broker', 'name companyName mobile status');
+    await vehicle.populate('broker', 'name companyName mobile status routes');
 
     return res.status(201).json({
       success: true,
@@ -334,7 +382,8 @@ const updateVehicle = async (req, res, next) => {
       });
     }
 
-    const validation = validateVehicleInput(req.body, true);
+    const broker = await Broker.findById(vehicle.broker);
+    const validation = validateVehicleInput(req.body, true, broker ? broker.routes : []);
     if (!validation.isValid) {
       return res.status(400).json({
         success: false,
@@ -351,7 +400,7 @@ const updateVehicle = async (req, res, next) => {
 
     Object.assign(vehicle, sanitized);
     await vehicle.save();
-    await vehicle.populate('broker', 'name companyName mobile status');
+    await vehicle.populate('broker', 'name companyName mobile status routes');
 
     return res.status(200).json({
       success: true,
@@ -442,7 +491,7 @@ const updateVehicleQuantity = async (req, res, next) => {
     vehicle.totalQuantity = newTotal;
     vehicle.availableQuantity = newAvail;
     await vehicle.save();
-    await vehicle.populate('broker', 'name companyName mobile status');
+    await vehicle.populate('broker', 'name companyName mobile status routes');
 
     return res.status(200).json({
       success: true,
@@ -519,7 +568,7 @@ const bookVehicle = async (req, res, next) => {
         },
       ],
       { new: true }
-    ).populate('broker', 'name companyName mobile status');
+    ).populate('broker', 'name companyName mobile status routes');
 
     if (!vehicle) {
       // Check whether missing or insufficient quantity
@@ -619,7 +668,7 @@ const releaseVehicle = async (req, res, next) => {
         },
       ],
       { new: true }
-    ).populate('broker', 'name companyName mobile status');
+    ).populate('broker', 'name companyName mobile status routes');
 
     if (!vehicle) {
       const existing = await Vehicle.findById(id);
@@ -698,7 +747,7 @@ const toggleVehicleActive = async (req, res, next) => {
 
     vehicle.isActive = Boolean(req.body.isActive);
     await vehicle.save();
-    await vehicle.populate('broker', 'name companyName mobile status');
+    await vehicle.populate('broker', 'name companyName mobile status routes');
 
     return res.status(200).json({
       success: true,

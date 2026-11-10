@@ -54,6 +54,8 @@ const EMPTY_FORM = {
   available_date: new Date().toISOString().split('T')[0],
   notes: '',
   isActive: true,
+  servesAllRoutes: true,
+  routes: [],
 };
 
 function formatDate(d) {
@@ -260,6 +262,12 @@ export default function VehicleAvailability() {
       e.available_quantity = 'Available quantity cannot exceed total quantity';
     }
 
+    if (f.servesAllRoutes === false) {
+      if (!f.routes || f.routes.length === 0) {
+        e.routes = 'Please select at least one route this vehicle serves';
+      }
+    }
+
     return e;
   }
 
@@ -283,6 +291,8 @@ export default function VehicleAvailability() {
       available_date: v.available_date || v.availableDate ? new Date(v.available_date || v.availableDate).toISOString().split('T')[0] : '',
       notes: v.notes || '',
       isActive: v.isActive !== undefined ? v.isActive : true,
+      servesAllRoutes: v.servesAllRoutes !== false && v.serves_all_routes !== false,
+      routes: Array.isArray(v.routes) ? v.routes : [],
     });
     setErrors({});
     setEditModal(true);
@@ -314,6 +324,8 @@ export default function VehicleAvailability() {
         availableDate: normalizeDateToIso(form.available_date),
         notes: form.notes?.trim() || '',
         isActive: form.isActive,
+        servesAllRoutes: form.servesAllRoutes !== false,
+        routes: form.servesAllRoutes === false ? form.routes : [],
       });
       setAddModal(false);
       showToast('Vehicle entry added successfully!', 'success');
@@ -342,6 +354,8 @@ export default function VehicleAvailability() {
         availableDate: normalizeDateToIso(form.available_date),
         notes: form.notes?.trim() || '',
         isActive: form.isActive,
+        servesAllRoutes: form.servesAllRoutes !== false,
+        routes: form.servesAllRoutes === false ? form.routes : [],
       });
 
       // Update row in state
@@ -527,7 +541,7 @@ export default function VehicleAvailability() {
           <table className="w-full">
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
-                {['Transporter / Broker', 'Type', 'Capacity', 'Availability', 'Status', 'Date', 'Quick Actions'].map((h) => (
+                {['Transporter / Broker', 'Routes Served', 'Type', 'Capacity', 'Availability', 'Status', 'Date', 'Quick Actions'].map((h) => (
                   <th key={h} className="table-header">{h}</th>
                 ))}
               </tr>
@@ -541,6 +555,7 @@ export default function VehicleAvailability() {
                       <div className="h-4 bg-slate-200 rounded w-36 mb-1.5"></div>
                       <div className="h-3 bg-slate-100 rounded w-24"></div>
                     </td>
+                    <td className="table-cell"><div className="h-4 bg-slate-200 rounded w-24"></div></td>
                     <td className="table-cell"><div className="h-5 bg-slate-200 rounded-full w-20"></div></td>
                     <td className="table-cell"><div className="h-4 bg-slate-200 rounded w-12"></div></td>
                     <td className="table-cell"><div className="h-4 bg-slate-200 rounded w-28"></div></td>
@@ -551,7 +566,7 @@ export default function VehicleAvailability() {
                 ))
               ) : vehicles.length === 0 ? (
                 <tr>
-                  <td colSpan={7}>
+                  <td colSpan={8}>
                     {activeFilterCount > 0 ? (
                       <EmptyState
                         icon={<Truck className="w-6 h-6 text-slate-400" />}
@@ -590,6 +605,26 @@ export default function VehicleAvailability() {
                           {contact ? `${contact} • ` : ''}
                           <span className="font-mono text-slate-600">{mobile}</span>
                         </p>
+                      </td>
+
+                      {/* Routes Served */}
+                      <td className="table-cell text-xs">
+                        {v.servesAllRoutes !== false && v.serves_all_routes !== false ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                            All routes
+                          </span>
+                        ) : v.routes && v.routes.length > 0 ? (
+                          <div className="flex items-center gap-1 font-medium text-slate-700 truncate max-w-[170px]" title={v.routes.map(r => `${r.from} → ${r.to}`).join(', ')}>
+                            <span>{v.routes[0].from} → {v.routes[0].to}</span>
+                            {v.routes.length > 1 && (
+                              <span className="inline-block text-[10px] text-navy-600 bg-navy-50 border border-navy-200 px-1.5 py-0.2 rounded font-semibold whitespace-nowrap">
+                                +{v.routes.length - 1}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-amber-600 italic text-[11px]">Unassigned</span>
+                        )}
                       </td>
 
                       {/* Vehicle Type */}
@@ -800,6 +835,7 @@ export default function VehicleAvailability() {
               ['Availability Status', selected.availabilityStatus || selected.status],
               ['Active Status', (selected.isActive !== false ? 'Active' : 'Inactive')],
               ['Available Date', formatDate(selected.available_date || selected.availableDate)],
+              ['Routes Served', (selected.servesAllRoutes !== false && selected.serves_all_routes !== false) ? 'All routes of this broker' : (selected.routes?.map((r) => `${r.from} → ${r.to}`).join(', ') || 'None (unassigned)')],
               ['Notes', selected.notes || '—'],
             ].map(([l, v]) => (
               <div key={l} className="flex gap-4">
@@ -979,6 +1015,79 @@ function VehicleForm({
           { value: 'false', label: 'Inactive / Grounded' },
         ]}
       />
+
+      {/* Routes this vehicle serves */}
+      <div className="col-span-2 border border-slate-200 rounded-lg p-3 bg-slate-50">
+        <label className="block text-xs font-semibold text-slate-700 mb-2">
+          Routes this vehicle serves <span className="text-red-500">*</span>
+        </label>
+        <div className="flex items-center gap-4 text-xs font-medium text-slate-700 mb-2">
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="radio"
+              name="va_servesAllRoutes"
+              checked={form.servesAllRoutes !== false}
+              onChange={() => setField('servesAllRoutes', true)}
+              className="text-navy-600 focus:ring-navy-500"
+            />
+            <span>All routes of this broker</span>
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="radio"
+              name="va_servesAllRoutes"
+              checked={form.servesAllRoutes === false}
+              onChange={() => setField('servesAllRoutes', false)}
+              className="text-navy-600 focus:ring-navy-500"
+            />
+            <span>Specific routes only</span>
+          </label>
+        </div>
+
+        {form.servesAllRoutes === false && (
+          <div className="mt-2 pt-2 border-t border-slate-200">
+            {(!selectedBroker?.routes || selectedBroker.routes.length === 0) ? (
+              <p className="text-xs text-amber-600 italic">
+                This broker has no routes registered. Please add routes to the broker or select "All routes".
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                {selectedBroker.routes.map((r, idx) => {
+                  const isChecked = (form.routes || []).some(
+                    (vr) => vr.from?.toLowerCase() === r.from?.toLowerCase() && vr.to?.toLowerCase() === r.to?.toLowerCase()
+                  );
+                  return (
+                    <label key={idx} className="flex items-center gap-2 p-1.5 bg-white rounded border border-slate-200 text-xs text-slate-700 cursor-pointer hover:bg-slate-50">
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        onChange={(e) => {
+                          const cur = form.routes || [];
+                          if (e.target.checked) {
+                            setField('routes', [...cur, { from: r.from, to: r.to }]);
+                          } else {
+                            setField(
+                              'routes',
+                              cur.filter(
+                                (vr) => !(vr.from?.toLowerCase() === r.from?.toLowerCase() && vr.to?.toLowerCase() === r.to?.toLowerCase())
+                              )
+                            );
+                          }
+                        }}
+                        className="rounded text-navy-600 focus:ring-navy-500"
+                      />
+                      <span className="truncate">{r.from} → {r.to}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+        {errors.routes && (
+          <p className="text-xs text-red-600 mt-1.5">{errors.routes}</p>
+        )}
+      </div>
 
       {/* Notes */}
       <FormTextarea

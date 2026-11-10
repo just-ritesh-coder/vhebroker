@@ -62,6 +62,10 @@ const VehicleSchema = new mongoose.Schema(
       type: [VehicleRouteSchema],
       default: [],
     },
+    servesAllRoutes: {
+      type: Boolean,
+      default: true,
+    },
     isActive: {
       type: Boolean,
       default: true,
