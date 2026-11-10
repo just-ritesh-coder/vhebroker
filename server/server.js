@@ -8,6 +8,7 @@ const morgan = require('morgan');
 
 const { connectDB, closeDB } = require('./config/db');
 require('./models'); // Register Mongoose models
+const rateLimit = require('express-rate-limit');
 const healthRoutes = require('./routes/healthRoutes');
 const authRoutes = require('./routes/authRoutes');
 const brokerRoutes = require('./routes/brokerRoutes');
@@ -16,19 +17,51 @@ const routeRoutes = require('./routes/routeRoutes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 // ── Startup Security Validation ──
+const isProduction = process.env.NODE_ENV === 'production';
+const startupErrors = [];
+
 if (!process.env.JWT_SECRET || process.env.JWT_SECRET.trim().length < 32) {
-  console.error('[FATAL] JWT_SECRET is missing or shorter than 32 characters in environment variables. Server cannot start securely.');
+  startupErrors.push('JWT_SECRET is missing or shorter than 32 characters in environment variables.');
+}
+
+if (isProduction) {
+  if (!process.env.MONGODB_URI || !process.env.MONGODB_URI.trim()) {
+    startupErrors.push('MONGODB_URI is required in production.');
+  }
+  if (!process.env.CORS_ORIGIN || !process.env.CORS_ORIGIN.trim()) {
+    startupErrors.push('CORS_ORIGIN is required in production.');
+  }
+}
+
+if (startupErrors.length > 0) {
+  console.error('[FATAL] Server startup validation failed:');
+  startupErrors.forEach((err) => console.error(`  - ${err}`));
   process.exit(1);
 }
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// ── Security Headers ──
-app.use(helmet());
+// Enable reverse proxy trust (1 hop) for Render / cloud deployments so rate limiters inspect real client IP
+app.set('trust proxy', 1);
 
-// ── CORS Configuration (supports comma-separated origins) ──
-const allowedOrigins = (process.env.CORS_ORIGIN || '*')
+// ── Security Headers ──
+// Helmet defaults with HSTS enforced in production (365 days + includeSubDomains + preload)
+app.use(
+  helmet({
+    hsts: isProduction
+      ? { maxAge: 31536000, includeSubDomains: true, preload: true }
+      : false,
+  })
+);
+
+// ── CORS Configuration ──
+// Rule:
+// 1. Packaged Electron apps (file:// origin) send Origin: "null" or no Origin header.
+//    Allowed safely because all sensitive endpoints mandate Bearer JWT (no cookie CSRF vector).
+// 2. Non-browser clients (curl, mobile apps, test scripts) send no Origin header (allowed).
+// 3. Browser-based origins must match CORS_ORIGIN.
+const allowedOrigins = (process.env.CORS_ORIGIN || '')
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean);
@@ -36,12 +69,16 @@ const allowedOrigins = (process.env.CORS_ORIGIN || '*')
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (like mobile apps, curl, Postman)
-      if (!origin) return callback(null, true);
+      // Allow requests with no origin or origin === 'null' (packaged desktop Electron execution)
+      if (!origin || origin === 'null') {
+        return callback(null, true);
+      }
       if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
-      return callback(new Error(`CORS origin not allowed: ${origin}`));
+      const corsErr = new Error(`CORS origin not allowed: ${origin}`);
+      corsErr.statusCode = 403;
+      return callback(corsErr);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -49,14 +86,33 @@ app.use(
   })
 );
 
+// ── General API Rate Limiting (300 requests / 15 minutes per IP) ──
+const generalApiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error: {
+      message: 'Too many requests from this IP, please try again after 15 minutes.',
+      statusCode: 429,
+    },
+  },
+  skip: (req) => req.path === '/api/v1/health' || req.method === 'OPTIONS',
+});
+
 // ── Request Logging ──
 if (process.env.NODE_ENV !== 'test') {
   app.use(morgan('dev'));
 }
 
-// ── Body Parsing ──
-app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+// ── Body Parsing (100kb limit) ──
+app.use(express.json({ limit: '100kb' }));
+app.use(express.urlencoded({ extended: true, limit: '100kb' }));
+
+// ── Mount General Rate Limiter on API routes ──
+app.use('/api', generalApiLimiter);
 
 // ── Root route ──
 app.get('/', (req, res) => {

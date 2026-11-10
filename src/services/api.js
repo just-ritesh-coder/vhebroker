@@ -15,14 +15,24 @@ export async function request(endpoint, options = {}) {
     ...options.headers,
   };
 
+  const timeoutMs = options.timeout || 25000;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
   let response;
   try {
     response = await fetch(`${API_BASE_URL}${endpoint}`, {
       ...options,
       headers,
+      signal: options.signal || controller.signal,
     });
   } catch (netErr) {
+    if (netErr.name === 'AbortError') {
+      throw new Error('Server request timed out. If the cloud server is waking up, please retry.');
+    }
     throw new Error('Server unreachable. Please check if backend is running.');
+  } finally {
+    clearTimeout(timeoutId);
   }
 
   const data = await response.json().catch(() => ({}));

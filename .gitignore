@@ -12,6 +12,11 @@ dist-electron/
 .env.*.local
 server/.env
 
+# Backups
+backups/
+server/backups/
+*.gz
+
 # Logs
 *.log
 npm-debug.log*

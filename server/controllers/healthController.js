@@ -7,6 +7,18 @@ const { getDBStatus } = require('../config/db');
  */
 const getHealth = (req, res) => {
   const dbStatus = getDBStatus();
+
+  // In production, return only status and database connected/disconnected (no version, models or uptime details)
+  if (process.env.NODE_ENV === 'production') {
+    return res.status(200).json({
+      success: true,
+      data: {
+        status: 'healthy',
+        database: dbStatus === 'connected' ? 'connected' : 'disconnected',
+      },
+    });
+  }
+
   const registeredModels = mongoose.modelNames();
 
   res.status(200).json({
