@@ -5,6 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "build": "echo 'Build complete'",
     "dev": "nodemon server.js",
     "create-admin": "node scripts/createAdmin.js",
     "backup": "node scripts/backup.js",
