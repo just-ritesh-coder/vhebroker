@@ -45,7 +45,7 @@ async function runBackup(options = {}) {
     if (!silent) console.log(`[Backup] Exporting data from database: ${dbName}...`);
 
     const [admins, brokers, vehicles] = await Promise.all([
-      Admin.find({}).lean(),
+      Admin.find({}).select('+passwordHash').lean(),
       Broker.find({}).lean(),
       Vehicle.find({}).lean(),
     ]);

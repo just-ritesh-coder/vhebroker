@@ -2,10 +2,12 @@ import React from 'react';
 import { Database, Shield, Truck, UserCheck, Cloud } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import { useAuth } from '../context/AuthContext';
+import { request } from '../services/api';
 
 export default function Settings() {
   const { admin } = useAuth();
   const [version, setVersion] = React.useState('1.0.0');
+  const [databaseStatus, setDatabaseStatus] = React.useState('checking');
 
   React.useEffect(() => {
     if (window.appInfo?.getVersion) {
@@ -14,6 +16,29 @@ export default function Settings() {
       }).catch(() => {});
     }
   }, []);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    request('/health')
+      .then((response) => {
+        const database = response?.data?.database;
+        const status = typeof database === 'string' ? database : database?.status;
+        if (!cancelled) setDatabaseStatus(status || 'unknown');
+      })
+      .catch(() => {
+        if (!cancelled) setDatabaseStatus('unreachable');
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  const databaseStatusLabel = {
+    connected: 'Connected',
+    disconnected: 'Disconnected',
+    unconfigured: 'Not configured',
+    connecting: 'Connecting',
+    unreachable: 'Backend unreachable',
+    checking: 'Checking…',
+  }[databaseStatus] || 'Status unknown';
 
   return (
     <div className="space-y-6">
@@ -115,7 +140,7 @@ export default function Settings() {
                 ['Connection Mode', 'Online-Only (Real-time Cloud)'],
                 ['Database', 'MongoDB Atlas (Cluster)'],
                 ['Backend Engine', 'Express REST API'],
-                ['Database Status', 'Active & Synchronized ✓'],
+                ['Database Status', databaseStatusLabel],
               ].map(([label, value]) => (
                 <div key={label} className="flex items-start justify-between gap-2 text-xs">
                   <span className="text-slate-500">{label}</span>

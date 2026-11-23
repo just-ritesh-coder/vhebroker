@@ -37,6 +37,12 @@ function normalizeCityName(cityName) {
     .join(' ');
 }
 
+function parseBoolean(value) {
+  if (value === true || value === 'true') return true;
+  if (value === false || value === 'false') return false;
+  return null;
+}
+
 /**
  * Validates and normalizes vehicle payload
  * @param {Object} body
@@ -147,7 +153,12 @@ function validateVehicleInput(body, isUpdate = false, brokerRoutes = null) {
     Boolean(body.from_location && body.to_location);
 
   if (rawServesAll !== undefined) {
-    sanitized.servesAllRoutes = Boolean(rawServesAll);
+    const parsedServesAll = parseBoolean(rawServesAll);
+    if (parsedServesAll === null) {
+      errors.servesAllRoutes = 'servesAllRoutes must be a boolean';
+    } else {
+      sanitized.servesAllRoutes = parsedServesAll;
+    }
   } else if (!isUpdate) {
     sanitized.servesAllRoutes = !hasExplicitRoutes;
   }
@@ -270,7 +281,12 @@ function validateVehicleInput(body, isUpdate = false, brokerRoutes = null) {
 
   // isActive / status
   if (body.isActive !== undefined) {
-    sanitized.isActive = Boolean(body.isActive);
+    const parsedIsActive = parseBoolean(body.isActive);
+    if (parsedIsActive === null) {
+      errors.isActive = 'isActive must be a boolean';
+    } else {
+      sanitized.isActive = parsedIsActive;
+    }
   } else if (body.status !== undefined) {
     const s = String(body.status).toLowerCase();
     sanitized.isActive = s === 'available' || s === 'active';
@@ -286,5 +302,6 @@ function validateVehicleInput(body, isUpdate = false, brokerRoutes = null) {
 module.exports = {
   validateVehicleInput,
   normalizeCityName,
+  parseBoolean,
 };
 

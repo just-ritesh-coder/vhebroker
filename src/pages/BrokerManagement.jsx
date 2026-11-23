@@ -1,4 +1,4 @@
-import React, { useState, useContext, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useContext, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Plus, Eye, Pencil, Users, Truck, MapPin, MessageCircle,
@@ -17,6 +17,8 @@ import { FormInput, FormSelect, FormTextarea } from '../components/FormFields';
 import { ToastContext } from '../layouts/AppLayout';
 import { brokerService } from '../services/brokerService';
 import { vehicleService } from '../services/vehicleService';
+import { summarizeRouteFleet } from '../utils/routeFleet.mjs';
+import { localDateInputValue } from '../utils/dateInput.mjs';
 import {
   INDIAN_STATES, INDIAN_CITIES, VEHICLE_TYPES,
 } from '../data/sampleData';
@@ -36,7 +38,7 @@ const EMPTY_VEHICLE_FORM = {
   vehicle_type: 'Open Body',
   quantity: '1',
   available_quantity: '1',
-  available_date: new Date().toISOString().split('T')[0],
+  available_date: localDateInputValue(),
   notes: '',
   isActive: true,
   servesAllRoutes: true,
@@ -85,6 +87,7 @@ export default function BrokerManagement() {
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const brokerRequestId = useRef(0);
   const [submitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState(null);
   const [archivedConflictId, setArchivedConflictId] = useState(null);
@@ -94,7 +97,8 @@ export default function BrokerManagement() {
   const [statsLoading, setStatsLoading] = useState(true);
 
   // ── Search & Filter States (Debounced 300ms for search) ──
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const profileId = searchParams.get('profile');
   const initialQuery = searchParams.get('q') || '';
   const [search, setSearch] = useState(initialQuery);
   const [debouncedSearch, setDebouncedSearch] = useState(initialQuery);
@@ -158,6 +162,7 @@ export default function BrokerManagement() {
 
   // ── Fetch Brokers from Server ──
   const fetchBrokers = async () => {
+    const requestId = ++brokerRequestId.current;
     setLoading(true);
     setError(null);
     try {
@@ -174,13 +179,17 @@ export default function BrokerManagement() {
         archived: showArchived ? 'true' : 'false',
       });
 
-      setBrokers(data?.brokers || []);
-      setTotalCount(data?.total || 0);
-      setTotalPages(data?.pages || 1);
+      if (requestId === brokerRequestId.current) {
+        setBrokers(data?.brokers || []);
+        setTotalCount(data?.total || 0);
+        setTotalPages(data?.pages || 1);
+      }
     } catch (err) {
-      setError(err.message || 'Server unreachable. Please check backend connection.');
+      if (requestId === brokerRequestId.current) {
+        setError(err.message || 'Server unreachable. Please check backend connection.');
+      }
     } finally {
-      setLoading(false);
+      if (requestId === brokerRequestId.current) setLoading(false);
     }
   };
 
@@ -298,8 +307,8 @@ export default function BrokerManagement() {
     setEditModal(true);
   }
 
-  async function openView(broker) {
-    setSelected(broker);
+  const openView = useCallback(async (broker) => {
+    setSelected(broker.companyName || broker.company_name ? broker : null);
     setSelectedVehicles([]);
     setSelectedSummary(broker.vehicleSummary || null);
     setViewLoading(true);
@@ -314,6 +323,19 @@ export default function BrokerManagement() {
       showToast(err.message || 'Failed to load full profile', 'error');
     } finally {
       setViewLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => {
+    if (profileId) openView({ id: profileId });
+  }, [profileId, openView]);
+
+  function closeView() {
+    setViewModal(false);
+    if (profileId) {
+      const params = new URLSearchParams(searchParams);
+      params.delete('profile');
+      setSearchParams(params, { replace: true });
     }
   }
 
@@ -443,7 +465,7 @@ export default function BrokerManagement() {
       vehicle_type: 'Open Body',
       quantity: '1',
       available_quantity: '1',
-      available_date: new Date().toISOString().split('T')[0],
+      available_date: localDateInputValue(),
       notes: '',
       isActive: true,
       servesAllRoutes: true,
@@ -675,37 +697,37 @@ export default function BrokerManagement() {
             {showArchived && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-300">
                 Status: Archived
-                <button onClick={() => setShowArchived(false)}><X className="w-3 h-3 hover:text-amber-900" /></button>
+                <button onClick={() => { setShowArchived(false); setPage(1); }}><X className="w-3 h-3 hover:text-amber-900" /></button>
               </span>
             )}
             {filterCity !== 'All' && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
                 City: {filterCity}
-                <button onClick={() => setFilterCity('All')}><X className="w-3 h-3 hover:text-slate-900" /></button>
+                <button onClick={() => { setFilterCity('All'); setPage(1); }}><X className="w-3 h-3 hover:text-slate-900" /></button>
               </span>
             )}
             {filterState !== 'All' && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
                 State: {filterState}
-                <button onClick={() => setFilterState('All')}><X className="w-3 h-3 hover:text-slate-900" /></button>
+                <button onClick={() => { setFilterState('All'); setPage(1); }}><X className="w-3 h-3 hover:text-slate-900" /></button>
               </span>
             )}
             {filterVehicleType !== 'All' && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
                 Type: {filterVehicleType}
-                <button onClick={() => setFilterVehicleType('All')}><X className="w-3 h-3 hover:text-slate-900" /></button>
+                <button onClick={() => { setFilterVehicleType('All'); setPage(1); }}><X className="w-3 h-3 hover:text-slate-900" /></button>
               </span>
             )}
             {filterAvailability !== 'All' && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
                 Fleet: {filterAvailability}
-                <button onClick={() => setFilterAvailability('All')}><X className="w-3 h-3 hover:text-slate-900" /></button>
+                <button onClick={() => { setFilterAvailability('All'); setPage(1); }}><X className="w-3 h-3 hover:text-slate-900" /></button>
               </span>
             )}
             {filterBrokerStatus !== 'All' && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
                 Status: {filterBrokerStatus === 'active' ? 'Active' : 'Inactive'}
-                <button onClick={() => setFilterBrokerStatus('All')}><X className="w-3 h-3 hover:text-slate-900" /></button>
+                <button onClick={() => { setFilterBrokerStatus('All'); setPage(1); }}><X className="w-3 h-3 hover:text-slate-900" /></button>
               </span>
             )}
             <button onClick={clearAllFilters} className="text-[11px] text-navy-600 hover:underline font-semibold ml-1">
@@ -893,7 +915,7 @@ export default function BrokerManagement() {
       </Modal>
 
       {/* ── 360° Broker Profile Modal ── */}
-      <Modal isOpen={viewModal} onClose={() => setViewModal(false)} title="Broker Profile — 360° View" size="xl">
+      <Modal isOpen={viewModal} onClose={closeView} title="Broker Profile — 360° View" size="xl">
         {viewLoading ? (
           <div className="p-16 flex flex-col items-center justify-center">
             <Loader2 className="w-8 h-8 animate-spin text-navy-600 mb-2" />
@@ -938,7 +960,7 @@ export default function BrokerManagement() {
 
             {/* D. Supported Routes */}
             <SectionHeading icon={<Route className="w-4 h-4" />} title="Supported Routes" />
-            <SupportedRoutesSection broker={selected} vehicles={selectedVehicles} summary={selectedSummary} />
+            <SupportedRoutesSection broker={selected} summary={selectedSummary} />
 
             {/* E. Vehicle Availability Records */}
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
@@ -955,7 +977,7 @@ export default function BrokerManagement() {
         ) : null}
         <div className="flex justify-between items-center px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <div className="flex gap-2">
-            <button onClick={() => { setViewModal(false); if (selected) openEdit(selected); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 rounded-lg hover:bg-navy-50 hover:text-navy-700 transition-colors border border-slate-200">
+            <button onClick={() => { closeView(); if (selected) openEdit(selected); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 rounded-lg hover:bg-navy-50 hover:text-navy-700 transition-colors border border-slate-200">
               <Pencil className="w-3.5 h-3.5" /> Edit Broker
             </button>
             {selected && (
@@ -964,7 +986,7 @@ export default function BrokerManagement() {
               </button>
             )}
           </div>
-          <SecondaryButton onClick={() => setViewModal(false)}>Close</SecondaryButton>
+          <SecondaryButton onClick={closeView}>Close</SecondaryButton>
         </div>
       </Modal>
 
@@ -1435,7 +1457,7 @@ function BrokerForm({ form, setField, errors, stateOptions }) {
           </span>
         </div>
         <p className="text-[11px] text-slate-500 mb-2.5">
-          Corridors where this broker operates. Matched during Route Search.
+          Corridors where this broker operates. Matched during Route Enquiry.
         </p>
 
         <div className="flex flex-col sm:flex-row gap-2 items-start sm:items-center">
@@ -1562,26 +1584,18 @@ function MiniMetric({ label, value, highlight, sub }) {
   );
 }
 
-function SupportedRoutesSection({ broker = null, vehicles = [], summary = null }) {
-  const routes = (Array.isArray(broker?.routes) && broker.routes.length > 0)
-    ? broker.routes
-    : (summary?.routes && summary.routes.length > 0)
-      ? summary.routes
-      : vehicles.map((v) => `${v.from_location || v.routes?.[0]?.from} → ${v.to_location || v.routes?.[0]?.to}`).filter(Boolean);
+function SupportedRoutesSection({ broker = null, summary = null }) {
+  const routes = Array.isArray(broker?.routes) ? broker.routes : [];
 
   if (routes.length === 0) return <p className="text-xs text-slate-400 italic py-2">No routes recorded.</p>;
 
-  const fleetByRoute = summary?.fleetByRoute || broker?.vehicleSummary?.fleetByRoute || [];
+  const fleetByRoute = summary?.fleetByRoute ?? broker?.vehicleSummary?.fleetByRoute ?? [];
 
   return (
     <div className="border border-slate-200 rounded-lg overflow-hidden">
       <div className="p-3 bg-slate-50 divide-y divide-slate-100 text-xs">
         {routes.map((r, idx) => {
-          const fromCity = typeof r === 'object' ? r.from : '';
-          const toCity = typeof r === 'object' ? r.to : '';
-          const rFleet = fleetByRoute.find(
-            (f) => f.from?.toLowerCase() === fromCity.toLowerCase() && f.to?.toLowerCase() === toCity.toLowerCase()
-          );
+          const rFleet = summarizeRouteFleet(fleetByRoute, r);
 
           return (
             <div key={idx} className="py-2 flex items-center justify-between gap-2">

@@ -3,7 +3,6 @@ import { NavLink } from 'react-router-dom';
 import {
   LayoutDashboard,
   Users,
-  Truck,
   MapPin,
   Settings,
   TruckIcon,
@@ -14,8 +13,7 @@ import { useAuth } from '../context/AuthContext';
 const NAV_ITEMS = [
   { to: '/',             icon: LayoutDashboard, label: 'Dashboard' },
   { to: '/brokers',      icon: Users,           label: 'Broker Management' },
-  { to: '/vehicles',     icon: Truck,           label: 'Vehicle Availability' },
-  { to: '/route-search', icon: MapPin,          label: 'Route Search' },
+  { to: '/route-search', icon: MapPin,          label: 'Route Enquiry' },
 ];
 
 const BOTTOM_NAV = [

@@ -15,7 +15,7 @@ Desktop control platform for Veer Hanuman Express transport and broker operation
    (Listens on `http://localhost:5000/api/v1`)
 2. In the project root, start Vite & Electron:
    ```bash
-   npm run electron:dev
+   npm run dev
    ```
    *Note: In development mode, Vite defaults `VITE_API_BASE_URL` to `http://localhost:5000/api/v1`.*
 

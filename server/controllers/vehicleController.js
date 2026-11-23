@@ -24,6 +24,7 @@ function formatVehicleResponse(vehicleDoc, brokerObj = null) {
           companyName: b.companyName || '',
           mobile: b.mobile || '',
           status: b.status || 'active',
+          isArchived: Boolean(b.isArchived),
           routes: Array.isArray(b.routes) ? b.routes : [],
         }
       : null;
@@ -33,6 +34,11 @@ function formatVehicleResponse(vehicleDoc, brokerObj = null) {
     ? (brokerSummary?.routes || [])
     : (Array.isArray(v.routes) ? v.routes : []);
   const firstRoute = servedRoutes.length > 0 ? servedRoutes[0] : null;
+  const brokerAvailable = b !== null && b !== undefined &&
+    (!brokerSummary || (brokerSummary.status === 'active' && !brokerSummary.isArchived));
+  const availabilityStatus = v.isActive === false || !brokerAvailable
+    ? 'Unavailable'
+    : v.availabilityStatus;
 
   return {
     ...v,
@@ -56,10 +62,11 @@ function formatVehicleResponse(vehicleDoc, brokerObj = null) {
     to_location: firstRoute ? firstRoute.to : '',
     available_date: v.availableDate || null,
     notes: v.notes || '',
+    availabilityStatus,
     status:
-      v.availabilityStatus === 'Available'
+      availabilityStatus === 'Available'
         ? 'available'
-        : v.availabilityStatus === 'Partially Available'
+        : availabilityStatus === 'Partially Available'
         ? 'partially_available'
         : 'booked',
   };
@@ -77,11 +84,11 @@ const getVehicles = async (req, res, next) => {
     const skip = (page - 1) * limit;
 
     // 1. By default, EXCLUDE vehicles belonging to archived brokers
-    const activeBrokers = await Broker.find({ isArchived: false }).select(
-      '_id name companyName mobile status'
+    const nonArchivedBrokers = await Broker.find({ isArchived: false }).select(
+      '_id name companyName mobile status isArchived'
     );
     const brokerMap = new Map();
-    activeBrokers.forEach((b) => brokerMap.set(String(b._id), b));
+    nonArchivedBrokers.forEach((b) => brokerMap.set(String(b._id), b));
     const nonArchivedBrokerIds = Array.from(brokerMap.keys());
 
     const query = {
@@ -100,7 +107,7 @@ const getVehicles = async (req, res, next) => {
           },
         });
       }
-      query.broker = bId;
+      query.broker = brokerMap.has(bId) ? bId : { $in: [] };
     }
 
     // Vehicle Type filter
@@ -111,6 +118,17 @@ const getVehicles = async (req, res, next) => {
     // Availability Status filter (supports single or comma-separated list e.g. "Available,Partially Available")
     if (req.query.availabilityStatus && req.query.availabilityStatus !== 'All') {
       const rawStatus = req.query.availabilityStatus.trim();
+      const requestedStatuses = rawStatus.split(',').map((status) => status.trim().toLowerCase());
+      if (requestedStatuses.some((status) => ['available', 'partially available'].includes(status))) {
+        const activeBrokerIds = nonArchivedBrokers
+          .filter((broker) => broker.status === 'active')
+          .map((broker) => String(broker._id));
+        if (typeof query.broker === 'string') {
+          query.broker = activeBrokerIds.includes(String(query.broker)) ? query.broker : { $in: [] };
+        } else {
+          query.broker = { $in: activeBrokerIds };
+        }
+      }
       if (rawStatus.includes(',')) {
         const statuses = rawStatus.split(',').map((s) => s.trim());
         query.availabilityStatus = {
@@ -209,7 +227,7 @@ const getVehicles = async (req, res, next) => {
 
     const total = await Vehicle.countDocuments(query);
     const vehicles = await Vehicle.find(query)
-      .populate('broker', 'name companyName mobile status routes')
+      .populate('broker', 'name companyName mobile status isArchived routes')
       .sort(sortOptions)
       .skip(skip)
       .limit(limit);
@@ -329,7 +347,7 @@ const createVehicle = async (req, res, next) => {
 
     const vehicle = new Vehicle(sanitized);
     await vehicle.save();
-    await vehicle.populate('broker', 'name companyName mobile status routes');
+    await vehicle.populate('broker', 'name companyName mobile status isArchived routes');
 
     return res.status(201).json({
       success: true,
@@ -400,7 +418,7 @@ const updateVehicle = async (req, res, next) => {
 
     Object.assign(vehicle, sanitized);
     await vehicle.save();
-    await vehicle.populate('broker', 'name companyName mobile status routes');
+    await vehicle.populate('broker', 'name companyName mobile status isArchived routes');
 
     return res.status(200).json({
       success: true,
@@ -491,7 +509,7 @@ const updateVehicleQuantity = async (req, res, next) => {
     vehicle.totalQuantity = newTotal;
     vehicle.availableQuantity = newAvail;
     await vehicle.save();
-    await vehicle.populate('broker', 'name companyName mobile status routes');
+    await vehicle.populate('broker', 'name companyName mobile status isArchived routes');
 
     return res.status(200).json({
       success: true,
@@ -532,10 +550,14 @@ const bookVehicle = async (req, res, next) => {
       });
     }
 
-    // Atomic update: only succeeds if availableQuantity >= count
+    const activeBrokerIds = await Broker.find({ isArchived: false, status: 'active' }).distinct('_id');
+
+    // Atomic update: only succeeds for an active vehicle and broker with enough quantity.
     const vehicle = await Vehicle.findOneAndUpdate(
       {
         _id: id,
+        broker: { $in: activeBrokerIds },
+        isActive: true,
         availableQuantity: { $gte: count },
       },
       [
@@ -568,7 +590,7 @@ const bookVehicle = async (req, res, next) => {
         },
       ],
       { new: true }
-    ).populate('broker', 'name companyName mobile status routes');
+    ).populate('broker', 'name companyName mobile status isArchived routes');
 
     if (!vehicle) {
       // Check whether missing or insufficient quantity
@@ -580,6 +602,21 @@ const bookVehicle = async (req, res, next) => {
             message: 'Vehicle not found',
             statusCode: 404,
           },
+        });
+      }
+
+      if (!existing.isActive) {
+        return res.status(409).json({
+          success: false,
+          error: { message: 'Cannot book a deactivated vehicle.', statusCode: 409 },
+        });
+      }
+
+      const existingBroker = await Broker.findById(existing.broker).select('status isArchived');
+      if (!existingBroker || existingBroker.isArchived || existingBroker.status !== 'active') {
+        return res.status(409).json({
+          success: false,
+          error: { message: 'Cannot book a vehicle for an inactive or archived broker.', statusCode: 409 },
         });
       }
 
@@ -668,7 +705,7 @@ const releaseVehicle = async (req, res, next) => {
         },
       ],
       { new: true }
-    ).populate('broker', 'name companyName mobile status routes');
+    ).populate('broker', 'name companyName mobile status isArchived routes');
 
     if (!vehicle) {
       const existing = await Vehicle.findById(id);
@@ -734,6 +771,13 @@ const toggleVehicleActive = async (req, res, next) => {
       });
     }
 
+    if (typeof req.body.isActive !== 'boolean') {
+      return res.status(400).json({
+        success: false,
+        error: { message: 'Field isActive must be a boolean.', statusCode: 400 },
+      });
+    }
+
     const vehicle = await Vehicle.findById(id);
     if (!vehicle) {
       return res.status(404).json({
@@ -745,9 +789,9 @@ const toggleVehicleActive = async (req, res, next) => {
       });
     }
 
-    vehicle.isActive = Boolean(req.body.isActive);
+    vehicle.isActive = req.body.isActive;
     await vehicle.save();
-    await vehicle.populate('broker', 'name companyName mobile status routes');
+    await vehicle.populate('broker', 'name companyName mobile status isArchived routes');
 
     return res.status(200).json({
       success: true,
@@ -847,11 +891,11 @@ const getBrokerVehicles = async (req, res, next) => {
  */
 const getVehicleStats = async (req, res, next) => {
   try {
-    const nonArchivedBrokers = await Broker.find({ isArchived: false }).distinct('_id');
+    const activeBrokerIds = await Broker.find({ isArchived: false, status: 'active' }).distinct('_id');
     const breakdownAgg = await Vehicle.aggregate([
       {
         $match: {
-          broker: { $in: nonArchivedBrokers },
+          broker: { $in: activeBrokerIds },
           isActive: true,
         },
       },

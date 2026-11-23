@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Users, Truck, MapPin, TrendingUp,
-  Plus, Search, UserPlus, ArrowRight, AlertTriangle, RotateCcw,
+  Search, UserPlus, ArrowRight, AlertTriangle, RotateCcw,
 } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import StatCard from '../components/StatCard';
@@ -90,7 +90,7 @@ export default function Dashboard() {
         subtitle="Veer Hanuman Express — Fleet overview and broker network"
         actions={
           <PrimaryButton onClick={() => navigate('/route-search')}>
-            <Search className="w-4 h-4" /> Route Search
+            <Search className="w-4 h-4" /> Route Enquiry
           </PrimaryButton>
         }
       />
@@ -135,7 +135,7 @@ export default function Dashboard() {
           subtitle="Ready for loading"
           icon={<Truck className="w-5 h-5" />}
           color="blue"
-          onClick={() => navigate('/vehicles')}
+          onClick={() => navigate('/brokers')}
         />
         <StatCard
           title="Active Corridors"
@@ -157,10 +157,10 @@ export default function Dashboard() {
               <p className="text-[11px] text-slate-400">Available and partially available vehicles from active brokers</p>
             </div>
             <button
-              onClick={() => navigate('/vehicles')}
+              onClick={() => navigate('/brokers')}
               className="text-xs text-navy-600 font-medium hover:underline flex items-center gap-1"
             >
-              View all <ArrowRight className="w-3.5 h-3.5" />
+              View brokers <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
           <div className="overflow-x-auto">
@@ -288,16 +288,10 @@ export default function Dashboard() {
               <UserPlus className="w-4 h-4 text-navy-500" /> Add New Transporter / Broker
             </button>
             <button
-              onClick={() => navigate('/vehicles')}
-              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm text-slate-700 hover:bg-navy-50 hover:text-navy-700 transition-colors border border-slate-200"
-            >
-              <Plus className="w-4 h-4 text-navy-500" /> Add Available Vehicle
-            </button>
-            <button
               onClick={() => navigate('/route-search')}
               className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm text-slate-700 hover:bg-navy-50 hover:text-navy-700 transition-colors border border-slate-200"
             >
-              <Search className="w-4 h-4 text-navy-500" /> Route Matching Search
+              <Search className="w-4 h-4 text-navy-500" /> Route Enquiry
             </button>
           </div>
         </div>

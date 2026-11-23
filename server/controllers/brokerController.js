@@ -115,38 +115,53 @@ const getBrokers = async (req, res, next) => {
       sortOptions = { createdAt: 1 };
     }
 
-    // Execute query
-    const total = await Broker.countDocuments(query);
-    const brokers = await Broker.find(query).sort(sortOptions).skip(skip).limit(limit);
+    // Availability is computed from vehicle records, so apply that filter before
+    // pagination to keep the result count and page boundaries accurate.
+    const hasAvailabilityFilter = req.query.availability && req.query.availability !== 'All';
+    let brokers;
+    let total;
+    let summaryMap;
 
-    // Compute vehicle summaries for all returned brokers
-    const brokerIds = brokers.map((b) => b._id);
-    const brokerStatusMap = {};
-    brokers.forEach((b) => {
-      brokerStatusMap[String(b._id)] = b.status;
-    });
-
-    const summaryMap = await computeBrokersVehicleSummary(brokerIds, brokerStatusMap);
-
-    let formattedBrokers = brokers.map((b) =>
-      formatBrokerResponse(b, summaryMap[String(b._id)])
-    );
-
-    // Availability filter post-computation if requested
-    if (req.query.availability && req.query.availability !== 'All') {
-      const availTarget = req.query.availability.trim().toLowerCase();
-      formattedBrokers = formattedBrokers.filter((b) => {
-        const currentAvail = (b.vehicleSummary?.availabilityStatus || '').toLowerCase();
-        if (availTarget === 'available') {
-          return currentAvail === 'available';
-        } else if (availTarget === 'partially available' || availTarget === 'partial') {
+    if (hasAvailabilityFilter) {
+      const allCandidates = await Broker.find(query).sort(sortOptions);
+      const brokerStatusMap = Object.fromEntries(
+        allCandidates.map((broker) => [String(broker._id), broker.status])
+      );
+      const allSummaries = await computeBrokersVehicleSummary(
+        allCandidates.map((broker) => broker._id),
+        brokerStatusMap
+      );
+      const availTarget = String(req.query.availability).trim().toLowerCase();
+      const filteredCandidates = allCandidates.filter((broker) => {
+        const currentAvail = (allSummaries[String(broker._id)]?.availabilityStatus || '').toLowerCase();
+        if (availTarget === 'available') return currentAvail === 'available';
+        if (availTarget === 'partially available' || availTarget === 'partial') {
           return currentAvail === 'partially available';
-        } else if (availTarget === 'unavailable') {
-          return currentAvail === 'unavailable';
         }
+        if (availTarget === 'unavailable') return currentAvail === 'unavailable';
         return true;
       });
+
+      total = filteredCandidates.length;
+      brokers = filteredCandidates.slice(skip, skip + limit);
+      summaryMap = Object.fromEntries(
+        brokers.map((broker) => [String(broker._id), allSummaries[String(broker._id)]])
+      );
+    } else {
+      total = await Broker.countDocuments(query);
+      brokers = await Broker.find(query).sort(sortOptions).skip(skip).limit(limit);
+      const brokerStatusMap = Object.fromEntries(
+        brokers.map((broker) => [String(broker._id), broker.status])
+      );
+      summaryMap = await computeBrokersVehicleSummary(
+        brokers.map((broker) => broker._id),
+        brokerStatusMap
+      );
     }
+
+    const formattedBrokers = brokers.map((broker) =>
+      formatBrokerResponse(broker, summaryMap[String(broker._id)])
+    );
 
     return res.status(200).json({
       success: true,

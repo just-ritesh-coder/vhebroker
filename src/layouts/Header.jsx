@@ -7,7 +7,7 @@ const PAGE_META = {
   '/':             { title: 'Dashboard',            crumbs: ['Dashboard'] },
   '/brokers':      { title: 'Broker Management',    crumbs: ['Dashboard', 'Brokers'] },
   '/vehicles':     { title: 'Vehicle Availability', crumbs: ['Dashboard', 'Vehicles'] },
-  '/route-search': { title: 'Route Search',         crumbs: ['Dashboard', 'Route Search'] },
+  '/route-search': { title: 'Route Enquiry',        crumbs: ['Dashboard', 'Route Enquiry'] },
   '/settings':     { title: 'Settings',             crumbs: ['Dashboard', 'Settings'] },
 };
 

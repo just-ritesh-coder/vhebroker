@@ -53,6 +53,8 @@ const searchRoutes = async (req, res, next) => {
         data: {
           results: [],
           totalMatched: 0,
+          routeBrokerCount: 0,
+          routeBrokersWithoutVehicles: 0,
           criteria: {
             fromCity: fromCity || null,
             toCity: toCity || null,
@@ -191,7 +193,9 @@ const searchRoutes = async (req, res, next) => {
 
       const isQuantitySufficient = v.availableQuantity >= reqQty;
       const isBrokerQuantitySufficient = totalMatchingAvail >= reqQty;
-      const isExactMatch = isExactRouteMatch && isExactTypeMatch && isQuantitySufficient;
+      // Quantity is evaluated across all qualifying vehicles for this broker,
+      // matching the per-route summary and allowing a requirement to span records.
+      const isExactMatch = isExactRouteMatch && isExactTypeMatch && isBrokerQuantitySufficient;
 
       const perRouteSummary = {
         route: matchedRoute || 'General Service',
@@ -241,6 +245,69 @@ const searchRoutes = async (req, res, next) => {
       };
     });
 
+    // Keep route-qualified brokers visible even when their fleet has no vehicle
+    // matching the current search. The UI labels these separately so they are
+    // never mistaken for available vehicles.
+    const brokersWithVehicleMatches = new Set(routeServingVehicles.map((v) => String(v.broker)));
+    const brokersWithoutVehicles = matchedBrokers.filter(
+      (broker) => !brokersWithVehicleMatches.has(String(broker._id))
+    );
+    const brokerOnlyResults = brokersWithoutVehicles.map((broker) => {
+      const matchedRoute = broker.routes.find((route) => {
+        if (fromCity && toCity) {
+          return route.from.toLowerCase() === fromCity.toLowerCase() && route.to.toLowerCase() === toCity.toLowerCase();
+        }
+        if (fromCity) return route.from.toLowerCase() === fromCity.toLowerCase();
+        if (toCity) return route.to.toLowerCase() === toCity.toLowerCase();
+        return false;
+      }) || broker.routes[0];
+
+      return {
+        id: `broker-${broker._id}`,
+        _id: `broker-${broker._id}`,
+        broker_id: broker._id,
+        company_name: broker.companyName || '',
+        contact_person: broker.contactPerson || broker.name || '',
+        broker_mobile: broker.mobile || '',
+        broker_city: broker.city || '',
+        broker_state: broker.state || '',
+        broker_routes: broker.routes,
+        matched_route: matchedRoute ? `${matchedRoute.from} → ${matchedRoute.to}` : 'General Service',
+        from_location: fromCity || matchedRoute?.from || '',
+        to_location: toCity || matchedRoute?.to || '',
+        vehicle_type: 'No matching vehicles',
+        weight_capacity: null,
+        quantity: 0,
+        available_quantity: 0,
+        available_date: null,
+        notes: '',
+        status: 'Unavailable',
+        servesAllRoutes: false,
+        routes: [],
+        matchingVehicles: [],
+        matching_vehicles: [],
+        perRouteSummary: {
+          route: matchedRoute ? `${matchedRoute.from} → ${matchedRoute.to}` : 'General Service',
+          requiredQuantity: reqQty,
+          matchingAvailable: 0,
+          sufficiencyStatus: 'No matching vehicles listed',
+        },
+        per_route_summary: {
+          route: matchedRoute ? `${matchedRoute.from} → ${matchedRoute.to}` : 'General Service',
+          requiredQuantity: reqQty,
+          matchingAvailable: 0,
+          sufficiencyStatus: 'No matching vehicles listed',
+        },
+        isBrokerOnly: true,
+        isExactMatch: false,
+        isExactRouteMatch: true,
+        isExactTypeMatch: false,
+        isQuantitySufficient: false,
+        isBrokerQuantitySufficient: false,
+        required_quantity: reqQty,
+      };
+    });
+
     // Sort: Exact matches first, then sufficient quantity, then available quantity descending
     formattedResults.sort((a, b) => {
       if (a.isExactMatch !== b.isExactMatch) return a.isExactMatch ? -1 : 1;
@@ -252,8 +319,10 @@ const searchRoutes = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       data: {
-        results: formattedResults,
+      results: [...formattedResults, ...brokerOnlyResults],
         totalMatched: formattedResults.length,
+      routeBrokerCount: matchedBrokers.length,
+      routeBrokersWithoutVehicles: brokerOnlyResults.length,
         criteria: {
           fromCity: fromCity || null,
           toCity: toCity || null,

@@ -1,4 +1,4 @@
-import React, { useState, useContext, useMemo, useEffect } from 'react';
+import React, { useState, useContext, useMemo, useEffect, useRef } from 'react';
 import {
   Plus, Pencil, Trash2, Truck, Eye, RotateCcw, AlertTriangle,
   Loader2, Power, MinusCircle, PlusCircle, Building2,
@@ -15,6 +15,7 @@ import { ToastContext } from '../layouts/AppLayout';
 import { vehicleService } from '../services/vehicleService';
 import { brokerService } from '../services/brokerService';
 import { VEHICLE_TYPES } from '../data/sampleData';
+import { dateInputValue, localDateInputValue } from '../utils/dateInput.mjs';
 
 const TYPE_FILTER_OPTIONS = [
   { value: 'All', label: 'All Types' },
@@ -51,7 +52,7 @@ const EMPTY_FORM = {
   weight_capacity: '15',
   quantity: '1',
   available_quantity: '1',
-  available_date: new Date().toISOString().split('T')[0],
+  available_date: localDateInputValue(),
   notes: '',
   isActive: true,
   servesAllRoutes: true,
@@ -100,6 +101,7 @@ export default function VehicleAvailability() {
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const vehicleRequestId = useRef(0);
 
   // ── Filters & Search (Debounced 300ms) ──
   const [search, setSearch] = useState('');
@@ -139,8 +141,16 @@ export default function VehicleAvailability() {
     async function loadBrokers() {
       setBrokersLoading(true);
       try {
-        const data = await brokerService.list({ limit: 100, status: 'active', archived: 'false' });
-        setActiveBrokers(data?.brokers || []);
+        const allBrokers = [];
+        let page = 1;
+        let pages = 1;
+        while (page <= pages) {
+          const data = await brokerService.list({ page, limit: 50, status: 'active', archived: 'false' });
+          allBrokers.push(...(data?.brokers || []));
+          pages = Math.max(1, data?.pages || 1);
+          page += 1;
+        }
+        setActiveBrokers(allBrokers);
       } catch (_) {
         // Handled silently
       } finally {
@@ -173,6 +183,7 @@ export default function VehicleAvailability() {
 
   // ── Fetch Vehicles from Server ──
   const fetchVehicles = async () => {
+    const requestId = ++vehicleRequestId.current;
     setLoading(true);
     setError(null);
     try {
@@ -195,13 +206,17 @@ export default function VehicleAvailability() {
         sort: sortOption,
       });
 
-      setVehicles(data?.vehicles || []);
-      setTotalCount(data?.total || 0);
-      setTotalPages(data?.pages || 1);
+      if (requestId === vehicleRequestId.current) {
+        setVehicles(data?.vehicles || []);
+        setTotalCount(data?.total || 0);
+        setTotalPages(data?.pages || 1);
+      }
     } catch (err) {
-      setError(err.message || 'Failed to connect to backend server');
+      if (requestId === vehicleRequestId.current) {
+        setError(err.message || 'Failed to connect to backend server');
+      }
     } finally {
-      setLoading(false);
+      if (requestId === vehicleRequestId.current) setLoading(false);
     }
   };
 
@@ -288,7 +303,7 @@ export default function VehicleAvailability() {
       weight_capacity: String(v.weight_capacity || v.capacityTons || ''),
       quantity: String(v.quantity ?? v.totalQuantity ?? 1),
       available_quantity: String(v.available_quantity ?? v.availableQuantity ?? 1),
-      available_date: v.available_date || v.availableDate ? new Date(v.available_date || v.availableDate).toISOString().split('T')[0] : '',
+      available_date: dateInputValue(v.available_date || v.availableDate),
       notes: v.notes || '',
       isActive: v.isActive !== undefined ? v.isActive : true,
       servesAllRoutes: v.servesAllRoutes !== false && v.serves_all_routes !== false,
@@ -681,7 +696,7 @@ export default function VehicleAvailability() {
                           {/* Book 1 */}
                           <button
                             title="Book 1 vehicle"
-                            disabled={isBusy || avail <= 0}
+                            disabled={isBusy || avail <= 0 || !isActive || v.brokerSummary?.status === 'inactive' || v.brokerSummary?.isArchived}
                             onClick={() => handleBook(v)}
                             className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 rounded-md border border-rose-200 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                           >

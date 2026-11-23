@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { getWhatsAppEnquiryUrl, validateRouteEnquiry } from './routeEnquiry.mjs';
+
+const enquiry = { from_city: 'Bhiwandi', to_city: 'Chennai', required_quantity: '', weight: '' };
+
+test('accepts cities alone and optional enquiry fields without a remark', () => {
+  assert.deepEqual(validateRouteEnquiry(enquiry), {});
+  assert.deepEqual(validateRouteEnquiry({
+    ...enquiry, required_quantity: '2', weight: '15', vehicle_type: 'Container', material_type: 'Textile',
+  }), {});
+});
+
+test('rejects blank cities, nonpositive capacity and fractional or nonpositive quantity', () => {
+  const errors = validateRouteEnquiry({ from_city: ' ', to_city: '', required_quantity: '1.5', weight: '0' });
+  assert.deepEqual(Object.keys(errors), ['from_city', 'to_city', 'required_quantity', 'weight']);
+  assert.ok(validateRouteEnquiry({ ...enquiry, required_quantity: '-1' }).required_quantity);
+  assert.deepEqual(validateRouteEnquiry({ ...enquiry, weight: '0.5' }), {});
+});
+
+test('WhatsApp requires a remark and a valid saved mobile', () => {
+  assert.throws(() => getWhatsAppEnquiryUrl('9876543210', ' \n '), /Enter a remark/);
+  for (const number of ['', '1234567890', '+1 9876543210', '9876543210 ext 42']) {
+    assert.throws(() => getWhatsAppEnquiryUrl(number, 'Enquiry'), /valid Indian mobile/);
+  }
+});
+
+test('WhatsApp uses the selected number and preserves every character of the remark', () => {
+  const remark = '  Bhiwandi se Chennai ke liye gaadi chahiye.\nAvailable ho toh contact karein. & धन्यवाद!  ';
+  for (const mobile of ['9123456789', '+91 91234-56789', '09123456789']) {
+    const url = new URL(getWhatsAppEnquiryUrl(mobile, remark));
+    assert.equal(url.origin, 'https://wa.me');
+    assert.equal(url.pathname, '/919123456789');
+    assert.deepEqual([...url.searchParams], [['text', remark]]);
+  }
+});
