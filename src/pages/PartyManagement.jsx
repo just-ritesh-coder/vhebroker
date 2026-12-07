@@ -1,0 +1,246 @@
+import React, { useContext, useEffect, useState } from 'react';
+import { Building2, Eye, Mail, MapPin, Pencil, Phone, Plus, Power, Search, UserRound } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import PageHeader from '../components/PageHeader';
+import EmptyState from '../components/EmptyState';
+import Modal from '../components/Modal';
+import StatusBadge from '../components/StatusBadge';
+import { FormInput, FormSelect, FormTextarea } from '../components/FormFields';
+import { PrimaryButton, SecondaryButton } from '../components/Buttons';
+import { ToastContext } from '../layouts/AppLayout';
+import { partyService } from '../services/partyService';
+
+const EMPTY_PARTY = {
+  companyName: '', contactPerson: '', email: '', mobile: '', gstin: '', address: '', city: '', state: '', notes: '', status: 'active',
+  proposalAutomation: { enabled: false, frequency: 'weekly', sendTime: '10:00', timezone: 'Asia/Kolkata', maxEmails: 1, emailsSent: 0, lastSentAt: null, nextSendAt: null, pausedAt: null },
+};
+
+const FREQUENCY_OPTIONS = [
+  { value: 'daily', label: 'Daily' },
+  { value: 'every2Days', label: 'Every 2 Days' },
+  { value: 'every3Days', label: 'Every 3 Days' },
+  { value: 'weekly', label: 'Weekly' },
+];
+
+function automationDefaults(value = {}) {
+  return { ...EMPTY_PARTY.proposalAutomation, ...value };
+}
+
+function formatDate(value) {
+  return value ? new Date(value).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+}
+
+function formatAutomationDate(value) {
+  return value ? new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : 'Not scheduled';
+}
+
+function PartyForm({ value, onChange, errors }) {
+  const set = (key, next) => onChange({ ...value, [key]: next });
+  const automation = automationDefaults(value.proposalAutomation);
+  const setAutomation = (key, next) => set('proposalAutomation', { ...automation, [key]: next });
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-6">
+      <FormInput id="party-company" label="Company Name" required value={value.companyName} onChange={(e) => set('companyName', e.target.value)} error={errors.companyName} />
+      <FormInput id="party-contact" label="Contact Person" value={value.contactPerson} onChange={(e) => set('contactPerson', e.target.value)} />
+      <FormInput id="party-email" label="Email" required type="email" value={value.email} onChange={(e) => set('email', e.target.value)} error={errors.email} />
+      <FormInput id="party-mobile" label="Mobile Number" type="tel" inputMode="tel" value={value.mobile} onChange={(e) => set('mobile', e.target.value)} />
+      <FormInput id="party-gstin" label="GSTIN" value={value.gstin} onChange={(e) => set('gstin', e.target.value.toUpperCase())} />
+      <FormSelect id="party-status" label="Status" value={value.status} onChange={(e) => set('status', e.target.value)} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} />
+      <FormInput id="party-address" label="Address" value={value.address} onChange={(e) => set('address', e.target.value)} className="sm:col-span-2" />
+      <FormInput id="party-city" label="City" value={value.city} onChange={(e) => set('city', e.target.value)} />
+      <FormInput id="party-state" label="State" value={value.state} onChange={(e) => set('state', e.target.value)} />
+      <FormTextarea id="party-notes" label="Notes" rows={3} value={value.notes} onChange={(e) => set('notes', e.target.value)} className="sm:col-span-2" />
+      <fieldset className="sm:col-span-2 border-t border-slate-100 pt-4">
+        <legend className="text-sm font-semibold text-slate-700">Proposal Email Automation</legend>
+        <p className="text-xs text-slate-500 mt-1 mb-3">Configuration only. No emails are sent until a scheduler is added.</p>
+        <label className="flex items-center gap-3 text-sm text-slate-700 mb-4">
+          <input type="checkbox" checked={Boolean(automation.enabled)} onChange={(e) => setAutomation('enabled', e.target.checked)} className="h-4 w-4 rounded border-slate-300 text-navy-700" />
+          <span>Enable Automatic Proposal Email</span>
+          <span className="text-xs text-slate-400">{automation.enabled ? 'ON' : 'OFF'}</span>
+        </label>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <FormSelect id="party-frequency" label="Frequency" value={automation.frequency} onChange={(e) => setAutomation('frequency', e.target.value)} options={FREQUENCY_OPTIONS} />
+          <FormInput id="party-send-time" label="Send Time" type="time" value={automation.sendTime} onChange={(e) => setAutomation('sendTime', e.target.value)} error={errors.sendTime} />
+          <FormInput id="party-max-emails" label="Maximum Emails" type="number" min="1" step="1" inputMode="numeric" value={automation.maxEmails} onChange={(e) => setAutomation('maxEmails', e.target.value)} error={errors.maxEmails} />
+        </div>
+        <p className="text-[11px] text-slate-500 mt-3">Timezone: Asia/Kolkata · Sent: {automation.emailsSent || 0} · Last sent: {formatAutomationDate(automation.lastSentAt)} · Next scheduled: {formatAutomationDate(automation.nextSendAt)}</p>
+      </fieldset>
+    </div>
+  );
+}
+
+function Detail({ label, value, icon }) {
+  if (!value) return null;
+  return <div className="flex gap-3 items-start"><span className="text-navy-600 mt-0.5">{icon}</span><div><p className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">{label}</p><p className="text-sm text-slate-700 break-words">{value}</p></div></div>;
+}
+
+export default function PartyManagement() {
+  const showToast = useContext(ToastContext);
+  const [parties, setParties] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('');
+  const [automationFilter, setAutomationFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState(EMPTY_PARTY);
+  const [formErrors, setFormErrors] = useState({});
+  const [editing, setEditing] = useState(null);
+  const [viewing, setViewing] = useState(null);
+  const [logs, setLogs] = useState([]);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [sendingNow, setSendingNow] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [searchParams] = useSearchParams();
+
+  useEffect(() => {
+    const filter = searchParams.get('automation') || '';
+    if (['active', 'paused', 'never-sent', 'failed'].includes(filter)) setAutomationFilter(filter);
+  }, [searchParams]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      let active = true;
+      setLoading(true); setError('');
+      partyService.list({ page, limit: 12, q: search.trim() || undefined, status: status || undefined, automation: automationFilter || undefined })
+        .then((data) => { if (active) { setParties(data.parties || []); setTotal(data.total || 0); setPages(data.pages || 1); } })
+        .catch((err) => { if (active) setError(err.message || 'Failed to load parties'); })
+        .finally(() => { if (active) setLoading(false); });
+      return () => { active = false; };
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [page, search, status, automationFilter]);
+
+  function openAdd() { setEditing('new'); setForm(EMPTY_PARTY); setFormErrors({}); }
+  function openEdit(party) { setEditing(party); setForm({ ...EMPTY_PARTY, ...party, proposalAutomation: automationDefaults(party.proposalAutomation) }); setFormErrors({}); }
+  async function openView(party) {
+    setViewing(party); setLogs([]); setLogsLoading(true);
+    try {
+      const [profile, activity] = await Promise.all([
+        partyService.getById(party._id || party.id),
+        partyService.emailLogs(party._id || party.id),
+      ]);
+      setViewing(profile || party); setLogs(activity?.logs || []);
+    } catch (err) { showToast(err.message || 'Failed to load party activity', 'error'); }
+    finally { setLogsLoading(false); }
+  }
+  function validate() {
+    const next = {};
+    if (!form.companyName.trim()) next.companyName = 'Required';
+    if (!form.email.trim()) next.email = 'Required';
+    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) next.email = 'Enter a valid email';
+    const automation = automationDefaults(form.proposalAutomation);
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(automation.sendTime)) next.sendTime = 'Use HH:mm format';
+    if (!Number.isInteger(Number(automation.maxEmails)) || Number(automation.maxEmails) < 1) next.maxEmails = 'Enter a positive whole number';
+    setFormErrors(next);
+    return Object.keys(next).length === 0;
+  }
+  async function save() {
+    if (!validate()) return;
+    setSaving(true);
+    try {
+      const saved = editing === 'new' ? await partyService.create(form) : await partyService.update(editing._id || editing.id, form);
+      const savedId = saved?._id || saved?.id || editing?._id || editing?.id;
+      if (savedId) await partyService.updateAutomation(savedId, 'configure', { ...automationDefaults(form.proposalAutomation), timezone: 'Asia/Kolkata' });
+      setEditing(null); setPage(1); showToast(editing === 'new' ? 'Party added successfully' : 'Party updated successfully', 'success');
+      const data = await partyService.list({ page: 1, limit: 12, q: search.trim() || undefined, status: status || undefined, automation: automationFilter || undefined });
+      setParties(data.parties || []); setTotal(data.total || 0); setPages(data.pages || 1);
+    } catch (err) { showToast(err.message || 'Failed to save party', 'error'); } finally { setSaving(false); }
+  }
+  async function toggleStatus(party) {
+    try {
+      await partyService.setStatus(party._id || party.id, party.status === 'active' ? 'inactive' : 'active');
+      showToast('Party status updated', 'success');
+      setParties((items) => status ? items.filter((item) => item._id !== party._id) : items.map((item) => item._id === party._id ? { ...item, status: item.status === 'active' ? 'inactive' : 'active' } : item));
+    } catch (err) { showToast(err.message || 'Failed to update status', 'error'); }
+  }
+
+  async function automationAction(action) {
+    if (!viewing) return;
+    try {
+      const updated = await partyService.updateAutomation(viewing._id || viewing.id, action, { ...automationDefaults(viewing.proposalAutomation), timezone: 'Asia/Kolkata' });
+      setViewing(updated);
+      setParties((items) => items.map((item) => item._id === updated._id ? updated : item));
+      const activity = await partyService.emailLogs(updated._id);
+      setLogs(activity?.logs || []);
+      showToast(action === 'pause' ? 'Proposal automation paused' : action === 'resume' ? 'Proposal automation resumed' : 'Proposal automation enabled', 'success');
+    } catch (err) { showToast(err.message || 'Failed to update proposal automation', 'error'); }
+  }
+
+  async function sendNow() {
+    if (!viewing) return;
+    setSendingNow(true);
+    try {
+      await partyService.sendNow(viewing._id || viewing.id);
+      const activity = await partyService.emailLogs(viewing._id || viewing.id);
+      setLogs(activity?.logs || []);
+      showToast('Proposal email sent successfully', 'success');
+    } catch (err) { showToast(err.message || 'Failed to send proposal email', 'error'); }
+    finally { setSendingNow(false); }
+  }
+
+  return (
+    <div className="max-w-7xl mx-auto">
+      <PageHeader title="Parties" subtitle={`${total} companies and prospects`} actions={<PrimaryButton onClick={openAdd}><Plus className="w-4 h-4" /> Add Party</PrimaryButton>} />
+      <div className="bg-white rounded-xl border border-slate-200 p-3 mb-4 flex flex-col sm:flex-row gap-2">
+        <div className="relative flex-1"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" /><input aria-label="Search parties" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search company, contact, email or mobile" className="form-input pl-9" /></div>
+        <select aria-label="Party status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="form-select sm:w-40"><option value="">All Status</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+        <select aria-label="Automation filter" value={automationFilter} onChange={(e) => { setAutomationFilter(e.target.value); setPage(1); }} className="form-select sm:w-44"><option value="">All Email Activity</option><option value="active">Automation Active</option><option value="paused">Paused</option><option value="never-sent">Never Sent</option><option value="failed">Failed</option></select>
+      </div>
+      {error && <p role="alert" className="mb-4 p-3 rounded-lg bg-red-50 text-red-700 text-sm">{error}</p>}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        {loading ? <p role="status" className="p-10 text-center text-sm text-slate-500">Loading parties…</p> : parties.length === 0 ? <EmptyState icon={<Building2 className="w-7 h-7" />} title="No parties found" description="Add a company or prospect to start your outreach list." action={<SecondaryButton onClick={openAdd}>Add Party</SecondaryButton>} /> : (
+          <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-slate-50 text-slate-500 text-xs uppercase"><tr><th className="text-left px-4 py-3">Company</th><th className="text-left px-4 py-3">Contact</th><th className="text-left px-4 py-3">Email</th><th className="text-left px-4 py-3">Status</th><th className="text-left px-4 py-3">Automation</th><th className="text-left px-4 py-3">Last Sent</th><th className="text-left px-4 py-3">Next Send</th><th className="text-right px-4 py-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{parties.map((party) => { const automation = automationDefaults(party.proposalAutomation); return <tr key={party._id} className="hover:bg-slate-50"><td className="px-4 py-3 font-semibold text-slate-800">{party.companyName}</td><td className="px-4 py-3 text-slate-600">{party.contactPerson || '—'}</td><td className="px-4 py-3 text-slate-600">{party.email}</td><td className="px-4 py-3"><StatusBadge status={party.status} /></td><td className="px-4 py-3"><span className={`text-xs font-semibold ${automation.enabled ? 'text-emerald-700' : automation.pausedAt ? 'text-amber-700' : 'text-slate-400'}`}>{automation.enabled ? 'ON' : automation.pausedAt ? 'Paused' : 'OFF'}</span></td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{formatAutomationDate(automation.lastSentAt)}</td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{automation.enabled ? formatAutomationDate(automation.nextSendAt) : '—'}</td><td className="px-4 py-3"><div className="flex justify-end gap-1"><button aria-label={`View ${party.companyName}`} className="icon-btn" onClick={() => openView(party)}><Eye className="w-4 h-4" /></button><button aria-label={`Edit ${party.companyName}`} className="icon-btn" onClick={() => openEdit(party)}><Pencil className="w-4 h-4" /></button><button aria-label={`${party.status === 'active' ? 'Deactivate' : 'Activate'} ${party.companyName}`} className="icon-btn" onClick={() => toggleStatus(party)}><Power className="w-4 h-4" /></button></div></td></tr>; })}</tbody></table></div>
+        )}
+      </div>
+      {pages > 1 && <div className="flex justify-between items-center py-4 text-sm"><span className="text-slate-500">Page {page} of {pages}</span><div className="flex gap-2"><SecondaryButton disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</SecondaryButton><SecondaryButton disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>Next</SecondaryButton></div></div>}
+
+      <Modal isOpen={Boolean(editing)} onClose={() => setEditing(null)} title={editing === 'new' ? 'Add Party' : 'Edit Party'} size="lg"><PartyForm value={form} onChange={setForm} errors={formErrors} /><div className="flex justify-end gap-2 px-6 pb-6"><SecondaryButton onClick={() => setEditing(null)}>Cancel</SecondaryButton><PrimaryButton disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save Party'}</PrimaryButton></div></Modal>
+      <Modal isOpen={Boolean(viewing)} onClose={() => setViewing(null)} title="Party Profile" size="lg">
+        {viewing && (() => {
+          const automation = automationDefaults(viewing.proposalAutomation);
+          const automationState = automation.enabled ? 'active' : automation.pausedAt ? 'paused' : 'disabled';
+          return (
+            <div className="p-6 space-y-5">
+              <div><h3 className="text-lg font-bold text-slate-800">{viewing.companyName}</h3><StatusBadge status={viewing.status} /></div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Detail label="Contact Person" value={viewing.contactPerson} icon={<UserRound className="w-4 h-4" />} />
+                <Detail label="Email" value={viewing.email} icon={<Mail className="w-4 h-4" />} />
+                <Detail label="Mobile" value={viewing.mobile} icon={<Phone className="w-4 h-4" />} />
+                <Detail label="GSTIN" value={viewing.gstin} icon={<Building2 className="w-4 h-4" />} />
+                <Detail label="Address" value={[viewing.address, viewing.city, viewing.state].filter(Boolean).join(', ')} icon={<MapPin className="w-4 h-4" />} />
+                <Detail label="Created" value={formatDate(viewing.createdAt)} icon={<Building2 className="w-4 h-4" />} />
+              </div>
+              <div className="border-t border-slate-100 pt-4">
+                <h4 className="text-sm font-semibold text-slate-700">Proposal Email Automation</h4>
+                <div className="grid grid-cols-2 gap-3 mt-3 text-sm">
+                  <Detail label="State" value={automationState === 'active' ? 'Active' : automationState === 'paused' ? 'Paused' : 'Disabled'} icon={<Power className="w-4 h-4" />} />
+                  <Detail label="Frequency" value={FREQUENCY_OPTIONS.find((option) => option.value === automation.frequency)?.label || automation.frequency} icon={<Building2 className="w-4 h-4" />} />
+                  <Detail label="Send time" value={`${automation.sendTime} (${automation.timezone})`} icon={<Building2 className="w-4 h-4" />} />
+                  <Detail label="Maximum emails" value={automation.maxEmails} icon={<Mail className="w-4 h-4" />} />
+                  <Detail label="Emails sent" value={automation.emailsSent || 0} icon={<Mail className="w-4 h-4" />} />
+                  <Detail label="Last sent" value={formatAutomationDate(automation.lastSentAt)} icon={<Mail className="w-4 h-4" />} />
+                  <Detail label="Next scheduled" value={formatAutomationDate(automation.nextSendAt)} icon={<Mail className="w-4 h-4" />} />
+                </div>
+                <div className="flex flex-wrap gap-2 mt-4">
+                  {automationState === 'disabled' && <PrimaryButton onClick={() => automationAction('enable')}>Enable</PrimaryButton>}
+                  {automationState === 'active' && <SecondaryButton onClick={() => automationAction('pause')}>Pause</SecondaryButton>}
+                  {automationState === 'paused' && <PrimaryButton onClick={() => automationAction('resume')}>Resume</PrimaryButton>}
+                  <SecondaryButton disabled={sendingNow} onClick={sendNow}>{sendingNow ? 'Sending…' : 'Send Now'}</SecondaryButton>
+                </div>
+              </div>
+              <div className="border-t border-slate-100 pt-4">
+                <h4 className="text-sm font-semibold text-slate-700">Proposal Email Activity</h4>
+                {logsLoading ? <p className="text-xs text-slate-500 mt-3">Loading activity…</p> : logs.length === 0 ? <p className="text-xs text-slate-500 mt-3">No proposal email activity yet.</p> : <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">{logs.map((log) => <div key={log._id} className="flex items-start justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs"><div><p className="font-semibold text-slate-700">{formatAutomationDate(log.timestamp)} — <span className={log.status === 'sent' ? 'text-emerald-700' : 'text-rose-700'}>{log.status === 'sent' ? 'Sent' : 'Failed'}</span></p><p className="text-slate-500">{log.trigger === 'scheduled' ? 'Scheduled' : 'Manual'} · {log.recipientEmail}</p>{log.failureReason && <p className="text-rose-600 mt-0.5">{log.failureReason}</p>}</div></div>)}</div>}
+              </div>
+              {viewing.notes && <div className="border-t border-slate-100 pt-4"><p className="text-xs font-semibold uppercase text-slate-400">Notes</p><p className="text-sm text-slate-700 mt-1 whitespace-pre-wrap">{viewing.notes}</p></div>}
+              <div className="flex justify-end"><SecondaryButton onClick={() => { setViewing(null); openEdit(viewing); }}><Pencil className="w-4 h-4" /> Edit</SecondaryButton></div>
+            </div>
+          );
+        })()}
+      </Modal>
+    </div>
+  );
+}

@@ -6,12 +6,14 @@ import StatCard from '../components/StatCard';
 import { PrimaryButton, SecondaryButton } from '../components/Buttons';
 import usePullToRefresh from '../hooks/usePullToRefresh';
 import { brokerService } from '../services/brokerService';
+import { partyService } from '../services/partyService';
 
 export default function Dashboard() {
   const navigate = useNavigate();
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [partyStats, setPartyStats] = useState(null);
   const requestId = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -20,6 +22,7 @@ export default function Dashboard() {
     setError('');
     try {
       const data = await brokerService.stats();
+      const parties = await partyService.stats().catch(() => null);
       if (id !== requestId.current) return;
       if (data.activeRoutesCount == null) {
         const routes = await brokerService.routeStats().catch(() => null);
@@ -28,6 +31,7 @@ export default function Dashboard() {
       } else {
         setStats(data);
       }
+      setPartyStats(parties);
     } catch (err) {
       if (id === requestId.current) setError(err.message || 'Failed to load broker statistics.');
     } finally {
@@ -70,6 +74,16 @@ export default function Dashboard() {
         <StatCard title="Supported Routes" value={stats?.activeRoutesCount ?? '—'}
           icon={<MapPin className="w-5 h-5" />} color="purple" onClick={() => navigate('/route-search')} />
       </div>
+
+      <section aria-label="Proposal email overview" className="mb-5">
+        <h2 className="text-sm font-semibold text-slate-800 mb-2">Proposal Email Overview</h2>
+        <div className="grid grid-cols-2 desktop:grid-cols-4 gap-2 desktop:gap-4">
+          <StatCard title="Total Parties" value={partyStats?.totalParties ?? '—'} icon={<Users className="w-5 h-5" />} color="navy" onClick={() => navigate('/parties')} />
+          <StatCard title="Active Automations" value={partyStats?.activeAutomations ?? '—'} icon={<TrendingUp className="w-5 h-5" />} color="green" onClick={() => navigate('/parties?automation=active')} />
+          <StatCard title="Emails Sent" value={partyStats?.proposalEmailsSent ?? '—'} icon={<TrendingUp className="w-5 h-5" />} color="purple" onClick={() => navigate('/parties')} />
+          <StatCard title="Failed Emails" value={partyStats?.failedEmails ?? '—'} icon={<AlertTriangle className="w-5 h-5" />} color="orange" onClick={() => navigate('/parties?automation=failed')} />
+        </div>
+      </section>
 
       {loading && (
         <p role="status" className="mb-4 flex items-center gap-2 text-sm text-slate-600">

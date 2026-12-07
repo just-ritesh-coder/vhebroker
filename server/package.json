@@ -9,7 +9,8 @@
     "dev": "nodemon server.js",
     "create-admin": "node scripts/createAdmin.js",
     "backup": "node scripts/backup.js",
-    "restore": "node scripts/restore.js"
+    "restore": "node scripts/restore.js",
+    "scheduler:proposal": "node scripts/runProposalScheduler.js"
   },
   "keywords": [
     "transport",
@@ -27,8 +28,9 @@
     "express-rate-limit": "^8.7.3",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^8.8.4",
-    "morgan": "^1.10.0"
+    "mongoose": "^8.24.12",
+    "morgan": "^1.10.0",
+    "nodemailer": "^10.6.4"
   },
   "devDependencies": {
     "nodemon": "^3.1.9"

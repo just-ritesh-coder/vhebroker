@@ -16,6 +16,7 @@ const brokerRoutes = require('./routes/brokerRoutes');
 const vehicleRoutes = require('./routes/vehicleRoutes');
 const routeRoutes = require('./routes/routeRoutes');
 const quoteRoutes = require('./routes/quoteRoutes');
+const partyRoutes = require('./routes/partyRoutes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 // ── Startup Security Validation ──
@@ -132,6 +133,7 @@ app.use('/api/v1/brokers', brokerRoutes);
 app.use('/api/v1/vehicles', vehicleRoutes);
 app.use('/api/v1/routes', routeRoutes);
 app.use('/api/v1/vhe-q', quoteRoutes);
+app.use('/api/v1/parties', partyRoutes);
 
 // ── 404 & Centralized Error Handlers ──
 app.use(notFoundHandler);
