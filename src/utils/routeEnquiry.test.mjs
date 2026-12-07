@@ -27,10 +27,23 @@ test('WhatsApp requires a remark and a valid saved mobile', () => {
 
 test('WhatsApp uses the selected number and preserves every character of the remark', () => {
   const remark = '  Bhiwandi se Chennai ke liye gaadi chahiye.\nAvailable ho toh contact karein. & धन्यवाद!  ';
-  for (const mobile of ['9123456789', '+91 91234-56789', '09123456789']) {
+  for (const mobile of ['9123456789', '+91 91234-56789', '0091 91234-56789', '09123456789']) {
     const url = new URL(getWhatsAppEnquiryUrl(mobile, remark));
     assert.equal(url.origin, 'https://wa.me');
     assert.equal(url.pathname, '/919123456789');
     assert.deepEqual([...url.searchParams], [['text', remark]]);
+  }
+});
+
+test('keeps the supplied example, English and multiline Hindi remarks as the only message', () => {
+  const remarks = [
+    'Bhiwandi se Chennai ke liye gaadi chahiye. Available ho toh contact karein.',
+    'Please call about the route. +91 (office) & dispatch? 100% #ready',
+    'भिवंडी से चेन्नई के लिए गाड़ी चाहिए।\nकृपया संपर्क करें। 📦',
+  ];
+  for (const remark of remarks) {
+    const link = getWhatsAppEnquiryUrl('9000000002', remark);
+    assert.equal(link, `https://wa.me/919000000002?text=${encodeURIComponent(remark)}`);
+    assert.deepEqual([...new URL(link).searchParams], [['text', remark]]);
   }
 });

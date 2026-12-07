@@ -1,21 +1,38 @@
-import React from 'react';
-import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { lazy, useEffect } from 'react';
+import { HashRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import AppLayout from './layouts/AppLayout';
 import Dashboard from './pages/Dashboard';
-import BrokerManagement from './pages/BrokerManagement';
-import VehicleAvailability from './pages/VehicleAvailability';
-import RouteSearch from './pages/RouteSearch';
-import Settings from './pages/Settings';
 import Login from './pages/Login';
 import { Loader2 } from 'lucide-react';
+import { PrimaryButton, SecondaryButton } from './components/Buttons';
+import { minimizeAndroidApp, watchAndroidApp } from './services/platform.mjs';
 
-/**
- * Veer Hanuman Express - Transport Broker Management System (Phase 5)
- * Protected routes with AuthProvider and HashRouter
- */
+const BrokerManagement = lazy(() => import('./pages/BrokerManagement'));
+const RouteSearch = lazy(() => import('./pages/RouteSearch'));
+const Settings = lazy(() => import('./pages/Settings'));
+const QuoteDashboard = lazy(() => import('./quote/pages/Dashboard'));
+const QuoteCustomers = lazy(() => import('./quote/pages/Customers'));
+const QuoteSettings = lazy(() => import('./quote/pages/Settings'));
+const CreateQuotation = lazy(() => import('./quote/pages/CreateQuotation'));
+
 function AuthenticatedApp() {
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, loading, restoreError, retryRestore, logout } = useAuth();
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => watchAndroidApp('backButton', ({ canGoBack }) => {
+    const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+    const dialog = dialogs[dialogs.length - 1];
+    if (dialog) {
+      dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    } else if (isAuthenticated && (pathname !== '/' || search)) {
+      if (canGoBack && window.history.state?.idx > 0) navigate(-1);
+      else navigate(pathname.startsWith('/vhe-q/') ? '/vhe-q' : '/', { replace: true });
+    } else {
+      void minimizeAndroidApp().catch(() => {});
+    }
+  }), [isAuthenticated, navigate, pathname, search]);
 
   if (loading) {
     return (
@@ -23,6 +40,19 @@ function AuthenticatedApp() {
         <Loader2 className="w-10 h-10 animate-spin text-orange-500 mb-4" />
         <p className="text-sm font-medium text-slate-300">Loading VHE TBMS...</p>
       </div>
+    );
+  }
+
+  if (restoreError) {
+    return (
+      <main className="h-full overflow-auto bg-navy-950 text-white flex flex-col justify-center items-center gap-3 px-5 py-6 text-center">
+        <h1 className="text-lg font-semibold">Couldn’t restore your session</h1>
+        <p role="alert" className="max-w-sm text-sm text-slate-200">{restoreError}</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          <PrimaryButton onClick={retryRestore} className="min-h-12">Try Again</PrimaryButton>
+          <SecondaryButton onClick={logout} className="min-h-12">Sign Out</SecondaryButton>
+        </div>
+      </main>
     );
   }
 
@@ -35,9 +65,13 @@ function AuthenticatedApp() {
       <Route element={<AppLayout />}>
         <Route index path="/" element={<Dashboard />} />
         <Route path="/brokers" element={<BrokerManagement />} />
-        <Route path="/vehicles" element={<VehicleAvailability />} />
+        <Route path="/vehicles" element={<Navigate to="/route-search" replace />} />
         <Route path="/route-search" element={<RouteSearch />} />
         <Route path="/settings" element={<Settings />} />
+        <Route path="/vhe-q" element={<QuoteDashboard />} />
+        <Route path="/vhe-q/customers" element={<QuoteCustomers />} />
+        <Route path="/vhe-q/settings" element={<QuoteSettings />} />
+        <Route path="/vhe-q/create-quotation" element={<CreateQuotation />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

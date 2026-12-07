@@ -1,0 +1,21 @@
+{
+  "appId": "com.veerhanumanexpress.tbms",
+  "appName": "Veer Hanuman Express",
+  "webDir": "dist-android",
+  "loggingBehavior": "none",
+  "android": {
+    "minWebViewVersion": 90,
+    "webContentsDebuggingEnabled": false
+  },
+  "server": {
+    "androidScheme": "https",
+    "errorPath": "webview-error.html"
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native",
+      "initialViewportFitValueHint": "cover",
+      "style": "LIGHT"
+    }
+  }
+}

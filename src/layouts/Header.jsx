@@ -6,9 +6,12 @@ import { useAuth } from '../context/AuthContext';
 const PAGE_META = {
   '/':             { title: 'Dashboard',            crumbs: ['Dashboard'] },
   '/brokers':      { title: 'Broker Management',    crumbs: ['Dashboard', 'Brokers'] },
-  '/vehicles':     { title: 'Vehicle Availability', crumbs: ['Dashboard', 'Vehicles'] },
   '/route-search': { title: 'Route Enquiry',        crumbs: ['Dashboard', 'Route Enquiry'] },
   '/settings':     { title: 'Settings',             crumbs: ['Dashboard', 'Settings'] },
+  '/vhe-q':        { title: 'VHE-Q',                crumbs: ['VHE-Q', 'Quotations'] },
+  '/vhe-q/customers': { title: 'Customers',        crumbs: ['VHE-Q', 'Customers'] },
+  '/vhe-q/settings': { title: 'Quotation Settings', crumbs: ['VHE-Q', 'Settings'] },
+  '/vhe-q/create-quotation': { title: 'Create Quotation', crumbs: ['VHE-Q', 'Create Quotation'] },
 };
 
 function formatDate() {
@@ -32,7 +35,19 @@ export default function Header() {
   };
 
   return (
-    <header className="h-14 flex-shrink-0 bg-white border-b border-slate-200 flex items-center px-6 gap-4">
+    <>
+      <header className="mobile-header desktop:hidden flex items-center justify-between gap-2 px-4 bg-white border-b border-slate-200 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="grid place-items-center w-8 h-8 shrink-0 rounded-lg bg-navy-600 text-white">
+            <img src="/official-logo.png" alt="" onError={(event) => { event.currentTarget.src = '/icon.png'; }} className="w-4 h-4 object-cover object-[50%_38%] rounded" aria-hidden="true" />
+          </div>
+          <span className="truncate font-bold text-sm text-navy-950">Veer Hanuman Express</span>
+        </div>
+        <button type="button" onClick={logout} aria-label="Sign out" className="grid place-items-center rounded-lg text-slate-600 hover:bg-slate-100">
+          <LogOut className="w-4 h-4" aria-hidden="true" />
+        </button>
+      </header>
+      <header className="h-14 flex-shrink-0 bg-white border-b border-slate-200 hidden desktop:flex items-center px-6 gap-4">
       {/* Breadcrumb */}
       <div className="flex items-center gap-1.5 text-sm flex-1 min-w-0">
         {meta.crumbs.map((crumb, i) => (
@@ -55,7 +70,7 @@ export default function Header() {
         <span className="text-xs text-slate-400 hidden lg:block">{formatDate()}</span>
 
         {/* Quick search input */}
-        <div className="relative hidden md:block">
+        <div className={`relative hidden md:block ${pathname.startsWith('/vhe-q') ? 'desktop:hidden' : ''}`}>
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
           <input
             type="text"
@@ -87,6 +102,7 @@ export default function Header() {
           </button>
         </div>
       </div>
-    </header>
+      </header>
+    </>
   );
 }

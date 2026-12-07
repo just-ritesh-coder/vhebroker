@@ -3,6 +3,8 @@
  * Pure JS checks - no external dependencies
  */
 
+const vehicleCapabilityTypes = require('../vehicleCapabilityTypes.json');
+
 const ALLOWED_FIELDS = [
   'name',
   'companyName',
@@ -18,6 +20,7 @@ const ALLOWED_FIELDS = [
   'city',
   'state',
   'vehicleTypes',
+  'vehicleCapabilities',
   'routes',
   'status',
   'notes',
@@ -163,6 +166,35 @@ function validateBrokerInput(body, isUpdate = false) {
       errors.vehicleTypes = 'Vehicle types must be an array of strings';
     } else {
       sanitized.vehicleTypes = body.vehicleTypes.map((v) => String(v).trim()).filter(Boolean);
+    }
+  }
+
+  if (body.vehicleCapabilities !== undefined) {
+    if (!Array.isArray(body.vehicleCapabilities)) {
+      errors.vehicleCapabilities = 'Vehicle capabilities must be an array';
+    } else {
+      const capabilities = [];
+      const seen = new Set();
+      for (const [index, entry] of body.vehicleCapabilities.entries()) {
+        const vehicleType = typeof entry?.vehicleType === 'string' ? entry.vehicleType.trim() : '';
+        const capacityTons = entry?.capacityTons;
+        if (!vehicleCapabilityTypes.includes(vehicleType)) {
+          errors.vehicleCapabilities = `Entry ${index + 1} requires a supported vehicle type`;
+          break;
+        }
+        if (!Number.isFinite(capacityTons) || capacityTons <= 0) {
+          errors.vehicleCapabilities = `Entry ${index + 1} requires a positive capacity in MT`;
+          break;
+        }
+        const key = `${vehicleType}:${capacityTons}`;
+        if (seen.has(key)) {
+          errors.vehicleCapabilities = `Entry ${index + 1} duplicates a vehicle type and capacity`;
+          break;
+        }
+        seen.add(key);
+        capabilities.push({ vehicleType, capacityTons });
+      }
+      if (!errors.vehicleCapabilities) sanitized.vehicleCapabilities = capabilities;
     }
   }
 

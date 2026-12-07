@@ -7,6 +7,7 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 
 const { connectDB, closeDB } = require('./config/db');
+const { connectQuoteDB, closeQuoteDB } = require('./config/quoteDb');
 require('./models'); // Register Mongoose models
 const rateLimit = require('express-rate-limit');
 const healthRoutes = require('./routes/healthRoutes');
@@ -14,6 +15,7 @@ const authRoutes = require('./routes/authRoutes');
 const brokerRoutes = require('./routes/brokerRoutes');
 const vehicleRoutes = require('./routes/vehicleRoutes');
 const routeRoutes = require('./routes/routeRoutes');
+const quoteRoutes = require('./routes/quoteRoutes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 // ── Startup Security Validation ──
@@ -129,6 +131,7 @@ app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/brokers', brokerRoutes);
 app.use('/api/v1/vehicles', vehicleRoutes);
 app.use('/api/v1/routes', routeRoutes);
+app.use('/api/v1/vhe-q', quoteRoutes);
 
 // ── 404 & Centralized Error Handlers ──
 app.use(notFoundHandler);
@@ -140,6 +143,7 @@ let server;
 const startServer = async () => {
   // Connect to DB (or mark unconfigured gracefully)
   await connectDB();
+  await connectQuoteDB();
 
   server = app.listen(PORT, () => {
     console.log(`[TBMS Server] Backend server running on port ${PORT}`);
@@ -184,11 +188,13 @@ const gracefulShutdown = async (signal) => {
     server.close(async () => {
       console.log('[TBMS Server] HTTP server closed.');
       await closeDB();
+      await closeQuoteDB();
       console.log('[TBMS Server] Process terminated safely.');
       process.exit(0);
     });
   } else {
     await closeDB();
+    await closeQuoteDB();
     process.exit(0);
   }
 };

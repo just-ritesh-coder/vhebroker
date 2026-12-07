@@ -1,4 +1,4 @@
-import React, { useState, useContext, useMemo, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useContext, useMemo, useEffect, useRef, useCallback, useId } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Plus, Eye, Pencil, Users, Truck, MapPin, MessageCircle,
@@ -13,12 +13,17 @@ import { PrimaryButton, SecondaryButton, DangerButton } from '../components/Butt
 import { SearchInput, FilterDropdown } from '../components/SearchFilter';
 import EmptyState from '../components/EmptyState';
 import Modal from '../components/Modal';
+import CityAutocomplete from '../components/CityAutocomplete';
 import { FormInput, FormSelect, FormTextarea } from '../components/FormFields';
 import { ToastContext } from '../layouts/AppLayout';
+import usePullToRefresh from '../hooks/usePullToRefresh';
 import { brokerService } from '../services/brokerService';
 import { vehicleService } from '../services/vehicleService';
+import { openWhatsApp as launchWhatsApp } from '../services/platform.mjs';
+import { getWhatsAppEnquiryUrl } from '../utils/routeEnquiry.mjs';
 import { summarizeRouteFleet } from '../utils/routeFleet.mjs';
 import { localDateInputValue } from '../utils/dateInput.mjs';
+import vehicleCapabilityTypes from '../../server/vehicleCapabilityTypes.json';
 import {
   INDIAN_STATES, INDIAN_CITIES, VEHICLE_TYPES,
 } from '../data/sampleData';
@@ -26,12 +31,27 @@ import {
 const STATE_OPTIONS = INDIAN_STATES.map((s) => ({ value: s, label: s }));
 const CITY_FORM_OPTIONS = INDIAN_CITIES.map((c) => ({ value: c, label: c }));
 const VEHICLE_TYPE_FORM_OPTIONS = VEHICLE_TYPES.map((t) => ({ value: t, label: t }));
+const CAPABILITY_TYPE_OPTIONS = vehicleCapabilityTypes.map((value) => ({ value, label: value }));
 
 const EMPTY_FORM = {
   company_name: '', contact_person: '', mobile: '', alt_mobile: '',
   address: '', city: '', state: '', gst_number: '', notes: '', status: 'active',
-  routes: [],
+  routes: [], vehicleCapabilities: [],
 };
+
+function brokerPayload(form, previousCapabilities = []) {
+  const { vehicleCapabilities, ...payload } = form;
+  const capabilities = vehicleCapabilities.map(({ vehicleType, capacityTons }) => ({
+    vehicleType, capacityTons: Number(capacityTons),
+  }));
+  if (capabilities.length !== previousCapabilities.length || capabilities.some((entry, index) =>
+    entry.vehicleType !== previousCapabilities[index].vehicleType ||
+    entry.capacityTons !== previousCapabilities[index].capacityTons
+  )) {
+    payload.vehicleCapabilities = capabilities;
+  }
+  return payload;
+}
 
 const EMPTY_VEHICLE_FORM = {
   weight_capacity: '15',
@@ -85,31 +105,36 @@ export default function BrokerManagement() {
   const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
-  const [loading, setLoading] = useState(true);
+  const [fetching, setFetching] = useState(true);
   const [error, setError] = useState(null);
-  const brokerRequestId = useRef(0);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const refreshBrokers = () => setRefreshVersion(version => version + 1);
+  const resultsStart = useRef(null);
   const [submitting, setSubmitting] = useState(false);
   const [apiError, setApiError] = useState(null);
   const [archivedConflictId, setArchivedConflictId] = useState(null);
 
   // ── Global Stats State ──
-  const [stats, setStats] = useState({ totalBrokers: 0, activeBrokers: 0, availableVehicles: 0 });
-  const [statsLoading, setStatsLoading] = useState(true);
+  const [stats, setStats] = useState(null);
 
   // ── Search & Filter States (Debounced 300ms for search) ──
   const [searchParams, setSearchParams] = useSearchParams();
   const profileId = searchParams.get('profile');
+  const addRequested = searchParams.get('add') === '1';
   const initialQuery = searchParams.get('q') || '';
   const [search, setSearch] = useState(initialQuery);
   const [debouncedSearch, setDebouncedSearch] = useState(initialQuery);
   const [filterCity, setFilterCity] = useState('All');
   const [filterState, setFilterState] = useState('All');
   const [filterVehicleType, setFilterVehicleType] = useState('All');
-  const [filterRoute, setFilterRoute] = useState('All');
+  const [filterFrom, setFilterFrom] = useState('All');
+  const [filterTo, setFilterTo] = useState('All');
+  const [routeDraft, setRouteDraft] = useState({ from: '', to: '' });
   const [filterAvailability, setFilterAvailability] = useState('All');
   const [filterBrokerStatus, setFilterBrokerStatus] = useState('All');
   const [showArchived, setShowArchived] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
+  const loading = fetching || search !== debouncedSearch;
 
   // ── Modals State ──
   const [addModal, setAddModal]               = useState(false);
@@ -122,6 +147,7 @@ export default function BrokerManagement() {
   const [selectedVehicles, setSelectedVehicles] = useState([]);
   const [selectedSummary, setSelectedSummary]   = useState(null);
   const [viewLoading, setViewLoading]         = useState(false);
+  const profileRequestId = useRef(0);
 
   const [form, setForm]                       = useState(EMPTY_FORM);
   const [vehicleForm, setVehicleForm]         = useState(EMPTY_VEHICLE_FORM);
@@ -130,12 +156,13 @@ export default function BrokerManagement() {
 
   // ── Debounce Search Query 300ms ──
   useEffect(() => {
+    if (search === debouncedSearch) return;
     const handler = setTimeout(() => {
       setDebouncedSearch(search);
       setPage(1);
     }, 300);
     return () => clearTimeout(handler);
-  }, [search]);
+  }, [search, debouncedSearch]);
 
   // ── Sync Quick Search URL Query Parameter ──
   useEffect(() => {
@@ -148,68 +175,62 @@ export default function BrokerManagement() {
   }, [searchParams]);
 
   // ── Fetch Broker Stats ──
-  const fetchStats = async () => {
-    setStatsLoading(true);
-    try {
-      const data = await brokerService.stats();
-      setStats(data || { totalBrokers: 0, activeBrokers: 0, availableVehicles: 0 });
-    } catch (_) {
-      // Ignored for offline banners
-    } finally {
-      setStatsLoading(false);
-    }
-  };
+  useEffect(() => {
+    let active = true;
+    brokerService.stats().then(data => {
+      if (active) setStats(data);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [refreshVersion]);
 
-  // ── Fetch Brokers from Server ──
-  const fetchBrokers = async () => {
-    const requestId = ++brokerRequestId.current;
-    setLoading(true);
+  useEffect(() => {
+    if (search !== debouncedSearch) return;
+    let active = true;
+    setFetching(true);
     setError(null);
-    try {
-      const data = await brokerService.list({
+    brokerService.list({
         page,
         limit: 12,
         q: debouncedSearch.trim() || undefined,
-        city: filterCity !== 'All' ? filterCity : undefined,
-        state: filterState !== 'All' ? filterState : undefined,
-        vehicleType: filterVehicleType !== 'All' ? filterVehicleType : undefined,
-        route: filterRoute !== 'All' ? filterRoute : undefined,
-        availability: filterAvailability !== 'All' ? filterAvailability : undefined,
-        status: filterBrokerStatus !== 'All' ? filterBrokerStatus : undefined,
+        city: filterCity,
+        state: filterState,
+        vehicleType: filterVehicleType,
+        from: filterFrom,
+        to: filterTo,
+        availability: filterAvailability,
+        status: filterBrokerStatus,
         archived: showArchived ? 'true' : 'false',
-      });
-
-      if (requestId === brokerRequestId.current) {
-        setBrokers(data?.brokers || []);
-        setTotalCount(data?.total || 0);
-        setTotalPages(data?.pages || 1);
+    }).then(data => {
+      if (!active) return;
+      const pages = data?.pages || 1;
+      if (page > pages) {
+        setPage(pages);
+        return;
       }
-    } catch (err) {
-      if (requestId === brokerRequestId.current) {
-        setError(err.message || 'Server unreachable. Please check backend connection.');
-      }
-    } finally {
-      if (requestId === brokerRequestId.current) setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchBrokers();
+      setBrokers(data?.brokers || []);
+      setTotalCount(data?.total || 0);
+      setTotalPages(pages);
+    }).catch(err => {
+      if (active) setError(err.message || 'Server unreachable. Please check backend connection.');
+    }).finally(() => {
+      if (active) setFetching(false);
+    });
+    return () => { active = false; };
   }, [
     page,
+    search,
     debouncedSearch,
     filterCity,
     filterState,
     filterVehicleType,
-    filterRoute,
+    filterFrom,
+    filterTo,
     filterAvailability,
     filterBrokerStatus,
     showArchived,
+    refreshVersion,
   ]);
-
-  useEffect(() => {
-    fetchStats();
-  }, []);
+  const pullToRefresh = usePullToRefresh(refreshBrokers, loading || addModal || editModal || viewModal || archiveModal || addVehicleModal);
 
   // ── Dynamic Options ──
   const cityOptions = useMemo(() => [
@@ -246,12 +267,13 @@ export default function BrokerManagement() {
     if (filterCity !== 'All') count++;
     if (filterState !== 'All') count++;
     if (filterVehicleType !== 'All') count++;
-    if (filterRoute !== 'All') count++;
+    if (filterFrom !== 'All') count++;
+    if (filterTo !== 'All') count++;
     if (filterAvailability !== 'All') count++;
     if (filterBrokerStatus !== 'All') count++;
     if (showArchived) count++;
     return count;
-  }, [search, filterCity, filterState, filterVehicleType, filterRoute, filterAvailability, filterBrokerStatus, showArchived]);
+  }, [search, filterCity, filterState, filterVehicleType, filterFrom, filterTo, filterAvailability, filterBrokerStatus, showArchived]);
 
   function clearAllFilters() {
     setSearch('');
@@ -259,10 +281,17 @@ export default function BrokerManagement() {
     setFilterCity('All');
     setFilterState('All');
     setFilterVehicleType('All');
-    setFilterRoute('All');
+    clearRouteFilter();
     setFilterAvailability('All');
     setFilterBrokerStatus('All');
     setShowArchived(false);
+    setPage(1);
+  }
+
+  function clearRouteFilter() {
+    setRouteDraft({ from: '', to: '' });
+    setFilterFrom('All');
+    setFilterTo('All');
     setPage(1);
   }
 
@@ -273,18 +302,45 @@ export default function BrokerManagement() {
     if (!f.contact_person?.trim()) e.contact_person = 'Required';
     if (!f.mobile?.trim()) e.mobile = 'Required';
     else if (!/^[6-9]\d{9}$/.test(f.mobile.trim())) e.mobile = 'Enter valid 10-digit Indian mobile';
+    const seen = new Set();
+    for (const [index, { vehicleType, capacityTons }] of f.vehicleCapabilities.entries()) {
+      const capacity = Number(capacityTons);
+      const key = `${vehicleType}:${capacity}`;
+      if (!vehicleCapabilityTypes.includes(vehicleType)) {
+        e.vehicleCapabilities = `Entry ${index + 1} requires a vehicle type.`;
+      } else if (!Number.isFinite(capacity) || capacity <= 0) {
+        e.vehicleCapabilities = `Entry ${index + 1} requires a capacity greater than zero.`;
+      } else if (seen.has(key)) {
+        e.vehicleCapabilities = `Entry ${index + 1} duplicates a vehicle type and capacity.`;
+      }
+      if (e.vehicleCapabilities) break;
+      seen.add(key);
+    }
     return e;
   }
-  const setField = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const setField = (k, v) => {
+    setForm((f) => ({ ...f, [k]: v }));
+    if (k === 'vehicleCapabilities' && errors.vehicleCapabilities) {
+      setErrors((current) => ({ ...current, vehicleCapabilities: undefined }));
+    }
+  };
 
   // ── Open Modals ──
-  function openAdd() {
+  const openAdd = useCallback(() => {
     setForm(EMPTY_FORM);
     setErrors({});
     setApiError(null);
     setArchivedConflictId(null);
     setAddModal(true);
-  }
+  }, []);
+
+  useEffect(() => {
+    if (!addRequested) return;
+    openAdd();
+    const params = new URLSearchParams(searchParams);
+    params.delete('add');
+    setSearchParams(params, { replace: true });
+  }, [addRequested, openAdd, searchParams, setSearchParams]);
 
   function openEdit(broker) {
     setSelected(broker);
@@ -300,6 +356,9 @@ export default function BrokerManagement() {
       notes: broker.notes || '',
       status: broker.status || 'active',
       routes: Array.isArray(broker.routes) ? broker.routes.map((r) => ({ from: r.from, to: r.to })) : [],
+      vehicleCapabilities: (broker.vehicleCapabilities ?? []).map(({ vehicleType, capacityTons }, index) => ({
+        vehicleType, capacityTons: String(capacityTons), rowId: `saved-${index}`,
+      })),
     });
     setErrors({});
     setApiError(null);
@@ -308,6 +367,7 @@ export default function BrokerManagement() {
   }
 
   const openView = useCallback(async (broker) => {
+    const requestId = ++profileRequestId.current;
     setSelected(broker.companyName || broker.company_name ? broker : null);
     setSelectedVehicles([]);
     setSelectedSummary(broker.vehicleSummary || null);
@@ -316,13 +376,14 @@ export default function BrokerManagement() {
 
     try {
       const data = await brokerService.getById(broker.id || broker._id);
+      if (requestId !== profileRequestId.current) return;
       if (data?.broker) setSelected(data.broker);
       if (data?.vehicles) setSelectedVehicles(data.vehicles);
       if (data?.summary) setSelectedSummary(data.summary);
     } catch (err) {
-      showToast(err.message || 'Failed to load full profile', 'error');
+      if (requestId === profileRequestId.current) showToast(err.message || 'Failed to load full profile', 'error');
     } finally {
-      setViewLoading(false);
+      if (requestId === profileRequestId.current) setViewLoading(false);
     }
   }, [showToast]);
 
@@ -331,6 +392,7 @@ export default function BrokerManagement() {
   }, [profileId, openView]);
 
   function closeView() {
+    profileRequestId.current += 1;
     setViewModal(false);
     if (profileId) {
       const params = new URLSearchParams(searchParams);
@@ -354,11 +416,11 @@ export default function BrokerManagement() {
     setArchivedConflictId(null);
 
     try {
-      await brokerService.create(form);
+      await brokerService.create(brokerPayload(form));
       setAddModal(false);
       showToast('Broker added successfully!', 'success');
-      fetchBrokers();
-      fetchStats();
+      if (page !== 1) setPage(1);
+      refreshBrokers();
     } catch (err) {
       if (err.data?.error?.details?.archivedBrokerId) {
         setArchivedConflictId(err.data.error.details.archivedBrokerId);
@@ -381,11 +443,10 @@ export default function BrokerManagement() {
     setArchivedConflictId(null);
 
     try {
-      await brokerService.update(selected.id || selected._id, form);
+      await brokerService.update(selected.id || selected._id, brokerPayload(form, selected.vehicleCapabilities ?? []));
       setEditModal(false);
       showToast('Broker updated successfully!', 'success');
-      fetchBrokers();
-      fetchStats();
+      refreshBrokers();
     } catch (err) {
       if (err.data?.error?.details?.archivedBrokerId) {
         setArchivedConflictId(err.data.error.details.archivedBrokerId);
@@ -407,8 +468,7 @@ export default function BrokerManagement() {
       await brokerService.archive(selected.id || selected._id);
       setArchiveModal(false);
       showToast(`${selected.company_name} archived`, 'info');
-      fetchBrokers();
-      fetchStats();
+      refreshBrokers();
     } catch (err) {
       showToast(err.message || 'Failed to archive broker', 'error');
     } finally {
@@ -421,8 +481,7 @@ export default function BrokerManagement() {
     try {
       await brokerService.restore(brokerId);
       showToast('Broker restored successfully!', 'success');
-      fetchBrokers();
-      fetchStats();
+      refreshBrokers();
     } catch (err) {
       showToast(err.message || 'Failed to restore broker', 'error');
     } finally {
@@ -436,25 +495,24 @@ export default function BrokerManagement() {
     try {
       await brokerService.setStatus(broker.id || broker._id, nextStatus);
       showToast(`${broker.company_name} marked ${nextStatus}`, 'success');
-      fetchBrokers();
-      fetchStats();
+      refreshBrokers();
     } catch (err) {
       showToast(err.message || 'Failed to update status', 'error');
     }
   }
 
   // ── WhatsApp Contact ──
-  function openWhatsApp(broker) {
-    const phone = (broker.mobile || '').replace(/\D/g, '');
-    const cleanPhone = phone.startsWith('91') ? phone : `91${phone}`;
-    const text = encodeURIComponent(
+  async function openWhatsApp(broker) {
+    const message =
       `Hello ${broker.contact_person || 'Sir'} ji (${broker.company_name}),\n\n` +
       `This is from Veer Hanuman Express Transport.\n` +
       `We would like to check your current vehicle availability.\n\n` +
-      `Please share updated status.\n\nRegards,\nVeer Hanuman Express`
-    );
-    window.open(`https://wa.me/${cleanPhone}?text=${text}`, '_blank');
-    showToast('Opening WhatsApp...', 'info');
+      `Please share updated status.\n\nRegards,\nVeer Hanuman Express`;
+    try {
+      await launchWhatsApp(getWhatsAppEnquiryUrl(broker.mobile, message));
+    } catch (err) {
+      showToast(err.message || 'Could not open WhatsApp.', 'error');
+    }
   }
 
   // ── Connected Vehicle Management for Broker ──
@@ -518,8 +576,7 @@ export default function BrokerManagement() {
 
       setAddVehicleModal(false);
       showToast(`Vehicle recorded for ${selected.company_name || selected.companyName}!`, 'success');
-      fetchBrokers();
-      fetchStats();
+      refreshBrokers();
 
       // If 360 profile modal is open for this broker, refresh its vehicles and summary
       if (viewModal && (selected.id || selected._id) === brokerId) {
@@ -536,26 +593,31 @@ export default function BrokerManagement() {
   }
 
   return (
-    <div>
+    <div {...pullToRefresh}>
       <PageHeader
         title="Broker Management"
-        subtitle="Manage transport partners and their fleet capabilities"
+        subtitle="Manage transport partners and their supported routes"
         actions={
-          <PrimaryButton onClick={openAdd} id="add-broker-btn">
-            <Plus className="w-4 h-4" /> Add New Broker
-          </PrimaryButton>
+          <>
+            <PrimaryButton onClick={openAdd}>
+              <Plus className="w-4 h-4" /> Add New Broker
+            </PrimaryButton>
+            <SecondaryButton onClick={refreshBrokers} disabled={loading}>
+              <RotateCcw className="w-4 h-4" aria-hidden="true" /> Refresh
+            </SecondaryButton>
+          </>
         }
       />
 
       {/* ── Online Error Banner with Retry ── */}
-      {error && (
-        <div className="mb-5 p-4 bg-red-50 border border-red-200 rounded-xl flex items-center justify-between text-xs text-red-700 shadow-sm">
+      {!loading && error && (
+        <div role="alert" className="mobile-wrap mb-5 p-4 bg-red-50 border border-red-200 rounded-xl flex items-center justify-between text-xs text-red-700 shadow-sm">
           <div className="flex items-center gap-2.5">
             <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0" />
             <span className="font-medium">Failed to load brokers: {error}</span>
           </div>
           <button
-            onClick={() => { fetchBrokers(); fetchStats(); }}
+            onClick={refreshBrokers}
             className="flex items-center gap-1.5 px-3 py-1 bg-red-100 hover:bg-red-200 text-red-800 rounded-lg font-semibold transition-colors"
           >
             <RotateCcw className="w-3.5 h-3.5" /> Retry
@@ -564,38 +626,38 @@ export default function BrokerManagement() {
       )}
 
       {/* ── Overview Stats ── */}
-      <div className="grid grid-cols-3 gap-4 mb-5">
+      <div className="grid grid-cols-3 gap-2 desktop:gap-4 mb-5">
         <StatCard
           title="Total Brokers"
-          value={statsLoading ? '—' : stats.totalBrokers}
+          value={stats?.totalBrokers ?? '—'}
           subtitle="Registered partners"
           icon={<Users className="w-5 h-5" />}
           color="navy"
         />
         <StatCard
           title="Active Brokers"
-          value={statsLoading ? '—' : stats.activeBrokers}
+          value={stats?.activeBrokers ?? '—'}
           subtitle="Currently active"
           icon={<Users className="w-5 h-5" />}
           color="green"
         />
         <StatCard
-          title="Available Vehicles"
-          value={statsLoading ? '—' : stats.availableVehicles}
-          subtitle="Ready for loading"
-          icon={<Truck className="w-5 h-5" />}
-          color="blue"
+          title="Supported Routes"
+          value={stats?.activeRoutesCount ?? '—'}
+          subtitle="Active corridors"
+          icon={<Route className="w-5 h-5" />}
+          color="purple"
         />
       </div>
 
       {/* ── Search & Filter Toolbar ── */}
       <div className="card p-4 mb-5 space-y-3">
-        <div className="flex items-center gap-3">
+        <div className="broker-toolbar flex items-center gap-3">
           <SearchInput
             value={search}
             onChange={setSearch}
             placeholder="Search by broker name, company, mobile, GSTIN..."
-            className="flex-1"
+            className="broker-search flex-1"
           />
 
           {/* Archived Toggle */}
@@ -618,6 +680,7 @@ export default function BrokerManagement() {
           {/* Filters Collapsible */}
           <button
             onClick={() => setShowFilters((v) => !v)}
+            aria-expanded={showFilters}
             className={`flex items-center gap-2 px-3 py-2 text-xs font-semibold rounded-lg border transition-colors ${
               showFilters || activeFilterCount > 0
                 ? 'bg-navy-50 text-navy-700 border-navy-300'
@@ -644,35 +707,54 @@ export default function BrokerManagement() {
             </button>
           )}
 
-          <span className="text-sm font-medium text-slate-500 flex-shrink-0 ml-auto">
-            Showing <strong className="text-slate-800">{brokers.length}</strong> of {totalCount} brokers
-          </span>
+          {!loading && !error && (
+            <span className="text-sm font-medium text-slate-500 flex-shrink-0 ml-auto">
+              Showing <strong className="text-slate-800">{brokers.length}</strong> of {totalCount} brokers
+            </span>
+          )}
         </div>
 
         {/* ── Filter Dropdowns (Collapsible) ── */}
         {showFilters && (
-          <div className="pt-3 border-t border-slate-100 grid grid-cols-4 gap-3">
+          <div className="pt-3 border-t border-slate-100 grid grid-cols-2 desktop:grid-cols-4 gap-3">
             <div>
-              <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block">City</label>
-              <FilterDropdown value={filterCity} onChange={(v) => { setFilterCity(v); setPage(1); }} options={cityOptions} className="w-full" />
+              <label htmlFor="filter-city" className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block">City</label>
+              <FilterDropdown id="filter-city" value={filterCity} onChange={(v) => { setFilterCity(v); setPage(1); }} options={cityOptions} className="w-full" />
             </div>
             <div>
-              <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block">State</label>
-              <FilterDropdown value={filterState} onChange={(v) => { setFilterState(v); setPage(1); }} options={stateFilterOptions} className="w-full" />
+              <label htmlFor="filter-state" className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block">State</label>
+              <FilterDropdown id="filter-state" value={filterState} onChange={(v) => { setFilterState(v); setPage(1); }} options={stateFilterOptions} className="w-full" />
             </div>
             <div>
-              <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block">Vehicle Type</label>
-              <FilterDropdown value={filterVehicleType} onChange={(v) => { setFilterVehicleType(v); setPage(1); }} options={vehicleTypeFilterOptions} className="w-full" />
+              <label htmlFor="filter-vehicle" className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block">Vehicle Type</label>
+              <FilterDropdown id="filter-vehicle" value={filterVehicleType} onChange={(v) => { setFilterVehicleType(v); setPage(1); }} options={vehicleTypeFilterOptions} className="w-full" />
             </div>
             <div>
-              <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block">Fleet Availability</label>
-              <FilterDropdown value={filterAvailability} onChange={(v) => { setFilterAvailability(v); setPage(1); }} options={availabilityFilterOptions} className="w-full" />
+              <label htmlFor="filter-fleet" className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block">Fleet Availability</label>
+              <FilterDropdown id="filter-fleet" value={filterAvailability} onChange={(v) => { setFilterAvailability(v); setPage(1); }} options={availabilityFilterOptions} className="w-full" />
             </div>
             <div>
-              <label className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block">Broker Status</label>
-              <FilterDropdown value={filterBrokerStatus} onChange={(v) => { setFilterBrokerStatus(v); setPage(1); }} options={brokerStatusFilterOptions} className="w-full" />
+              <label htmlFor="filter-status" className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block">Broker Status</label>
+              <FilterDropdown id="filter-status" value={filterBrokerStatus} onChange={(v) => { setFilterBrokerStatus(v); setPage(1); }} options={brokerStatusFilterOptions} className="w-full" />
             </div>
-            <div className="col-span-3 flex items-end">
+            <form
+              className="col-span-2 grid grid-cols-1 min-[480px]:grid-cols-2 gap-3"
+              onSubmit={event => {
+                event.preventDefault();
+                setFilterFrom(routeDraft.from.trim() || 'All');
+                setFilterTo(routeDraft.to.trim() || 'All');
+                setPage(1);
+              }}
+            >
+              <CityAutocomplete id="filter-from" label="Route Origin" value={routeDraft.from}
+                onChange={from => setRouteDraft(draft => ({ ...draft, from }))} />
+              <CityAutocomplete id="filter-to" label="Route Destination" value={routeDraft.to}
+                onChange={to => setRouteDraft(draft => ({ ...draft, to }))} />
+              <div className="col-span-full">
+                <SecondaryButton type="submit">Apply Route Filter</SecondaryButton>
+              </div>
+            </form>
+            <div className="flex items-end">
               <button
                 onClick={clearAllFilters}
                 disabled={activeFilterCount === 0}
@@ -686,7 +768,7 @@ export default function BrokerManagement() {
 
         {/* ── Active Filter Badges ── */}
         {activeFilterCount > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <div className="filter-chips flex flex-wrap items-center gap-1.5 pt-1">
             <span className="text-[11px] font-semibold text-slate-400 mr-1">Active filters:</span>
             {search.trim() && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-navy-50 text-navy-700 border border-navy-200">
@@ -730,6 +812,14 @@ export default function BrokerManagement() {
                 <button onClick={() => { setFilterBrokerStatus('All'); setPage(1); }}><X className="w-3 h-3 hover:text-slate-900" /></button>
               </span>
             )}
+            {(filterFrom !== 'All' || filterTo !== 'All') && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                Route: {filterFrom === 'All' ? 'Any origin' : filterFrom} → {filterTo === 'All' ? 'Any destination' : filterTo}
+                <button aria-label="Clear route filter" onClick={clearRouteFilter}>
+                  <X className="w-3 h-3" aria-hidden="true" />
+                </button>
+              </span>
+            )}
             <button onClick={clearAllFilters} className="text-[11px] text-navy-600 hover:underline font-semibold ml-1">
               Clear all
             </button>
@@ -737,26 +827,12 @@ export default function BrokerManagement() {
         )}
       </div>
 
-      {/* ── Broker Cards Grid / Loading Skeleton / Empty States ── */}
+      <div ref={resultsStart} aria-busy={loading}>
       {loading ? (
-        <div className="grid grid-cols-3 gap-5">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <div key={i} className="card p-5 animate-pulse space-y-4">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 bg-slate-200 rounded-xl" />
-                <div className="flex-1 space-y-2">
-                  <div className="h-4 bg-slate-200 rounded w-3/4" />
-                  <div className="h-3 bg-slate-100 rounded w-1/2" />
-                </div>
-              </div>
-              <div className="space-y-2 pt-2">
-                <div className="h-3 bg-slate-100 rounded w-full" />
-                <div className="h-3 bg-slate-100 rounded w-2/3" />
-              </div>
-            </div>
-          ))}
-        </div>
-      ) : brokers.length === 0 ? (
+        <p role="status" className="flex items-center gap-2 py-3 text-sm text-slate-600">
+          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> Loading brokers…
+        </p>
+      ) : error ? null : brokers.length === 0 ? (
         <div className="card">
           <EmptyState
             icon={<Users className="w-6 h-6" />}
@@ -789,7 +865,7 @@ export default function BrokerManagement() {
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 min-[700px]:grid-cols-2 desktop:grid-cols-3 gap-4 desktop:gap-5">
             {brokers.map((b) => (
               <BrokerCard
                 key={b.id || b._id}
@@ -809,21 +885,27 @@ export default function BrokerManagement() {
 
           {/* ── Server-Side Pagination Controls ── */}
           {totalPages > 1 && (
-            <div className="flex items-center justify-between pt-4 mt-6 border-t border-slate-200 text-xs">
+            <div className="mobile-wrap flex items-center justify-between pt-4 mt-6 border-t border-slate-200 text-xs">
               <span className="text-slate-500 font-medium">
                 Page <strong className="text-slate-800">{page}</strong> of <strong className="text-slate-800">{totalPages}</strong> ({totalCount} total)
               </span>
               <div className="flex items-center gap-2">
                 <button
                   disabled={page <= 1 || loading}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  onClick={() => {
+                    setPage(page - 1);
+                    resultsStart.current?.scrollIntoView({ block: 'start' });
+                  }}
                   className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed font-medium transition-colors"
                 >
                   Previous
                 </button>
                 <button
                   disabled={page >= totalPages || loading}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  onClick={() => {
+                    setPage(page + 1);
+                    resultsStart.current?.scrollIntoView({ block: 'start' });
+                  }}
                   className="px-3 py-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed font-medium transition-colors"
                 >
                   Next
@@ -833,6 +915,7 @@ export default function BrokerManagement() {
           )}
         </>
       )}
+      </div>
 
       {/* ── Add Modal ── */}
       <Modal isOpen={addModal} onClose={() => { if (!submitting) setAddModal(false); }} title="Add New Broker" size="lg">
@@ -855,7 +938,7 @@ export default function BrokerManagement() {
           </div>
         )}
         <BrokerForm form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} />
-        <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
+        <div className="modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <SecondaryButton disabled={submitting} onClick={() => setAddModal(false)}>Cancel</SecondaryButton>
           <PrimaryButton disabled={submitting} onClick={handleAdd}>
             {submitting ? 'Saving...' : 'Save Broker'}
@@ -884,7 +967,7 @@ export default function BrokerManagement() {
           </div>
         )}
         <BrokerForm form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} />
-        <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
+        <div className="modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <SecondaryButton disabled={submitting} onClick={() => setEditModal(false)}>Cancel</SecondaryButton>
           <PrimaryButton disabled={submitting} onClick={handleEdit}>
             {submitting ? 'Updating...' : 'Update Broker'}
@@ -895,7 +978,7 @@ export default function BrokerManagement() {
       {/* ── Archive Confirmation Modal ── */}
       <Modal isOpen={archiveModal} onClose={() => { if (!submitting) setArchiveModal(false); }} title="Archive Broker" size="sm">
         {selected && (
-          <div className="p-6 space-y-4">
+          <div className="mobile-pad p-6 space-y-4">
             <div className="flex items-start gap-3 p-3 bg-amber-50 border border-amber-200 rounded-xl">
               <AlertTriangle className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" />
               <p className="text-sm text-slate-700">
@@ -922,10 +1005,10 @@ export default function BrokerManagement() {
             <p className="text-xs text-slate-500 font-medium">Loading full profile...</p>
           </div>
         ) : selected ? (
-          <div className="p-6 space-y-6">
+          <div className="mobile-pad p-6 space-y-6">
             {/* A. Company Overview */}
             <SectionHeading icon={<Building2 className="w-4 h-4" />} title="Company Overview" />
-            <div className="flex items-center gap-4 p-4 bg-slate-50 rounded-xl border border-slate-100">
+            <div className="broker-profile-identity flex items-center gap-4 p-4 bg-slate-50 rounded-xl border border-slate-100">
               <div className={`w-14 h-14 rounded-xl flex items-center justify-center text-white font-bold text-xl flex-shrink-0 ${selected.status === 'active' ? 'bg-navy-600' : 'bg-slate-400'}`}>
                 {(selected.company_name || selected.companyName || 'B').charAt(0)}
               </div>
@@ -935,7 +1018,7 @@ export default function BrokerManagement() {
               </div>
               <StatusBadge status={selected.status} />
             </div>
-            <div className="grid grid-cols-3 gap-3 text-sm">
+            <div className="grid grid-cols-2 desktop:grid-cols-3 gap-3 text-sm">
               <DetailGrid label="Broker Name" value={selected.contact_person || selected.contactPerson} />
               <DetailGrid label="Company Name" value={selected.company_name || selected.companyName} />
               <DetailGrid label="GSTIN" value={selected.gst_number || selected.gstin || '—'} />
@@ -945,26 +1028,38 @@ export default function BrokerManagement() {
 
             {/* B. Contact Information */}
             <SectionHeading icon={<Phone className="w-4 h-4" />} title="Contact Information" />
-            <div className="grid grid-cols-3 gap-3 text-sm">
+            <div className="grid grid-cols-2 desktop:grid-cols-3 gap-3 text-sm">
               <DetailGrid label="Primary Mobile" value={selected.mobile} />
               <DetailGrid label="Alternate Mobile" value={selected.alt_mobile || selected.alternateMobile || '—'} />
               <DetailGrid label="City" value={selected.city || '—'} />
               <DetailGrid label="State" value={selected.state || '—'} />
               <div className="col-span-2"><DetailGrid label="Full Address" value={selected.address || '—'} /></div>
-              <div className="col-span-3"><DetailGrid label="Notes" value={selected.notes || '—'} /></div>
+              <div className="col-span-full"><DetailGrid label="Notes" value={selected.notes || '—'} /></div>
             </div>
 
-            {/* C. Fleet Capability Summary */}
-            <SectionHeading icon={<Truck className="w-4 h-4" />} title="Fleet Capability Summary" />
-            <FleetCapabilitySummary vehicles={selectedVehicles} summary={selectedSummary} />
-
-            {/* D. Supported Routes */}
+            {/* C. Supported Routes */}
             <SectionHeading icon={<Route className="w-4 h-4" />} title="Supported Routes" />
             <SupportedRoutesSection broker={selected} summary={selectedSummary} />
 
-            {/* E. Vehicle Availability Records */}
-            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-              <SectionHeading icon={<FileText className="w-4 h-4" />} title={`Vehicle Availability Records (${selectedVehicles.length})`} />
+            <SectionHeading icon={<Truck className="w-4 h-4" />} title="Vehicle Capability" />
+            {selected.vehicleCapabilities?.length > 0 ? (
+              <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {selected.vehicleCapabilities.map(({ vehicleType, capacityTons }) => (
+                  <li key={`${vehicleType}:${capacityTons}`} className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                    {vehicleType} <span className="font-semibold">{capacityTons} MT</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-slate-500">No vehicle capabilities recorded.</p>
+            )}
+
+            {/* D. Optional vehicle records */}
+            {selectedVehicles.length > 0 && (
+              <FleetCapabilitySummary vehicles={selectedVehicles} summary={selectedSummary} />
+            )}
+            <div className="mobile-wrap flex items-center justify-between border-b border-slate-100 pb-2">
+              <SectionHeading icon={<FileText className="w-4 h-4" />} title={`Vehicle Records (${selectedVehicles.length})`} />
               <button
                 onClick={() => openAddVehicleForBroker(selected)}
                 className="flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-navy-600 rounded-lg hover:bg-navy-700 transition-colors shadow-sm"
@@ -975,8 +1070,8 @@ export default function BrokerManagement() {
             <VehicleRecordsTable vehicles={selectedVehicles} />
           </div>
         ) : null}
-        <div className="flex justify-between items-center px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
-          <div className="flex gap-2">
+        <div className="modal-actions flex justify-between items-center px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
+          <div className="mobile-wrap flex gap-2">
             <button onClick={() => { closeView(); if (selected) openEdit(selected); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 rounded-lg hover:bg-navy-50 hover:text-navy-700 transition-colors border border-slate-200">
               <Pencil className="w-3.5 h-3.5" /> Edit Broker
             </button>
@@ -993,7 +1088,7 @@ export default function BrokerManagement() {
       {/* ── Add Vehicle for Broker Modal ── */}
       <Modal isOpen={addVehicleModal} onClose={() => setAddVehicleModal(false)} title={`Add Vehicle Entry — ${selected?.company_name || selected?.companyName}`} size="lg">
         {selected && (
-          <div className="p-6 grid grid-cols-2 gap-4">
+          <div className="mobile-pad mobile-form p-6 grid grid-cols-2 gap-4">
             <div className="col-span-2 bg-navy-50 border border-navy-100 rounded-lg p-3">
               <p className="text-xs text-navy-600 font-medium">Adding vehicle for broker:</p>
               <p className="text-sm text-navy-900 font-bold">{selected.company_name || selected.companyName} ({selected.contact_person || selected.contactPerson || selected.name}) • {selected.mobile}</p>
@@ -1083,7 +1178,7 @@ export default function BrokerManagement() {
               <label className="block text-xs font-semibold text-slate-700 mb-2">
                 Routes this vehicle serves <span className="text-red-500">*</span>
               </label>
-              <div className="flex items-center gap-4 text-xs font-medium text-slate-700 mb-2">
+              <div className="mobile-wrap flex items-center gap-4 text-xs font-medium text-slate-700 mb-2">
                 <label className="flex items-center gap-1.5 cursor-pointer">
                   <input
                     type="radio"
@@ -1111,7 +1206,7 @@ export default function BrokerManagement() {
                   {(!selected?.routes || selected.routes.length === 0) ? (
                     <p className="text-xs text-amber-600 italic">This broker has no routes configured. Please add routes to the broker first or select "All routes".</p>
                   ) : (
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-2">
                       {selected.routes.map((r, idx) => {
                         const isChecked = (vehicleForm.routes || []).some(
                           (vr) => vr.from.toLowerCase() === r.from.toLowerCase() && vr.to.toLowerCase() === r.to.toLowerCase()
@@ -1138,7 +1233,7 @@ export default function BrokerManagement() {
                               }}
                               className="rounded text-navy-600 focus:ring-navy-500"
                             />
-                            <span className="truncate">{r.from} → {r.to}</span>
+                            <span className="mobile-untruncate truncate">{r.from} → {r.to}</span>
                           </label>
                         );
                       })}
@@ -1162,7 +1257,7 @@ export default function BrokerManagement() {
             />
           </div>
         )}
-        <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
+        <div className="modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <SecondaryButton onClick={() => setAddVehicleModal(false)} disabled={submitting}>Cancel</SecondaryButton>
           <PrimaryButton onClick={handleSaveVehicle} disabled={submitting}>
             {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Record Vehicle Entry'}
@@ -1208,7 +1303,7 @@ function BrokerCard({
   }, [menuOpen]);
 
   return (
-    <div className="card flex flex-col overflow-hidden hover:shadow-lg transition-shadow duration-200">
+    <div className="broker-card card flex flex-col overflow-hidden hover:shadow-lg transition-shadow duration-200">
       {/* ─ Card Header: Identity ─ */}
       <div className="p-5 pb-3">
         <div className="flex items-start gap-3">
@@ -1216,8 +1311,8 @@ function BrokerCard({
             {(b.company_name || 'B').charAt(0)}
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold text-slate-800 truncate">{b.company_name}</h3>
+            <div className="mobile-wrap flex items-center justify-between gap-2">
+              <h3 className="mobile-untruncate text-sm font-bold text-slate-800 truncate">{b.company_name}</h3>
               <StatusBadge status={isArchivedView ? 'inactive' : b.status} />
             </div>
             <p className="text-xs text-slate-500 mt-0.5 truncate">{b.contact_person}</p>
@@ -1229,7 +1324,7 @@ function BrokerCard({
           <div className="flex items-center gap-1.5 text-slate-700 truncate" title={b.mobile}>
             <span className="font-mono font-medium text-slate-700">{b.mobile}</span>
           </div>
-          <div className="flex items-center gap-1 text-slate-700 truncate">
+          <div className="mobile-untruncate flex items-center gap-1 text-slate-700 truncate">
             <MapPin className="w-3 h-3 flex-shrink-0 text-slate-500" />
             <span className="font-medium text-slate-700">{b.city ? `${b.city}, ${b.state || ''}` : '—'}</span>
           </div>
@@ -1298,8 +1393,8 @@ function BrokerCard({
       )}
 
       {/* ─ Card Actions: 2 Primaries + "⋯" Menu ─ */}
-      <div className="mt-auto border-t border-slate-100 px-5 py-3 flex items-center justify-between bg-slate-50/50">
-        <div className="flex items-center gap-2">
+      <div className="broker-card-actions mt-auto border-t border-slate-100 px-5 py-3 flex items-center justify-between bg-slate-50/50">
+        <div className="mobile-wrap flex items-center gap-2">
           <button
             onClick={onView}
             title="View full broker profile"
@@ -1321,6 +1416,7 @@ function BrokerCard({
           <button
             onClick={() => setMenuOpen((v) => !v)}
             title="More actions"
+            aria-expanded={menuOpen}
             className="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-200/60 border border-slate-200 transition-colors"
           >
             <MoreVertical className="w-4 h-4" />
@@ -1393,6 +1489,13 @@ function BrokerForm({ form, setField, errors, stateOptions }) {
   const [routeFrom, setRouteFrom] = useState('');
   const [routeTo, setRouteTo] = useState('');
   const [routeError, setRouteError] = useState('');
+  const capabilityId = useId();
+  const nextCapabilityRow = useRef(0);
+  const capabilities = form.vehicleCapabilities;
+  const changeCapability = (rowId, field, value) => {
+    setField('vehicleCapabilities', capabilities.map((entry) =>
+      entry.rowId === rowId ? { ...entry, [field]: value } : entry));
+  };
 
   const handleAddRoute = () => {
     const f = routeFrom.trim();
@@ -1433,7 +1536,7 @@ function BrokerForm({ form, setField, errors, stateOptions }) {
   };
 
   return (
-    <div className="p-6 grid grid-cols-2 gap-4">
+    <div className="mobile-pad mobile-form p-6 grid grid-cols-2 gap-4">
       <FormInput id="company_name" label="Company / Transporter Name" required value={form.company_name} onChange={(e) => setField('company_name', e.target.value)} error={errors.company_name || errors.companyName} placeholder="e.g. ABC Transport Co." className="col-span-2" />
       <FormInput id="contact_person" label="Contact Person" required value={form.contact_person} onChange={(e) => setField('contact_person', e.target.value)} error={errors.contact_person || errors.contactPerson} placeholder="Full name" />
       <FormInput id="mobile" label="Mobile Number" required type="tel" maxLength={10} value={form.mobile} onChange={(e) => setField('mobile', e.target.value)} error={errors.mobile} placeholder="10-digit mobile number" />
@@ -1444,6 +1547,36 @@ function BrokerForm({ form, setField, errors, stateOptions }) {
       <FormSelect id="state" label="State" value={form.state || ''} onChange={(e) => setField('state', e.target.value)} options={stateOptions} placeholder="Select state" />
       <FormSelect id="status" label="Status" value={form.status} onChange={(e) => setField('status', e.target.value)} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} className="col-span-2" />
       <FormTextarea id="notes" label="Notes" value={form.notes || ''} onChange={(e) => setField('notes', e.target.value)} placeholder="Specialized routes, vehicle types, fleet size, etc." className="col-span-2" rows={3} />
+
+      <fieldset className="col-span-2 min-w-0 border-t border-slate-100 pt-3" aria-describedby={`${capabilityId}-hint`}>
+        <legend className="text-xs font-semibold text-slate-700">Vehicle Capability</legend>
+        <p id={`${capabilityId}-hint`} className="mb-2.5 text-xs text-slate-500">
+          Optional. Record the vehicle types and capacities this broker can handle.
+        </p>
+        <div className="space-y-3">
+          {capabilities.map(({ rowId, vehicleType, capacityTons }, index) => (
+            <div key={rowId} role="group" aria-label={`Vehicle capability ${index + 1}`}
+              className="grid gap-2 rounded-lg border border-slate-100 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+              <FormSelect id={`${capabilityId}-type-${rowId}`} label="Vehicle Type" required options={CAPABILITY_TYPE_OPTIONS}
+                placeholder="Select vehicle type" value={vehicleType}
+                onChange={(event) => changeCapability(rowId, 'vehicleType', event.target.value)} />
+              <FormInput id={`${capabilityId}-capacity-${rowId}`} label="Weight Capacity (MT)" required
+                type="number" inputMode="decimal" step="any" value={capacityTons}
+                onChange={(event) => changeCapability(rowId, 'capacityTons', event.target.value)} />
+              <button type="button" className="btn-secondary" aria-label={`Remove vehicle capability ${index + 1}`}
+                onClick={() => setField('vehicleCapabilities', capabilities.filter((entry) => entry.rowId !== rowId))}>
+                Remove
+              </button>
+            </div>
+          ))}
+        </div>
+        {errors.vehicleCapabilities && <p role="alert" className="mt-2 text-xs text-rose-600">{errors.vehicleCapabilities}</p>}
+        <SecondaryButton className="mt-3" onClick={() => setField('vehicleCapabilities', [
+          ...capabilities, { rowId: `draft-${nextCapabilityRow.current++}`, vehicleType: '', capacityTons: '' },
+        ])}>
+          <Plus className="w-3.5 h-3.5" /> Add Another Vehicle Type
+        </SecondaryButton>
+      </fieldset>
 
       {/* Service Capability Routes */}
       <div className="col-span-2 border-t border-slate-100 pt-3">
@@ -1464,6 +1597,7 @@ function BrokerForm({ form, setField, errors, stateOptions }) {
           <input
             type="text"
             placeholder="From city (e.g. Delhi)"
+            aria-label="Service route origin"
             value={routeFrom}
             onChange={(e) => {
               setRouteFrom(e.target.value);
@@ -1476,6 +1610,7 @@ function BrokerForm({ form, setField, errors, stateOptions }) {
           <input
             type="text"
             placeholder="To city (e.g. Mumbai)"
+            aria-label="Service route destination"
             value={routeTo}
             onChange={(e) => {
               setRouteTo(e.target.value);
@@ -1533,7 +1668,7 @@ function BrokerForm({ form, setField, errors, stateOptions }) {
 
 function DetailGrid({ label, value }) {
   return (
-    <div className="flex gap-3">
+    <div className="profile-detail flex gap-3">
       <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider w-28 flex-shrink-0 pt-0.5">{label}</span>
       <span className="text-sm font-medium text-slate-700 break-words">{value}</span>
     </div>
@@ -1598,7 +1733,7 @@ function SupportedRoutesSection({ broker = null, summary = null }) {
           const rFleet = summarizeRouteFleet(fleetByRoute, r);
 
           return (
-            <div key={idx} className="py-2 flex items-center justify-between gap-2">
+            <div key={idx} className="mobile-wrap py-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-medium text-slate-700">
                 <MapPin className="w-3.5 h-3.5 text-navy-500 flex-shrink-0" />
                 <span>{typeof r === 'object' ? `${r.from} → ${r.to}` : r}</span>
@@ -1630,9 +1765,9 @@ function VehicleRecordsTable({ vehicles = [] }) {
 
   return (
     <div className="border border-slate-200 rounded-lg overflow-hidden">
-      <table className="w-full text-xs">
-        <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-          <tr>
+      <table className="mobile-table w-full text-xs" aria-label="Broker vehicle records" role="table">
+        <thead className="bg-slate-50 text-slate-500 border-b border-slate-200" role="rowgroup">
+          <tr role="row">
             <th className="py-2 px-3 text-left">Routes Served</th>
             <th className="py-2 px-3 text-left">Type</th>
             <th className="py-2 px-3 text-left">Capacity</th>
@@ -1641,7 +1776,7 @@ function VehicleRecordsTable({ vehicles = [] }) {
             <th className="py-2 px-3 text-left">Status</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-100">
+        <tbody className="divide-y divide-slate-100" role="rowgroup">
           {vehicles.map((v) => {
             const vType = v.vehicle_type || v.vehicleType || '—';
             const cap = v.weight_capacity || v.capacityTons || '—';
@@ -1652,8 +1787,8 @@ function VehicleRecordsTable({ vehicles = [] }) {
             const specificRoutes = v.routes || [];
 
             return (
-              <tr key={v.id || v._id}>
-                <td className="py-2 px-3 text-slate-700">
+              <tr key={v.id || v._id} role="row">
+                <td role="cell" data-label="Routes Served" className="table-card-wide py-2 px-3 text-slate-700">
                   {servesAll ? (
                     <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
                       All broker routes
@@ -1671,11 +1806,11 @@ function VehicleRecordsTable({ vehicles = [] }) {
                     <span className="text-amber-600 italic text-[11px]">Unassigned (0 routes)</span>
                   )}
                 </td>
-                <td className="py-2 px-3 text-slate-600">{vType}</td>
-                <td className="py-2 px-3 text-slate-600">{cap}T</td>
-                <td className="py-2 px-3 text-center font-semibold text-slate-700">{total}</td>
-                <td className="py-2 px-3 text-center font-semibold text-emerald-600">{avail}</td>
-                <td className="py-2 px-3"><StatusBadge status={status} /></td>
+                <td role="cell" className="table-card-title py-2 px-3 text-slate-600">{vType}</td>
+                <td role="cell" data-label="Capacity" className="py-2 px-3 text-slate-600">{cap}T</td>
+                <td role="cell" data-label="Total Qty" className="py-2 px-3 text-center font-semibold text-slate-700">{total}</td>
+                <td role="cell" data-label="Available" className="py-2 px-3 text-center font-semibold text-emerald-600">{avail}</td>
+                <td role="cell" data-label="Status" className="py-2 px-3"><StatusBadge status={status} /></td>
               </tr>
             );
           })}

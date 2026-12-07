@@ -1,6 +1,12 @@
 # Veer Hanuman Express TBMS (Transport Broker Management System)
 
-Desktop control platform for Veer Hanuman Express transport and broker operations.
+Transport and broker operations platform for Veer Hanuman Express.
+
+## VHE-Q integration
+
+After signing in, use the BMS / VHE-Q switch in the sidebar or mobile navigation. VHE-Q uses the same BMS admin session and reads the existing quotation and customer collections from a separate MongoDB connection. Set `VHEQ_MONGODB_URI` in `server/.env` for local development and in the Render backend environment before deploying. Keep the VHE-Q database name in the URI; `MONGODB_URI` still points to the BMS database.
+
+The VHE-Q dashboard, customer directory, settings, quotation form and PDF template are bundled into the BMS desktop and Android apps. Desktop uses Electron's Save PDF dialog; Android saves the PDF to Documents/VHE_Quotations and opens the share sheet. The standalone VHE-Q apps will be retired. Deploy the BMS backend with `VHEQ_MONGODB_URI`, verify existing data and a new quotation through BMS, release the BMS desktop and Android updates, then disable the old VHE-Q Render backend. Keep the VHE-Q MongoDB database: BMS continues to use it. The old backend has unauthenticated quotation endpoints, so do not leave it running after cutover.
 
 ---
 
@@ -21,6 +27,29 @@ Desktop control platform for Veer Hanuman Express transport and broker operation
 
 ### Building for Production
 - Production builds (`npm run build`) read from `.env.production` and bake the live cloud API endpoint (`https://vhebroker.onrender.com/api/v1`) into the static bundle.
+
+### Android project setup
+
+- Run `npm ci`, then `npm run android:sync` from the repository root. This builds the shared React app into `dist-android/` and copies it into the Capacitor project. `npm run android:open` opens `android/` in Android Studio. Windows builds still use `dist/` and the existing Electron scripts.
+- Capacitor 8.6.3 requires Node.js 22 or newer. Use JDK 21, Android Studio Otter 2025.2.1 or newer, Android SDK Platform 36 and SDK Build-Tools 35.0.0 or newer. The project includes the Gradle 8.14.3 wrapper and uses Android Gradle Plugin 8.13.0. Set the Android SDK location through Android Studio or `ANDROID_HOME`.
+- The app sets a minimum of Android 8.0 (API 26) and targets API 36. TBMS requires Chrome-based WebView 90 or newer. Android 8 and 9 devices may need an updated Google Chrome installation.
+- Android sends API requests to `https://vhebroker.onrender.com/api/v1` through Capacitor's native HTTPS client. The WebView's `https://localhost` origin serves bundled assets only. Browser preflights from that origin are still rejected by Render.
+- Android stores the admin JWT encrypted at rest with Android Keystore and validates it with the server before restoring protected screens. The login screen accepts existing admin credentials. On network failure, retry when the connection or server recovers. Failed writes are never queued for replay.
+- Android Settings reads backend and database health from `/api/v1/health` and shows the installed app version and build code. Back closes the open dialog, follows in-app history, or backgrounds TBMS at the dashboard. Enquiry drafts stay available while the signed-in app is still running, including while WhatsApp is open.
+- Database backup and restore remain administrator operations through the existing `server/` scripts. Android does not expose database files, backup, restore, or Windows desktop updates.
+
+### Android release APK
+
+On Windows PowerShell, run these commands from the repository root.
+
+```powershell
+npm ci
+.\android\release.ps1
+```
+
+The script tests the app, synchronizes Capacitor, builds the Android release variant, and signs and verifies the APK. Look for `dist-android-release/Veer-Hanuman-Express-v<version>.apk`. For an update, increase Android's `versionCode` in `android/app/build.gradle`, update `package.json` and its lockfile for the new release version, and keep the application ID and signing key.
+
+The release keystore is stored under `%LOCALAPPDATA%\Veer Hanuman Express\AndroidSigning`, outside the repository. Keep two copies of `vhe-tbms-release.p12` on separate encrypted offline media, and store its password separately in a trusted password manager. The Windows credential file can be opened only from the original Windows user account on the original computer. On a replacement machine, restore the keystore and run the script without that credential file to enter the existing password at its private prompt. Verify the restored keystore's certificate fingerprint against the current release before distributing an update.
 
 ---
 

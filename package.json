@@ -1,6 +1,6 @@
 {
   "name": "transport-broker-desktop",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Veer Hanuman Express — Transport Broker Management System",
   "main": "electron/main.js",
   "author": "Veer Hanuman Express",
@@ -11,18 +11,33 @@
     "dev:electron": "wait-on http://localhost:5173 && node electron/launch-dev.js",
     "test": "node --test",
     "build": "vite build",
+    "android:build": "vite build --outDir dist-android",
+    "android:sync": "npm run android:build && cap sync android",
+    "android:open": "cap open android",
     "dist": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win --publish never",
     "release": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win --publish always",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/share": "^8.0.3",
+    "@hookform/resolvers": "^5.9.2",
     "electron-updater": "^6.8.11",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1",
     "lucide-react": "^0.469.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^6.28.0"
+    "react-hook-form": "^7.92.0",
+    "react-router-dom": "^6.28.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@capacitor/android": "8.6.3",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/cli": "8.6.3",
+    "@capacitor/core": "8.6.3",
+    "@capacitor/network": "8.0.1",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "10.4.16",
     "concurrently": "^9.1.2",

@@ -1,26 +1,47 @@
-import React from 'react';
-import { Outlet } from 'react-router-dom';
-import Sidebar from './Sidebar';
+import React, { Suspense, useEffect, useRef } from 'react';
+import { Outlet, useLocation } from 'react-router-dom';
+import Sidebar, { MobileNavigation } from './Sidebar';
 import Header from './Header';
 import { ToastContainer } from '../components/Toast';
 import useToast from '../hooks/useToast';
+import useOnline from '../hooks/useOnline';
+import { isAndroid } from '../services/platform.mjs';
+import { EMPTY_ENQUIRY_DRAFT } from '../utils/routeEnquiry.mjs';
+import '../quote/quote.css';
 
 // Expose toast globally via context so any page can call it
 export const ToastContext = React.createContext(null);
 
 export default function AppLayout() {
   const { toasts, showToast, removeToast } = useToast();
+  const { pathname } = useLocation();
+  const quoteMode = pathname.startsWith('/vhe-q');
+  const mainRef = useRef(null);
+  const online = useOnline();
+  const enquiryDraft = useRef(EMPTY_ENQUIRY_DRAFT);
+
+  useEffect(() => {
+    mainRef.current.scrollTop = 0;
+  }, [pathname]);
 
   return (
     <ToastContext.Provider value={showToast}>
-      <div className="flex h-screen bg-slate-50 overflow-hidden">
+      <div className="app-shell flex h-full flex-col desktop:flex-row bg-slate-50 overflow-hidden">
         <Sidebar />
         <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
           <Header />
-          <main className="flex-1 overflow-y-auto p-6">
-            <Outlet />
+          {isAndroid && !online && (
+            <p role="status" className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
+              Offline. Reconnect to load or save changes.
+            </p>
+          )}
+          <main ref={mainRef} className={`app-main flex-1 min-h-0 overflow-y-auto ${quoteMode ? 'quote-app p-0' : 'p-4 desktop:p-6'}`}>
+            <Suspense fallback={<p role="status" className="text-sm text-slate-600">Loading page…</p>}>
+              <Outlet context={{ enquiryDraft, online }} />
+            </Suspense>
           </main>
         </div>
+        <MobileNavigation />
         <ToastContainer toasts={toasts} onClose={removeToast} />
       </div>
     </ToastContext.Provider>

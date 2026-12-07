@@ -135,7 +135,7 @@ export default function CityAutocomplete({
             setHighlightIndex(-1);
           }}
           onKeyDown={handleKeyDown}
-          className={`form-input w-full pl-9 pr-8 text-xs py-2 bg-white border rounded-lg focus:outline-none focus:ring-1 focus:ring-navy-600 transition-colors ${
+          className={`city-input form-input w-full pl-9 pr-8 text-xs py-2 bg-white border rounded-lg focus:outline-none focus:ring-1 focus:ring-navy-600 transition-colors ${
             error ? 'border-red-400 focus:ring-red-400' : 'border-slate-200'
           }`}
         />
@@ -147,7 +147,7 @@ export default function CityAutocomplete({
               if (onChange) onChange('');
               inputRef.current?.focus();
             }}
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded"
+            className="field-clear absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 rounded"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -158,7 +158,7 @@ export default function CityAutocomplete({
 
       {/* Floating Auto-suggestions Dropdown */}
       {isOpen && suggestions.length > 0 && (
-        <div className="absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-50 text-xs">
+        <div className="city-options absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-50 text-xs">
           <div className="px-3 py-1.5 bg-slate-50 text-[10px] uppercase font-bold text-slate-400 tracking-wider">
             {value.trim() ? 'Matching Indian Locations' : 'Major Transport Hubs'}
           </div>
@@ -170,8 +170,8 @@ export default function CityAutocomplete({
                 type="button"
                 onMouseDown={(e) => {
                   e.preventDefault();
-                  handleSelect(loc.city);
                 }}
+                onClick={() => handleSelect(loc.city)}
                 className={`w-full text-left px-3 py-2 flex items-center justify-between transition-colors ${
                   isHighlighted ? 'bg-navy-50 text-navy-900 font-semibold' : 'hover:bg-slate-50 text-slate-700'
                 }`}

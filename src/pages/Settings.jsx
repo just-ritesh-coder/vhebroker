@@ -1,44 +1,58 @@
 import React from 'react';
-import { Database, Shield, Truck, UserCheck, Cloud } from 'lucide-react';
+import { useOutletContext } from 'react-router-dom';
+import { Shield, Truck, UserCheck, Cloud } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
+import { SecondaryButton } from '../components/Buttons';
 import { useAuth } from '../context/AuthContext';
 import { request } from '../services/api';
+import { getAppInfo, isAndroid, watchAndroidApp } from '../services/platform.mjs';
+import { version as appVersion } from '../../package.json';
 
 export default function Settings() {
   const { admin } = useAuth();
-  const [version, setVersion] = React.useState('1.0.0');
-  const [databaseStatus, setDatabaseStatus] = React.useState('checking');
+  const { online } = useOutletContext();
+  const [appInfo, setAppInfo] = React.useState({});
+  const [health, setHealth] = React.useState({ backend: 'Checking…', database: 'Checking…' });
+  const [healthCheck, setHealthCheck] = React.useState(0);
+  const refreshHealth = () => setHealthCheck(current => current + 1);
 
   React.useEffect(() => {
-    if (window.appInfo?.getVersion) {
-      window.appInfo.getVersion().then((v) => {
-        if (v) setVersion(v);
-      }).catch(() => {});
+    let active = true;
+    getAppInfo().then(info => { if (active) setAppInfo(info); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  React.useEffect(() => {
+    return watchAndroidApp('resume', () => setHealthCheck(current => current + 1));
+  }, []);
+
+  React.useEffect(() => {
+    let active = true;
+    async function checkHealth() {
+      if (!online) {
+        if (active) setHealth({ backend: 'Device offline', database: 'Unknown' });
+        return;
+      }
+      if (!active) return;
+      setHealth({ backend: 'Checking…', database: 'Checking…' });
+      try {
+        const { data } = await request('/health');
+        const database = typeof data?.database === 'string' ? data.database : data?.database?.status;
+        const databaseLabel = new Map([
+          ['connected', 'Connected'], ['disconnected', 'Disconnected'],
+          ['unconfigured', 'Not configured'], ['connecting', 'Connecting'],
+        ]).get(database);
+        if (active) setHealth({
+          backend: data?.status === 'healthy' ? 'Healthy' : 'Status unknown',
+          database: databaseLabel || 'Unknown',
+        });
+      } catch (error) {
+        if (active) setHealth({ backend: error.status ? 'Service unavailable' : 'Unreachable', database: 'Unknown' });
+      }
     }
-  }, []);
-
-  React.useEffect(() => {
-    let cancelled = false;
-    request('/health')
-      .then((response) => {
-        const database = response?.data?.database;
-        const status = typeof database === 'string' ? database : database?.status;
-        if (!cancelled) setDatabaseStatus(status || 'unknown');
-      })
-      .catch(() => {
-        if (!cancelled) setDatabaseStatus('unreachable');
-      });
-    return () => { cancelled = true; };
-  }, []);
-
-  const databaseStatusLabel = {
-    connected: 'Connected',
-    disconnected: 'Disconnected',
-    unconfigured: 'Not configured',
-    connecting: 'Connecting',
-    unreachable: 'Backend unreachable',
-    checking: 'Checking…',
-  }[databaseStatus] || 'Status unknown';
+    void checkHealth();
+    return () => { active = false; };
+  }, [online, healthCheck]);
 
   return (
     <div className="space-y-6">
@@ -51,7 +65,7 @@ export default function Settings() {
         {/* Left Column: Organization & Active Session */}
         <div className="lg:col-span-2 space-y-6">
           {/* Active Administrator Account */}
-          <div className="card p-6">
+          <div className="card mobile-pad p-6">
             <div className="flex items-center gap-3 mb-5 pb-4 border-b border-slate-100">
               <div className="w-10 h-10 bg-emerald-50 rounded-xl flex items-center justify-center">
                 <UserCheck className="w-5 h-5 text-emerald-600" />
@@ -93,7 +107,7 @@ export default function Settings() {
           </div>
 
           {/* Organization Profile */}
-          <div className="card p-6">
+          <div className="card mobile-pad p-6">
             <div className="flex items-center gap-3 mb-5 pb-4 border-b border-slate-100">
               <div className="w-10 h-10 bg-navy-50 rounded-xl flex items-center justify-center">
                 <Truck className="w-5 h-5 text-navy-600" />
@@ -105,17 +119,17 @@ export default function Settings() {
             </div>
 
             <div className="space-y-3">
-              <div className="flex items-center justify-between py-2 border-b border-slate-50 text-sm">
+              <div className="settings-row flex items-center justify-between py-2 border-b border-slate-50 text-sm">
                 <span className="text-slate-500">Operating Entity</span>
                 <span className="font-semibold text-slate-800">Veer Hanuman Express (VHE)</span>
               </div>
-              <div className="flex items-center justify-between py-2 border-b border-slate-50 text-sm">
+              <div className="settings-row flex items-center justify-between py-2 border-b border-slate-50 text-sm">
                 <span className="text-slate-500">System Function</span>
                 <span className="font-medium text-slate-700">Transport Broker & Fleet Management</span>
               </div>
-              <div className="flex items-center justify-between py-2 text-sm">
+              <div className="settings-row flex items-center justify-between py-2 text-sm">
                 <span className="text-slate-500">Deployment Target</span>
-                <span className="font-medium text-slate-700">Windows Desktop Application</span>
+                <span className="font-medium text-slate-700">{isAndroid ? 'Android Application' : 'Windows Desktop Application'}</span>
               </div>
             </div>
           </div>
@@ -135,12 +149,13 @@ export default function Settings() {
               </div>
             </div>
 
-            <div className="space-y-3">
+            <div aria-live="polite" className="space-y-3">
               {[
                 ['Connection Mode', 'Online-Only (Real-time Cloud)'],
                 ['Database', 'MongoDB Atlas (Cluster)'],
                 ['Backend Engine', 'Express REST API'],
-                ['Database Status', databaseStatusLabel],
+                ['Backend Status', health.backend],
+                ['Database Status', health.database],
               ].map(([label, value]) => (
                 <div key={label} className="flex items-start justify-between gap-2 text-xs">
                   <span className="text-slate-500">{label}</span>
@@ -148,6 +163,11 @@ export default function Settings() {
                 </div>
               ))}
             </div>
+            {isAndroid && (
+              <SecondaryButton className="mt-4 min-h-12" onClick={refreshHealth} disabled={!online || health.backend === 'Checking…'}>
+                Check Connection
+              </SecondaryButton>
+            )}
           </div>
 
           {/* Security & Access */}
@@ -179,19 +199,33 @@ export default function Settings() {
 
           {/* System Version Card */}
           <div className="card p-5 bg-navy-950 text-white">
-            <p className="font-bold text-sm tracking-wide">Veer Hanuman Express</p>
+            <p className="font-bold text-sm tracking-wide">{appInfo.name || 'Veer Hanuman Express'}</p>
             <p className="text-navy-300 text-xs mt-0.5">Transport Broker Management System</p>
             <div className="mt-4 pt-3 border-t border-white/10 space-y-1.5 text-xs">
               <div className="flex justify-between text-navy-300">
                 <span>Application Version</span>
-                <span className="text-white font-mono font-medium">v{version}</span>
+                <span className="text-white font-mono font-medium">v{appInfo.version || appVersion}</span>
               </div>
-              <div className="flex justify-between text-navy-300">
-                <span>Release Status</span>
-                <span className="text-emerald-400 font-medium">Production Ready</span>
-              </div>
+              {isAndroid && appInfo.build && (
+                <div className="flex justify-between text-navy-300">
+                  <span>Android Build</span>
+                  <span className="text-white font-mono font-medium">{appInfo.build}</span>
+                </div>
+              )}
+              {!isAndroid && (
+                <div className="flex justify-between text-navy-300">
+                  <span>Release Status</span>
+                  <span className="text-emerald-400 font-medium">Production Ready</span>
+                </div>
+              )}
             </div>
           </div>
+          {isAndroid && (
+            <div className="card p-5">
+              <h2 className="text-sm font-semibold text-slate-800">Database Backup & Restore</h2>
+              <p className="mt-1 text-sm text-slate-600">Use the administrator’s server tools to back up or restore the database.</p>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -137,6 +137,21 @@ function setupAutoUpdater(win) {
 
 // ── IPC Handlers ───────────────────────────────────────────────────────────────
 ipcMain.handle('app:getVersion', () => app.getVersion());
+ipcMain.handle('quote:savePdf', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || !event.sender.getURL().includes('#/vhe-q/create-quotation')) {
+    throw new Error('Quotation PDF is available only from the quotation screen.');
+  }
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: 'Save Quotation PDF',
+    defaultPath: 'VHE_Quotation.pdf',
+    filters: [{ name: 'PDF Documents', extensions: ['pdf'] }],
+  });
+  if (canceled || !filePath) return { canceled: true };
+  const pdf = await win.webContents.printToPDF({ printBackground: true, pageSize: 'A4' });
+  await fs.promises.writeFile(filePath, pdf);
+  return { filePath };
+});
 
 // ── App Lifecycle ─────────────────────────────────────────────────────────────
 app.whenReady().then(() => {

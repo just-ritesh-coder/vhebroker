@@ -18,6 +18,8 @@ services:
         value: 8h
       - key: MONGODB_URI
         sync: false # Set manually in Render dashboard
+      - key: VHEQ_MONGODB_URI
+        sync: false # Existing VHE-Q MongoDB connection, set in Render dashboard
       - key: JWT_SECRET
         sync: false # Set manually in Render dashboard (min 32 chars)
       - key: CORS_ORIGIN

@@ -19,7 +19,11 @@ test('matches one active broker per supported directional pair independently of 
   const to = 'Chennai';
   const forward = { from, to };
   const records = [
-    { _id: 'forward', status: 'active', isArchived: false, routes: [forward, forward] },
+    {
+      _id: 'forward', name: 'Broker Name', companyName: 'Broker Company',
+      contactPerson: 'Dispatch Contact', mobile: '9123456789',
+      status: 'active', isArchived: false, routes: [forward, forward],
+    },
     { _id: 'reverse', status: 'active', isArchived: false, routes: [{ from: to, to: from }] },
     { _id: 'split', status: 'active', isArchived: false, routes: [{ from, to: 'Surat' }, { from: 'Pune', to }] },
     { _id: 'inactive', status: 'inactive', isArchived: false, routes: [forward] },
@@ -46,6 +50,9 @@ test('matches one active broker per supported directional pair independently of 
   assert.equal(response.body.data.totalMatched, 1);
   assert.deepEqual(response.body.data.results.map((broker) => broker.id), ['forward']);
   assert.deepEqual(response.body.data.results[0].matchedRoute, forward);
+  assert.equal(response.body.data.results[0].brokerName, 'Broker Name');
+  assert.equal(response.body.data.results[0].companyName, 'Broker Company');
+  assert.equal(response.body.data.results[0].mobile, '9123456789');
 
   const reverse = await enquire({ from: to, to: from });
   assert.deepEqual(reverse.body.data.results.map((broker) => broker.id), ['reverse']);

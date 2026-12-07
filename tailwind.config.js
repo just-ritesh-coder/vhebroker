@@ -6,6 +6,9 @@ export default {
   ],
   theme: {
     extend: {
+      screens: {
+        desktop: '1100px',
+      },
       colors: {
         navy: {
           50:  '#f0f4ff',

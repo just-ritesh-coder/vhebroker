@@ -1,3 +1,13 @@
+export const EMPTY_ENQUIRY_DRAFT = {
+  from_city: '',
+  to_city: '',
+  required_quantity: '',
+  weight: '',
+  vehicle_type: '',
+  material_type: '',
+  remark: '',
+};
+
 export function validateRouteEnquiry({ from_city, to_city, required_quantity, weight }) {
   const errors = {};
   if (!from_city.trim()) errors.from_city = 'Enter an origin city.';
@@ -16,7 +26,7 @@ export function getWhatsAppEnquiryUrl(mobile, remark) {
 
   const compact = String(mobile ?? '').replace(/[\s().-]/g, '');
   // A saved Indian mobile can be local, use a trunk zero, or include country code 91.
-  const match = /^(?:\+?91|0)?([6-9]\d{9})$/.exec(compact);
+  const match = /^(?:(?:\+|00)?91|0)?([6-9]\d{9})$/.exec(compact);
   if (!match) throw new Error('This broker does not have a valid Indian mobile number.');
 
   return `https://wa.me/91${match[1]}?text=${encodeURIComponent(remark)}`;

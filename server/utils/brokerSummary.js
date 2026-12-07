@@ -151,6 +151,7 @@ function formatBrokerResponse(brokerDoc, vehicleSummary = null) {
 
   return {
     ...b,
+    vehicleCapabilities: b.vehicleCapabilities ?? [],
     id: b._id,
     // Frontend sampleData aliases
     company_name: b.companyName,

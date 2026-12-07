@@ -1,18 +1,18 @@
 import React from 'react';
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   Users,
   MapPin,
   Settings,
-  TruckIcon,
   LogOut,
+  FileText,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 const NAV_ITEMS = [
   { to: '/',             icon: LayoutDashboard, label: 'Dashboard' },
-  { to: '/brokers',      icon: Users,           label: 'Broker Management' },
+  { to: '/brokers',      icon: Users,           label: 'Broker Management', mobileLabel: 'Brokers' },
   { to: '/route-search', icon: MapPin,          label: 'Route Enquiry' },
 ];
 
@@ -20,14 +20,39 @@ const BOTTOM_NAV = [
   { to: '/settings', icon: Settings, label: 'Settings' },
 ];
 
+const QUOTE_NAV = [
+  { to: '/vhe-q', icon: FileText, label: 'Quotations' },
+  { to: '/vhe-q/customers', icon: Users, label: 'Customers' },
+  { to: '/vhe-q/settings', icon: Settings, label: 'Settings' },
+];
+
+function SectionSwitch({ mobile = false }) {
+  const quoteMode = useLocation().pathname.startsWith('/vhe-q');
+  return (
+    <div aria-label="Switch section" className={`grid grid-cols-2 gap-1 rounded-lg p-1 ${mobile ? 'bg-slate-100 mx-3 my-1' : 'bg-white/10 mx-3 mt-4'}`}>
+      {[
+        { to: '/', label: 'BMS', active: !quoteMode },
+        { to: '/vhe-q', label: 'VHE-Q', active: quoteMode },
+      ].map(({ to, label, active }) => (
+        <Link key={to} to={to} aria-current={active ? 'page' : undefined}
+          className={`rounded-md px-2 py-2 text-center text-xs font-semibold ${active
+            ? mobile ? 'bg-white text-navy-800 shadow-sm' : 'bg-white text-navy-900'
+            : mobile ? 'text-slate-600' : 'text-navy-300 hover:text-white'}`}>{label}</Link>
+      ))}
+    </div>
+  );
+}
+
 export default function Sidebar() {
   const { admin, logout } = useAuth();
+  const quoteMode = useLocation().pathname.startsWith('/vhe-q');
+  const items = quoteMode ? QUOTE_NAV : NAV_ITEMS;
   return (
-    <aside className="w-[230px] flex-shrink-0 bg-navy-950 flex flex-col h-full select-none">
+    <aside className="w-[230px] flex-shrink-0 bg-navy-950 hidden desktop:flex flex-col h-full select-none">
       {/* Logo & Brand */}
       <div className="flex items-center gap-3 px-5 py-5 border-b border-white/10">
-        <div className="w-10 h-10 bg-navy-600 rounded-xl flex items-center justify-center flex-shrink-0 shadow-inner">
-          <TruckIcon className="w-5 h-5 text-white" />
+        <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center flex-shrink-0 shadow-inner overflow-hidden">
+          <img src="/official-logo.png" alt="Veer Hanuman Express" onError={(event) => { event.currentTarget.src = '/icon.png'; }} className="w-full h-full object-cover object-[50%_38%]" />
         </div>
         <div className="min-w-0">
           <p className="text-white font-bold text-sm tracking-wide leading-tight truncate">Veer Hanuman Express</p>
@@ -35,14 +60,16 @@ export default function Sidebar() {
         </div>
       </div>
 
+      <SectionSwitch />
+
       {/* Main navigation */}
       <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
-        <p className="text-navy-400 text-[10px] font-semibold uppercase tracking-widest px-2 mb-2">Main Menu</p>
-        {NAV_ITEMS.map(({ to, icon: Icon, label }) => (
+        <p className="text-navy-400 text-[10px] font-semibold uppercase tracking-widest px-2 mb-2">{quoteMode ? 'VHE-Q' : 'Main Menu'}</p>
+        {items.map(({ to, icon: Icon, label }) => (
           <NavLink
             key={to}
             to={to}
-            end={to === '/'}
+            end={to === '/' || to === '/vhe-q'}
             className={({ isActive }) =>
               `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 group ${
                 isActive
@@ -63,7 +90,7 @@ export default function Sidebar() {
 
       {/* Bottom navigation */}
       <div className="px-3 pb-4 border-t border-white/10 pt-3 space-y-1">
-        {BOTTOM_NAV.map(({ to, icon: Icon, label }) => (
+        {!quoteMode && BOTTOM_NAV.map(({ to, icon: Icon, label }) => (
           <NavLink
             key={to}
             to={to}
@@ -105,5 +132,29 @@ export default function Sidebar() {
         </div>
       </div>
     </aside>
+  );
+}
+
+export function MobileNavigation() {
+  const quoteMode = useLocation().pathname.startsWith('/vhe-q');
+  return (
+    <div className="mobile-nav desktop:hidden shrink-0 border-t border-slate-200 bg-white">
+      <SectionSwitch mobile />
+      <nav aria-label="Main navigation" className={`grid ${quoteMode ? 'grid-cols-3' : 'grid-cols-4'}`}>
+      {(quoteMode ? QUOTE_NAV : [...NAV_ITEMS, ...BOTTOM_NAV]).map(({ to, icon: Icon, label, mobileLabel }) => (
+        <NavLink
+          key={to}
+          to={to}
+          end={to === '/' || to === '/vhe-q'}
+          className={({ isActive }) =>
+            `flex flex-col items-center justify-center rounded-xl font-semibold text-center ${isActive ? 'bg-navy-50 text-navy-800' : 'text-slate-600'}`
+          }
+        >
+          <Icon className="w-[19px] h-[19px] shrink-0" aria-hidden="true" />
+          <span>{mobileLabel || label}</span>
+        </NavLink>
+      ))}
+      </nav>
+    </div>
   );
 }

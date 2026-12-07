@@ -1,5 +1,5 @@
-import React, { useState, useContext } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useContext, useRef } from 'react';
+import { Link, useOutletContext } from 'react-router-dom';
 import {
   Search, CheckCircle2, Eye, MessageCircle, Copy, Users,
   ExternalLink, Check, AlertTriangle, RotateCcw, Loader2,
@@ -13,43 +13,45 @@ import Modal from '../components/Modal';
 import CityAutocomplete from '../components/CityAutocomplete';
 import { ToastContext } from '../layouts/AppLayout';
 import { routeService } from '../services/routeService';
+import { openWhatsApp } from '../services/platform.mjs';
 import { VEHICLE_TYPES } from '../data/sampleData';
-import { getWhatsAppEnquiryUrl, validateRouteEnquiry } from '../utils/routeEnquiry.mjs';
+import { EMPTY_ENQUIRY_DRAFT, getWhatsAppEnquiryUrl, validateRouteEnquiry } from '../utils/routeEnquiry.mjs';
 
 const TYPE_OPTIONS = [
-  { value: '', label: 'All Types' },
+  { value: '', label: 'Any type' },
   ...VEHICLE_TYPES.map((t) => ({ value: t, label: t })),
 ];
 
-const EMPTY_FILTERS = {
-  from_city: '',
-  to_city: '',
-  required_quantity: '',
-  weight: '',
-  vehicle_type: '',
-  material_type: '',
-  remark: '',
-};
+const brokerName = (broker) => broker.brokerName || broker.contactPerson || broker.companyName;
 
 export default function RouteEnquiry() {
   const showToast = useContext(ToastContext);
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const { enquiryDraft } = useOutletContext();
+  const [filters, setFilters] = useState(() => enquiryDraft.current);
   const [searchResult, setSearchResult] = useState(null);
   const [loading, setLoading] = useState(false);
+  const searchId = useRef(0);
   const [error, setError] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
 
   const [enquiry, setEnquiry] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [openingWhatsApp, setOpeningWhatsApp] = useState(false);
   const from = filters.from_city.trim();
   const to = filters.to_city.trim();
   const searched = searchResult?.from === from && searchResult?.to === to;
   const results = searched ? searchResult.results : [];
 
   function setFilter(key, value) {
-    setFilters((current) => ({ ...current, [key]: value }));
+    enquiryDraft.current = { ...enquiryDraft.current, [key]: value };
+    setFilters(enquiryDraft.current);
     setFieldErrors((current) => ({ ...current, [key]: undefined }));
-    if (key === 'from_city' || key === 'to_city') setError(null);
+    if ((key === 'from_city' || key === 'to_city') && value.trim() !== filters[key].trim()) {
+      searchId.current += 1;
+      setSearchResult(null);
+      setError(null);
+      setLoading(false);
+    }
   }
 
   async function handleSearch(event) {
@@ -66,23 +68,27 @@ export default function RouteEnquiry() {
     setFieldErrors((current) => ({ ...errors, remark: current.remark }));
     setError(null);
     if (Object.keys(errors).length) return;
+    const id = ++searchId.current;
     setSearchResult(null);
     setLoading(true);
     try {
       const data = await routeService.findBrokers(from, to);
-      setSearchResult({ from, to, results: data.results });
+      if (id === searchId.current) setSearchResult({ from, to, results: data.results });
     } catch (err) {
-      setError(err.message || 'Could not find brokers.');
+      if (id === searchId.current) setError(err.message || 'Could not find brokers.');
     } finally {
-      setLoading(false);
+      if (id === searchId.current) setLoading(false);
     }
   }
 
   function handleClear() {
-    setFilters(EMPTY_FILTERS);
+    searchId.current += 1;
+    enquiryDraft.current = EMPTY_ENQUIRY_DRAFT;
+    setFilters(EMPTY_ENQUIRY_DRAFT);
     setSearchResult(null);
     setFieldErrors({});
     setError(null);
+    setLoading(false);
   }
 
   function openWhatsAppModal(broker) {
@@ -110,16 +116,28 @@ export default function RouteEnquiry() {
     }
   }
 
+  async function handleOpenWhatsApp() {
+    if (!enquiry || openingWhatsApp) return;
+    setOpeningWhatsApp(true);
+    try {
+      await openWhatsApp(enquiry.url);
+    } catch (error) {
+      showToast(error.message || 'Could not open the WhatsApp enquiry.', 'error');
+    } finally {
+      setOpeningWhatsApp(false);
+    }
+  }
+
   return (
     <div>
       <PageHeader
         title="Route Enquiry"
-        subtitle="Find brokers by supported route and send an enquiry on WhatsApp"
+        subtitle="Find active brokers that serve a route"
       />
 
       {/* Online Error Banner with Retry */}
       {error && (
-        <div className="mb-5 p-4 bg-red-50 border border-red-200 rounded-xl flex items-center justify-between text-xs text-red-700 shadow-sm">
+        <div className="mobile-wrap mb-5 p-4 bg-red-50 border border-red-200 rounded-xl flex items-center justify-between text-xs text-red-700 shadow-sm">
           <div className="flex items-center gap-2.5">
             <AlertTriangle className="w-4 h-4 text-red-600 flex-shrink-0" />
             <span className="font-medium">Search failed: {error}</span>
@@ -134,8 +152,8 @@ export default function RouteEnquiry() {
         </div>
       )}
 
-      <form id="route-enquiry-form" className="card p-6 mb-6" onSubmit={handleSearch} noValidate>
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-5">
+      <form id="route-enquiry-form" className="card mobile-pad p-6 mb-6" onSubmit={handleSearch} noValidate>
+        <div className="grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-3 desktop:grid-cols-6 gap-4 mb-5">
           <CityAutocomplete
             id="from_city"
             label="From City (Origin)"
@@ -190,6 +208,9 @@ export default function RouteEnquiry() {
           />
         </div>
 
+        <p className="mb-4 text-sm text-slate-600">
+          Matching uses the two cities. Confirm vehicle availability directly with the broker.
+        </p>
         <FormTextarea
           id="remark"
           label="Remark / Message (required for WhatsApp)"
@@ -203,11 +224,11 @@ export default function RouteEnquiry() {
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
             Find Brokers
           </PrimaryButton>
-          {searched && (
-            <SecondaryButton onClick={handleClear} disabled={loading}>Clear Search</SecondaryButton>
+          {Object.values(filters).some(Boolean) && (
+            <SecondaryButton onClick={handleClear}>Clear Search</SecondaryButton>
           )}
           {searched && (
-            <span className="text-sm text-slate-500 font-medium ml-2">
+            <span role="status" className="text-sm text-slate-500 font-medium ml-2">
               {results.length} matching broker{results.length !== 1 ? 's' : ''}
             </span>
           )}
@@ -243,37 +264,37 @@ export default function RouteEnquiry() {
             <h2 className="text-sm font-semibold text-slate-700">Search Results</h2>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-white border-b border-slate-200">
-                <tr>
+            <table className="mobile-table w-full" aria-label="Route enquiry results" role="table">
+              <thead className="bg-white border-b border-slate-200" role="rowgroup">
+                <tr role="row">
                   {['Match', 'Transporter / Broker', 'Mobile', 'City / State', 'Broker Corridor', 'Actions'].map((h) => (
-                    <th key={h} className="table-header">{h}</th>
+                    <th key={h} scope="col" role="columnheader" className="table-header">{h}</th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100" role="rowgroup">
                 {results.map((broker) => (
-                    <tr key={broker.id} className="hover:bg-slate-50 transition-colors bg-emerald-50/30">
-                      <td className="px-3 py-3 text-center">
+                    <tr key={broker.id} role="row" className="hover:bg-slate-50 transition-colors bg-emerald-50/30">
+                      <td role="cell" className="table-card-indicator px-3 py-3 text-center">
                         <span title="Supported route" aria-label="Supported route">
                           <CheckCircle2 className="w-4 h-4 text-emerald-600 inline-block" />
                         </span>
                       </td>
-                      <td className="table-cell">
+                      <td role="cell" className="table-card-title table-card-title-with-indicator table-cell">
                         <p className="font-semibold text-slate-800 max-w-[150px] truncate">{broker.companyName}</p>
-                        <p className="text-xs text-slate-400 truncate">{broker.contactPerson}</p>
+                        <p className="text-xs text-slate-600 truncate">{brokerName(broker)}</p>
                       </td>
-                      <td className="table-cell font-mono text-slate-700 text-xs font-medium whitespace-nowrap">
+                      <td role="cell" data-label="Mobile" className="table-cell font-mono text-slate-700 text-xs font-medium whitespace-nowrap">
                         {broker.mobile || '—'}
                       </td>
-                      <td className="table-cell">{[broker.city, broker.state].filter(Boolean).join(', ') || '—'}</td>
-                      <td className="table-cell whitespace-nowrap">
+                      <td role="cell" data-label="City / State" className="table-cell">{[broker.city, broker.state].filter(Boolean).join(', ') || '—'}</td>
+                      <td role="cell" data-label="Broker Corridor" className="table-card-wide table-cell whitespace-nowrap">
                         <div className="flex items-center gap-1 text-xs font-semibold text-navy-900">
                           <MapPin className="w-3.5 h-3.5 text-navy-600 flex-shrink-0" />
                           <span>{broker.matchedRoute.from} → {broker.matchedRoute.to}</span>
                         </div>
                       </td>
-                      <td className="table-cell">
+                      <td role="cell" className="table-card-actions table-cell">
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
@@ -301,10 +322,10 @@ export default function RouteEnquiry() {
       {/* WhatsApp Click-to-Chat Preview Modal */}
       <Modal isOpen={Boolean(enquiry)} onClose={() => setEnquiry(null)} title="WhatsApp Click-to-Chat" size="md">
         {enquiry && (
-          <div className="p-6">
+          <div className="mobile-pad p-6">
             {/* Broker & Route Summary Card */}
             <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-4 mb-5">
-              <div className="flex items-center justify-between mb-2">
+              <div className="mobile-wrap flex items-center justify-between mb-2">
                 <p className="text-xs font-bold text-emerald-800 uppercase tracking-wider">Broker Contact</p>
                 <span className="text-xs font-mono font-semibold text-emerald-900 bg-emerald-100 px-2 py-0.5 rounded">
                   {enquiry.broker.mobile}
@@ -312,7 +333,7 @@ export default function RouteEnquiry() {
               </div>
               <p className="text-sm font-bold text-slate-800">{enquiry.broker.companyName}</p>
               <p className="text-xs text-slate-600 mt-0.5">
-                Contact: <span className="font-medium text-slate-800">{enquiry.broker.contactPerson}</span> • Corridor:{' '}
+                Broker: <span className="font-medium text-slate-800">{brokerName(enquiry.broker)}</span> • Corridor:{' '}
                 <span className="font-semibold text-emerald-800">
                   {enquiry.broker.matchedRoute.from} → {enquiry.broker.matchedRoute.to}
                 </span>
@@ -332,13 +353,13 @@ export default function RouteEnquiry() {
             </p>
           </div>
         )}
-        <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
+        <div className="modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <SecondaryButton onClick={() => setEnquiry(null)}>Close</SecondaryButton>
           <SecondaryButton onClick={handleCopyMessage} className="gap-1.5">
             {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
             {copied ? 'Copied!' : 'Copy Message'}
           </SecondaryButton>
-          <PrimaryButton onClick={() => window.open(enquiry.url, '_blank', 'noopener,noreferrer')} className="bg-emerald-600 hover:bg-emerald-700 gap-1.5">
+          <PrimaryButton onClick={handleOpenWhatsApp} disabled={openingWhatsApp} className="bg-emerald-600 hover:bg-emerald-700 gap-1.5">
             <ExternalLink className="w-4 h-4" /> Open WhatsApp
           </PrimaryButton>
         </div>

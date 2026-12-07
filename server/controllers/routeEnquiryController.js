@@ -32,6 +32,7 @@ async function findRouteBrokers(req, res, next) {
       return {
         id: String(broker._id),
         companyName: broker.companyName,
+        brokerName: broker.name || broker.contactPerson || broker.companyName,
         contactPerson: broker.contactPerson || broker.name,
         mobile: broker.mobile,
         city: broker.city,

@@ -22,10 +22,10 @@ export function Toast({ id, type = 'info', message, onClose, duration = 3500 }) 
   }, [id, duration, onClose]);
 
   return (
-    <div className={`flex items-start gap-3 px-4 py-3 rounded-xl border shadow-lg text-sm min-w-[280px] max-w-sm ${cfg.classes}`}>
+    <div className={`toast-message flex items-start gap-3 px-4 py-3 rounded-xl border shadow-lg text-sm min-w-[280px] max-w-sm ${cfg.classes}`}>
       <Icon className={`w-4 h-4 mt-0.5 flex-shrink-0 ${cfg.iconClass}`} />
       <span className="flex-1">{message}</span>
-      <button onClick={() => onClose(id)} className="flex-shrink-0 opacity-60 hover:opacity-100 transition-opacity">
+      <button onClick={() => onClose(id)} aria-label="Dismiss message" className="flex-shrink-0 opacity-60 hover:opacity-100 transition-opacity">
         <X className="w-4 h-4" />
       </button>
     </div>
@@ -38,7 +38,7 @@ export function Toast({ id, type = 'info', message, onClose, duration = 3500 }) 
  */
 export function ToastContainer({ toasts, onClose }) {
   return (
-    <div className="fixed bottom-5 right-5 z-[100] flex flex-col gap-2">
+    <div className="toast-stack fixed bottom-5 right-5 z-[100] flex flex-col gap-2" aria-live="polite">
       {toasts.map((t) => (
         <Toast key={t.id} {...t} onClose={onClose} />
       ))}

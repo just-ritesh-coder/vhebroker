@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const vehicleCapabilityTypes = require('../vehicleCapabilityTypes.json');
 
 const RouteSchema = new mongoose.Schema(
   {
@@ -11,6 +12,21 @@ const RouteSchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true,
+    },
+  },
+  { _id: false }
+);
+
+const VehicleCapabilitySchema = new mongoose.Schema(
+  {
+    vehicleType: { type: String, required: true, enum: vehicleCapabilityTypes },
+    capacityTons: {
+      type: Number,
+      required: true,
+      validate: {
+        validator: (value) => Number.isFinite(value) && value > 0,
+        message: 'Capacity must be a positive number in MT',
+      },
     },
   },
   { _id: false }
@@ -68,6 +84,10 @@ const BrokerSchema = new mongoose.Schema(
     },
     vehicleTypes: {
       type: [String],
+      default: [],
+    },
+    vehicleCapabilities: {
+      type: [VehicleCapabilitySchema],
       default: [],
     },
     routes: {

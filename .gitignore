@@ -5,12 +5,20 @@ server/node_modules/
 # Production builds
 dist/
 dist-electron/
+dist-android/
+dist-android-release/
 
 # Environment files
 .env
 .env.local
 .env.*.local
 server/.env
+*.jks
+*.keystore
+*.p12
+*.pfx
+**/keystore.properties
+signing-credential.clixml
 
 # Backups
 backups/
