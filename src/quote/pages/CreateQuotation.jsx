@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useForm, useFieldArray } from 'react-hook-form';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -40,9 +40,8 @@ export default function CreateQuotation() {
   const [searchResults, setSearchResults] = useState([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const draftPrompted = useRef(false);
   
-  const { register, control, handleSubmit, watch, setValue, getValues, reset, formState: { errors } } = useForm({
+  const { register, control, handleSubmit, watch, setValue, getValues, formState: { errors } } = useForm({
     resolver: zodResolver(quotationSchema),
     defaultValues: {
       quotationNo: 'Loading...',
@@ -88,18 +87,6 @@ export default function CreateQuotation() {
           }
           if (setRes.data.authorizedSignatory) {
             setValue('authorizedSignatory', setRes.data.authorizedSignatory);
-          }
-        }
-
-        if (!editId && !searchParams.get('duplicateId') && !draftPrompted.current) {
-          draftPrompted.current = true;
-          try {
-            const draft = JSON.parse(localStorage.getItem('vhe_q_draft'));
-            if (draft?.customer && Array.isArray(draft.rates) && window.confirm('Restore your saved quotation draft?')) {
-              reset({ ...draft, quotationNo: nextQuotationNo });
-            }
-          } catch {
-            localStorage.removeItem('vhe_q_draft');
           }
         }
 
@@ -149,7 +136,7 @@ export default function CreateQuotation() {
     };
     initForm();
     return () => { active = false; };
-  }, [setValue, reset, location.search]);
+  }, [setValue, location.search]);
 
   const saveDraft = () => {
     localStorage.setItem('vhe_q_draft', JSON.stringify(getValues()));
