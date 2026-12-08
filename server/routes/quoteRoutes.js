@@ -1,10 +1,10 @@
 const express = require('express');
 const mongoose = require('mongoose');
-const { authenticateAdmin } = require('../middleware/auth');
+const { authenticateAny, requireAdmin } = require('../middleware/auth');
 const { getQuoteModels } = require('../models/quoteModels');
 
 const router = express.Router();
-router.use(authenticateAdmin);
+router.use(authenticateAny);
 
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const handle = (action) => (req, res, next) => Promise.resolve().then(() => action(req, res)).catch(next);
@@ -74,14 +74,14 @@ router.get('/customers', handle(async (req, res) => {
   res.json(await Customer.find().sort({ clientName: 1 }).lean());
 }));
 
-router.get('/settings', handle(async (req, res) => {
+router.get('/settings', requireAdmin, handle(async (req, res) => {
   const { Settings } = getQuoteModels();
   res.json(await Settings.findOne({ key: 'default_settings' }).lean() || {
     defaultTerms: new Settings().defaultTerms, authorizedSignatory: 'For Veer Hanuman Express',
   });
 }));
 
-router.post('/settings', handle(async (req, res) => {
+router.post('/settings', requireAdmin, handle(async (req, res) => {
   const { Settings } = getQuoteModels();
   if (!Array.isArray(req.body.defaultTerms) || req.body.defaultTerms.length > 100) throw fail('Invalid default terms.');
   const defaultTerms = req.body.defaultTerms.map((term) => text(term, 1000)).filter(Boolean);
@@ -95,14 +95,17 @@ router.post('/settings', handle(async (req, res) => {
   res.json(settings);
 }));
 
-router.get('/settings/quotation-number', handle(async (req, res) => {
+const nextQuotationNumber = async (req, res) => {
   const { Quotation } = getQuoteModels();
   const year = new Date().getFullYear();
   const prefix = `VHE/${year}-${String(year + 1).slice(-2)}/`;
   const numbers = await Quotation.find({ quoteRefNo: { $regex: `^VHE/${year}-${String(year + 1).slice(-2)}/` } }, 'quoteRefNo').lean();
   const next = numbers.reduce((highest, { quoteRefNo }) => Math.max(highest, Number(quoteRefNo.slice(prefix.length)) || 0), 0) + 1;
   res.json({ quotationNo: `${prefix}${String(next).padStart(3, '0')}` });
-}));
+};
+
+router.get('/settings/quotation-number', requireAdmin, handle(nextQuotationNumber));
+router.get('/quotations/next-number', handle(nextQuotationNumber));
 
 router.get('/quotations', handle(async (req, res) => {
   const { Quotation } = getQuoteModels();
@@ -130,7 +133,7 @@ router.post('/quotations', handle(async (req, res) => {
   }
 }));
 
-router.put('/quotations/:id', handle(async (req, res) => {
+router.put('/quotations/:id', requireAdmin, handle(async (req, res) => {
   validId(req.params.id);
   const { Customer, Quotation } = getQuoteModels();
   const data = quoteInput(req.body);
@@ -144,7 +147,7 @@ router.put('/quotations/:id', handle(async (req, res) => {
   res.json(await existing.save());
 }));
 
-router.delete('/quotations/:id', handle(async (req, res) => {
+router.delete('/quotations/:id', requireAdmin, handle(async (req, res) => {
   validId(req.params.id);
   const { Quotation } = getQuoteModels();
   const deleted = await Quotation.findByIdAndDelete(req.params.id);

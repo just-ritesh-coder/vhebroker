@@ -65,7 +65,7 @@ async function runProposalScheduler({ now = new Date(), PartyModel = Party, Emai
         $inc: { 'proposalAutomation.emailsSent': 1 },
         $set: { 'proposalAutomation.lastResult': 'success', 'proposalAutomation.lastSentAt': now, 'proposalAutomation.lastError': '', 'proposalAutomation.nextSendAt': next },
       });
-      await writeLog({ party: claimed._id, recipientEmail: claimed.email, trigger: 'scheduled', scheduledOccurrence: scheduledKey, timestamp: now, status: 'sent', providerMessageId: String(info?.messageId || '').slice(0, 300) });
+      await writeLog({ party: claimed._id, recipientEmail: claimed.email, trigger: 'scheduled', scheduledOccurrence: scheduledKey, timestamp: now, status: 'sent', provider: info?.provider || '', providerMessageId: String(info?.messageId || '').slice(0, 300) });
       result.sent += 1;
     } catch (error) {
       const safeError = sanitizeEmailError(error);
@@ -73,7 +73,8 @@ async function runProposalScheduler({ now = new Date(), PartyModel = Party, Emai
       await PartyModel.findOneAndUpdate({ _id: claimed._id }, {
         $set: { 'proposalAutomation.lastResult': 'failure', 'proposalAutomation.lastError': safeError, 'proposalAutomation.nextSendAt': next },
       });
-      await writeLog({ party: claimed._id, recipientEmail: claimed.email || '', trigger: 'scheduled', scheduledOccurrence: scheduledKey, timestamp: now, status: 'failed', failureReason: safeError });
+      const failedProvider = ['brevo', 'smtp'].includes(String(env.EMAIL_PROVIDER || 'smtp').trim().toLowerCase()) ? String(env.EMAIL_PROVIDER || 'smtp').trim().toLowerCase() : '';
+      await writeLog({ party: claimed._id, recipientEmail: claimed.email || '', trigger: 'scheduled', scheduledOccurrence: scheduledKey, timestamp: now, status: 'failed', provider: failedProvider, failureReason: safeError });
       logger.error(`[Proposal Scheduler] party ${claimed._id} failed: ${safeError}`);
       result.failed += 1;
     }

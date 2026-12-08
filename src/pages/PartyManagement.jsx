@@ -9,6 +9,7 @@ import { FormInput, FormSelect, FormTextarea } from '../components/FormFields';
 import { PrimaryButton, SecondaryButton } from '../components/Buttons';
 import { ToastContext } from '../layouts/AppLayout';
 import { partyService } from '../services/partyService';
+import { useAuth } from '../context/AuthContext';
 
 const EMPTY_PARTY = {
   companyName: '', contactPerson: '', email: '', mobile: '', gstin: '', address: '', city: '', state: '', notes: '', status: 'active',
@@ -34,7 +35,7 @@ function formatAutomationDate(value) {
   return value ? new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : 'Not scheduled';
 }
 
-function PartyForm({ value, onChange, errors }) {
+function PartyForm({ value, onChange, errors, canConfigure = true }) {
   const set = (key, next) => onChange({ ...value, [key]: next });
   const automation = automationDefaults(value.proposalAutomation);
   const setAutomation = (key, next) => set('proposalAutomation', { ...automation, [key]: next });
@@ -50,7 +51,7 @@ function PartyForm({ value, onChange, errors }) {
       <FormInput id="party-city" label="City" value={value.city} onChange={(e) => set('city', e.target.value)} />
       <FormInput id="party-state" label="State" value={value.state} onChange={(e) => set('state', e.target.value)} />
       <FormTextarea id="party-notes" label="Notes" rows={3} value={value.notes} onChange={(e) => set('notes', e.target.value)} className="sm:col-span-2" />
-      <fieldset className="sm:col-span-2 border-t border-slate-100 pt-4">
+      {canConfigure && <fieldset className="sm:col-span-2 border-t border-slate-100 pt-4">
         <legend className="text-sm font-semibold text-slate-700">Proposal Email Automation</legend>
         <p className="text-xs text-slate-500 mt-1 mb-3">Configuration only. No emails are sent until a scheduler is added.</p>
         <label className="flex items-center gap-3 text-sm text-slate-700 mb-4">
@@ -64,7 +65,7 @@ function PartyForm({ value, onChange, errors }) {
           <FormInput id="party-max-emails" label="Maximum Emails" type="number" min="1" step="1" inputMode="numeric" value={automation.maxEmails} onChange={(e) => setAutomation('maxEmails', e.target.value)} error={errors.maxEmails} />
         </div>
         <p className="text-[11px] text-slate-500 mt-3">Timezone: Asia/Kolkata · Sent: {automation.emailsSent || 0} · Last sent: {formatAutomationDate(automation.lastSentAt)} · Next scheduled: {formatAutomationDate(automation.nextSendAt)}</p>
-      </fieldset>
+      </fieldset>}
     </div>
   );
 }
@@ -76,6 +77,8 @@ function Detail({ label, value, icon }) {
 
 export default function PartyManagement() {
   const showToast = useContext(ToastContext);
+  const { accountType } = useAuth();
+  const isEmployee = accountType === 'employee';
   const [parties, setParties] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -143,7 +146,7 @@ export default function PartyManagement() {
     try {
       const saved = editing === 'new' ? await partyService.create(form) : await partyService.update(editing._id || editing.id, form);
       const savedId = saved?._id || saved?.id || editing?._id || editing?.id;
-      if (savedId) await partyService.updateAutomation(savedId, 'configure', { ...automationDefaults(form.proposalAutomation), timezone: 'Asia/Kolkata' });
+      if (savedId && !isEmployee) await partyService.updateAutomation(savedId, 'configure', { ...automationDefaults(form.proposalAutomation), timezone: 'Asia/Kolkata' });
       setEditing(null); setPage(1); showToast(editing === 'new' ? 'Party added successfully' : 'Party updated successfully', 'success');
       const data = await partyService.list({ page: 1, limit: 12, q: search.trim() || undefined, status: status || undefined, automation: automationFilter || undefined });
       setParties(data.parties || []); setTotal(data.total || 0); setPages(data.pages || 1);
@@ -182,7 +185,7 @@ export default function PartyManagement() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto">
+    <div className={`${isEmployee ? 'employee-read-only ' : ''}max-w-7xl mx-auto`}>
       <PageHeader title="Parties" subtitle={`${total} companies and prospects`} actions={<PrimaryButton onClick={openAdd}><Plus className="w-4 h-4" /> Add Party</PrimaryButton>} />
       <div className="bg-white rounded-xl border border-slate-200 p-3 mb-4 flex flex-col sm:flex-row gap-2">
         <div className="relative flex-1"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" /><input aria-label="Search parties" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search company, contact, email or mobile" className="form-input pl-9" /></div>
@@ -197,7 +200,7 @@ export default function PartyManagement() {
       </div>
       {pages > 1 && <div className="flex justify-between items-center py-4 text-sm"><span className="text-slate-500">Page {page} of {pages}</span><div className="flex gap-2"><SecondaryButton disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</SecondaryButton><SecondaryButton disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>Next</SecondaryButton></div></div>}
 
-      <Modal isOpen={Boolean(editing)} onClose={() => setEditing(null)} title={editing === 'new' ? 'Add Party' : 'Edit Party'} size="lg"><PartyForm value={form} onChange={setForm} errors={formErrors} /><div className="flex justify-end gap-2 px-6 pb-6"><SecondaryButton onClick={() => setEditing(null)}>Cancel</SecondaryButton><PrimaryButton disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save Party'}</PrimaryButton></div></Modal>
+      <Modal isOpen={Boolean(editing)} onClose={() => setEditing(null)} title={editing === 'new' ? 'Add Party' : 'Edit Party'} size="lg"><PartyForm value={form} onChange={setForm} errors={formErrors} canConfigure={!isEmployee} /><div className="flex justify-end gap-2 px-6 pb-6"><SecondaryButton onClick={() => setEditing(null)}>Cancel</SecondaryButton><PrimaryButton disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save Party'}</PrimaryButton></div></Modal>
       <Modal isOpen={Boolean(viewing)} onClose={() => setViewing(null)} title="Party Profile" size="lg">
         {viewing && (() => {
           const automation = automationDefaults(viewing.proposalAutomation);
@@ -225,9 +228,9 @@ export default function PartyManagement() {
                   <Detail label="Next scheduled" value={formatAutomationDate(automation.nextSendAt)} icon={<Mail className="w-4 h-4" />} />
                 </div>
                 <div className="flex flex-wrap gap-2 mt-4">
-                  {automationState === 'disabled' && <PrimaryButton onClick={() => automationAction('enable')}>Enable</PrimaryButton>}
-                  {automationState === 'active' && <SecondaryButton onClick={() => automationAction('pause')}>Pause</SecondaryButton>}
-                  {automationState === 'paused' && <PrimaryButton onClick={() => automationAction('resume')}>Resume</PrimaryButton>}
+                  {!isEmployee && automationState === 'disabled' && <PrimaryButton onClick={() => automationAction('enable')}>Enable</PrimaryButton>}
+                  {!isEmployee && automationState === 'active' && <SecondaryButton onClick={() => automationAction('pause')}>Pause</SecondaryButton>}
+                  {!isEmployee && automationState === 'paused' && <PrimaryButton onClick={() => automationAction('resume')}>Resume</PrimaryButton>}
                   <SecondaryButton disabled={sendingNow} onClick={sendNow}>{sendingNow ? 'Sending…' : 'Send Now'}</SecondaryButton>
                 </div>
               </div>
@@ -236,7 +239,7 @@ export default function PartyManagement() {
                 {logsLoading ? <p className="text-xs text-slate-500 mt-3">Loading activity…</p> : logs.length === 0 ? <p className="text-xs text-slate-500 mt-3">No proposal email activity yet.</p> : <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">{logs.map((log) => <div key={log._id} className="flex items-start justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs"><div><p className="font-semibold text-slate-700">{formatAutomationDate(log.timestamp)} — <span className={log.status === 'sent' ? 'text-emerald-700' : 'text-rose-700'}>{log.status === 'sent' ? 'Sent' : 'Failed'}</span></p><p className="text-slate-500">{log.trigger === 'scheduled' ? 'Scheduled' : 'Manual'} · {log.recipientEmail}</p>{log.failureReason && <p className="text-rose-600 mt-0.5">{log.failureReason}</p>}</div></div>)}</div>}
               </div>
               {viewing.notes && <div className="border-t border-slate-100 pt-4"><p className="text-xs font-semibold uppercase text-slate-400">Notes</p><p className="text-sm text-slate-700 mt-1 whitespace-pre-wrap">{viewing.notes}</p></div>}
-              <div className="flex justify-end"><SecondaryButton onClick={() => { setViewing(null); openEdit(viewing); }}><Pencil className="w-4 h-4" /> Edit</SecondaryButton></div>
+              {!isEmployee && <div className="flex justify-end"><SecondaryButton onClick={() => { setViewing(null); openEdit(viewing); }}><Pencil className="w-4 h-4" /> Edit</SecondaryButton></div>}
             </div>
           );
         })()}

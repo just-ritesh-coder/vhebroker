@@ -16,6 +16,7 @@ import Modal from '../components/Modal';
 import CityAutocomplete from '../components/CityAutocomplete';
 import { FormInput, FormSelect, FormTextarea } from '../components/FormFields';
 import { ToastContext } from '../layouts/AppLayout';
+import { useAuth } from '../context/AuthContext';
 import usePullToRefresh from '../hooks/usePullToRefresh';
 import { brokerService } from '../services/brokerService';
 import { vehicleService } from '../services/vehicleService';
@@ -99,6 +100,8 @@ function formatApiErrorMessage(err, fallback = 'Validation failed') {
 
 export default function BrokerManagement() {
   const showToast = useContext(ToastContext);
+  const { accountType } = useAuth();
+  const isEmployee = accountType === 'employee';
 
   // ── Server-side Broker Data State ──
   const [brokers, setBrokers] = useState([]);
@@ -661,7 +664,7 @@ export default function BrokerManagement() {
           />
 
           {/* Archived Toggle */}
-          <button
+          {!isEmployee && <button
             onClick={() => {
               setShowArchived((v) => !v);
               setPage(1);
@@ -675,7 +678,7 @@ export default function BrokerManagement() {
           >
             <Archive className="w-4 h-4" />
             {showArchived ? 'Viewing Archived' : 'Archived'}
-          </button>
+          </button>}
 
           {/* Filters Collapsible */}
           <button
@@ -879,6 +882,7 @@ export default function BrokerManagement() {
                 onRestore={() => handleRestore(b.id || b._id)}
                 onToggleStatus={() => toggleStatus(b)}
                 onWhatsApp={() => openWhatsApp(b)}
+                isEmployee={isEmployee}
               />
             ))}
           </div>
@@ -1060,21 +1064,21 @@ export default function BrokerManagement() {
             )}
             <div className="mobile-wrap flex items-center justify-between border-b border-slate-100 pb-2">
               <SectionHeading icon={<FileText className="w-4 h-4" />} title={`Vehicle Records (${selectedVehicles.length})`} />
-              <button
+              {!isEmployee && <button
                 onClick={() => openAddVehicleForBroker(selected)}
                 className="flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-navy-600 rounded-lg hover:bg-navy-700 transition-colors shadow-sm"
               >
                 <Plus className="w-3.5 h-3.5" /> Add Vehicle Record
-              </button>
+              </button>}
             </div>
             <VehicleRecordsTable vehicles={selectedVehicles} />
           </div>
         ) : null}
         <div className="modal-actions flex justify-between items-center px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <div className="mobile-wrap flex gap-2">
-            <button onClick={() => { closeView(); if (selected) openEdit(selected); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 rounded-lg hover:bg-navy-50 hover:text-navy-700 transition-colors border border-slate-200">
+            {!isEmployee && <button onClick={() => { closeView(); if (selected) openEdit(selected); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 rounded-lg hover:bg-navy-50 hover:text-navy-700 transition-colors border border-slate-200">
               <Pencil className="w-3.5 h-3.5" /> Edit Broker
-            </button>
+            </button>}
             {selected && (
               <button onClick={() => openWhatsApp(selected)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors shadow-sm">
                 <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
@@ -1282,6 +1286,7 @@ function BrokerCard({
   onRestore,
   onToggleStatus,
   onWhatsApp,
+  isEmployee = false,
 }) {
   const [showAllRoutes, setShowAllRoutes] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1412,7 +1417,7 @@ function BrokerCard({
         </div>
 
         {/* ⋯ Overflow Menu */}
-        <div className="relative" ref={menuRef}>
+        {!isEmployee && <div className="relative" ref={menuRef}>
           <button
             onClick={() => setMenuOpen((v) => !v)}
             title="More actions"
@@ -1422,7 +1427,7 @@ function BrokerCard({
             <MoreVertical className="w-4 h-4" />
           </button>
 
-          {menuOpen && (
+          {menuOpen && !isEmployee && (
             <div className="absolute right-0 bottom-full mb-1 w-44 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-30 text-xs animate-in fade-in zoom-in-95 duration-100">
               {!isArchivedView ? (
                 <>
@@ -1468,7 +1473,7 @@ function BrokerCard({
               )}
             </div>
           )}
-        </div>
+        </div>}
       </div>
     </div>
   );

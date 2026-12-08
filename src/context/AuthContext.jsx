@@ -7,7 +7,7 @@ import { watchOnline } from '../services/network.mjs';
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
-  const [admin, setAdmin] = useState(null);
+  const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [restoreError, setRestoreError] = useState('');
   const [sessionNotice, setSessionNotice] = useState('');
@@ -26,10 +26,10 @@ export function AuthProvider({ children }) {
         const token = await api.getToken();
         if (!token || !active) return;
         const res = await api.getMe();
-        if (active) setAdmin(res?.admin || null);
+        if (active) setUser(res?.user || (res?.admin ? { ...res.admin, accountType: 'admin' } : null));
       } catch (err) {
         if (!active) return;
-        setAdmin(null);
+        setUser(null);
         if (isAndroid && err.status !== 401) setRestoreError(err.message);
       } finally {
         if (active) setLoading(false);
@@ -37,7 +37,7 @@ export function AuthProvider({ children }) {
     }
 
     const handleUnauthorized = () => {
-      setAdmin(null);
+      setUser(null);
       setRestoreError('');
       if (isAndroid) setSessionNotice('Your session ended. Sign in again to continue.');
     };
@@ -58,7 +58,7 @@ export function AuthProvider({ children }) {
   }, [restoreError, retryRestore]);
 
   useEffect(() => {
-    if (!isAndroid || !admin) return;
+    if (!isAndroid || !user) return;
     let active = true;
     let timer;
     let revision = 0;
@@ -73,11 +73,11 @@ export function AuthProvider({ children }) {
         const token = await api.getToken();
         if (!active || current !== revision) return;
         if (token) timer = window.setTimeout(scheduleExpiry, Math.max(0, Math.min(tokenExpiry(token) - Date.now(), 2 ** 31 - 1)));
-        else setAdmin(null);
+        else setUser(null);
       } catch {
         if (!active || current !== revision) return;
         setSessionNotice('Secure session storage is unavailable. Sign in again to continue.');
-        setAdmin(null);
+        setUser(null);
       }
     }
     const stopPauseListener = watchAndroidApp('pause', stopExpiry);
@@ -89,13 +89,13 @@ export function AuthProvider({ children }) {
       stopPauseListener();
       stopResumeListener();
     };
-  }, [admin]);
+  }, [user]);
 
-  const login = useCallback(async (email, password) => {
-    const res = await api.login(email, password);
-    if (res?.admin) {
+  const login = useCallback(async (identifier, password, accountType = 'admin') => {
+    const res = await api.login(identifier, password, accountType);
+    if (res?.user || res?.admin) {
       setSessionNotice('');
-      setAdmin(res.admin);
+      setUser(res.user || { ...res.admin, accountType: 'admin' });
     }
     return res;
   }, []);
@@ -103,7 +103,7 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     if (!isAndroid) {
       await api.logout();
-      setAdmin(null);
+      setUser(null);
       return;
     }
     setSessionNotice('');
@@ -113,19 +113,21 @@ export function AuthProvider({ children }) {
       setSessionNotice('The secure session could not be cleared. Restart the app and try again.');
     } finally {
       setRestoreError('');
-      setAdmin(null);
+      setUser(null);
     }
   }, []);
 
   const value = {
-    admin,
+    user,
+    admin: user?.accountType === 'admin' ? user : null,
     loading,
     restoreError,
     retryRestore,
     sessionNotice,
     login,
     logout,
-    isAuthenticated: Boolean(admin),
+    isAuthenticated: Boolean(user),
+    accountType: user?.accountType || null,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

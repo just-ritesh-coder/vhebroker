@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Lock, Mail, Eye, EyeOff, AlertCircle, Loader2 } from 'lucide-react';
+import { Lock, Mail, Eye, EyeOff, AlertCircle, Loader2, UserRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getDesktopVersion, isAndroid } from '../services/platform.mjs';
 import useOnline from '../hooks/useOnline';
@@ -8,6 +8,7 @@ import { version } from '../../package.json';
 export default function Login() {
   const { login, sessionNotice } = useAuth();
   const [email, setEmail] = useState('');
+  const [accountType, setAccountType] = useState('admin');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -38,7 +39,7 @@ export default function Login() {
 
     setSubmitting(true);
     try {
-      await login(email, password);
+      await login(email, password, accountType);
     } catch (err) {
       if (err.status === 429) {
         setErrorMessage('Too many failed attempts. Please wait 15 minutes and try again.');
@@ -72,7 +73,7 @@ export default function Login() {
             Transport Broker Management System
           </p>
           <div className="mt-3 inline-flex rounded-full border border-white/10 bg-white/5 px-3 py-1">
-            <span className="text-xs text-slate-300 font-medium">Admin Portal</span>
+            <span className="text-xs text-slate-300 font-medium">{accountType === 'admin' ? 'Admin Portal' : 'Employee Portal'}</span>
           </div>
         </div>
 
@@ -80,9 +81,12 @@ export default function Login() {
         <div className="login-card bg-white rounded-2xl shadow-2xl p-8 border border-slate-100">
           <div className="mb-6">
             <h2 className="text-lg font-bold text-slate-900">Sign in to your account</h2>
-            <p className="text-xs text-slate-500 mt-1">
-              Enter your authorized administrator credentials below.
-            </p>
+            <p className="text-xs text-slate-500 mt-1">Sign in to the secure BMS account portal.</p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 mb-5" aria-label="Account type">
+            <button type="button" onClick={() => setAccountType('admin')} className={`rounded-lg px-3 py-2 text-xs font-semibold ${accountType === 'admin' ? 'bg-white text-navy-800 shadow-sm' : 'text-slate-500'}`}>Admin</button>
+            <button type="button" onClick={() => setAccountType('employee')} className={`rounded-lg px-3 py-2 text-xs font-semibold ${accountType === 'employee' ? 'bg-white text-navy-800 shadow-sm' : 'text-slate-500'}`}>Employee</button>
           </div>
 
           {isAndroid && !online && (
@@ -106,9 +110,9 @@ export default function Login() {
                 Admin Email
               </label>
               <div className="relative">
-                <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                {accountType === 'admin' ? <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" /> : <UserRound className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />}
                 <input
-                  type="email"
+                  type={accountType === 'admin' ? 'email' : 'text'}
                   id="login-email"
                   required
                   autoFocus={!isAndroid}
@@ -118,7 +122,7 @@ export default function Login() {
                   enterKeyHint={isAndroid ? 'next' : undefined}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@veerhanuman.com"
+                  placeholder={accountType === 'admin' ? 'admin@veerhanuman.com' : 'employee username or email'}
                   className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-navy-600 focus:bg-white transition-all"
                 />
               </div>

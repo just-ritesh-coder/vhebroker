@@ -46,9 +46,11 @@ function SectionSwitch({ mobile = false }) {
 }
 
 export default function Sidebar() {
-  const { admin, logout } = useAuth();
+  const { admin, user, accountType, logout } = useAuth();
   const quoteMode = useLocation().pathname.startsWith('/vhe-q');
-  const items = quoteMode ? QUOTE_NAV : NAV_ITEMS;
+  const items = quoteMode
+    ? (accountType === 'employee' ? QUOTE_NAV.filter((item) => !['/vhe-q/settings', '/vhe-q/customers'].includes(item.to)) : QUOTE_NAV)
+    : NAV_ITEMS;
   return (
     <aside className="w-[230px] flex-shrink-0 bg-navy-950 hidden desktop:flex flex-col h-full select-none">
       {/* Logo & Brand */}
@@ -92,7 +94,7 @@ export default function Sidebar() {
 
       {/* Bottom navigation */}
       <div className="px-3 pb-4 border-t border-white/10 pt-3 space-y-1">
-        {!quoteMode && BOTTOM_NAV.map(({ to, icon: Icon, label }) => (
+        {!quoteMode && accountType === 'admin' && BOTTOM_NAV.map(({ to, icon: Icon, label }) => (
           <NavLink
             key={to}
             to={to}
@@ -117,11 +119,11 @@ export default function Sidebar() {
         <div className="flex items-center justify-between px-3 py-2.5 mt-2 rounded-lg bg-white/5">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-7 h-7 rounded-full bg-navy-600 flex items-center justify-center flex-shrink-0">
-              <span className="text-white text-xs font-bold">{(admin?.name || 'A').charAt(0).toUpperCase()}</span>
+              <span className="text-white text-xs font-bold">{(user?.name || admin?.name || 'A').charAt(0).toUpperCase()}</span>
             </div>
             <div className="min-w-0">
-              <p className="text-white text-xs font-semibold truncate">{admin?.name || 'VHE Admin'}</p>
-              <p className="text-navy-400 text-[10px] truncate">{admin?.email || 'Control Panel'}</p>
+              <p className="text-white text-xs font-semibold truncate">{user?.name || admin?.name || 'VHE Admin'}</p>
+              <p className="text-navy-400 text-[10px] truncate">{user?.email || admin?.email || (accountType === 'employee' ? 'Employee' : 'Control Panel')}</p>
             </div>
           </div>
           <button
@@ -138,12 +140,16 @@ export default function Sidebar() {
 }
 
 export function MobileNavigation() {
+  const { accountType } = useAuth();
   const quoteMode = useLocation().pathname.startsWith('/vhe-q');
+  const mobileItems = quoteMode
+    ? (accountType === 'employee' ? QUOTE_NAV.filter((item) => !['/vhe-q/settings', '/vhe-q/customers'].includes(item.to)) : QUOTE_NAV)
+    : (accountType === 'employee' ? NAV_ITEMS : [...NAV_ITEMS, ...BOTTOM_NAV]);
   return (
     <div className="mobile-nav desktop:hidden shrink-0 border-t border-slate-200 bg-white">
       <SectionSwitch mobile />
-      <nav aria-label="Main navigation" className={`grid ${quoteMode ? 'grid-cols-3' : 'grid-cols-4'}`}>
-      {(quoteMode ? QUOTE_NAV : [...NAV_ITEMS, ...BOTTOM_NAV]).map(({ to, icon: Icon, label, mobileLabel }) => (
+      <nav aria-label="Main navigation" className={`grid ${quoteMode ? (accountType === 'employee' ? 'grid-cols-1' : 'grid-cols-3') : (accountType === 'employee' ? 'grid-cols-4' : 'grid-cols-4')}`}>
+      {mobileItems.map(({ to, icon: Icon, label, mobileLabel }) => (
         <NavLink
           key={to}
           to={to}

@@ -3,6 +3,7 @@ const Vehicle = require('./Vehicle');
 const Admin = require('./Admin');
 const Party = require('./Party');
 const ProposalEmailLog = require('./ProposalEmailLog');
+const Employee = require('./Employee');
 
 module.exports = {
   Broker,
@@ -10,5 +11,6 @@ module.exports = {
   Admin,
   Party,
   ProposalEmailLog,
+  Employee,
 };
 

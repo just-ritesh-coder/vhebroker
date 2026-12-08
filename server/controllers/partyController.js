@@ -101,6 +101,9 @@ async function getPartyById(req, res, next) {
 
 async function createParty(req, res, next) {
   try {
+    if (req.employee && req.body?.status !== undefined) {
+      return res.status(403).json({ success: false, error: { message: 'Employees cannot set party status during creation', statusCode: 403 } });
+    }
     const errors = validatePartyInput(req.body);
     if (validationResponse(res, errors)) return;
     const party = await Party.create(partyPayload(req.body));
@@ -199,12 +202,13 @@ async function sendPartyProposal(req, res, next) {
     try {
       const info = await sendProposalEmail({ party });
       let log = null;
-      try { log = await ProposalEmailLog.create({ party: party._id, recipientEmail: party.email, trigger: 'manual', timestamp: new Date(), status: 'sent', providerMessageId: String(info?.messageId || '').slice(0, 300) }); } catch (logError) { console.error('[Party Email] Sent email log write failed:', logError.message); }
+      try { log = await ProposalEmailLog.create({ party: party._id, recipientEmail: party.email, trigger: 'manual', timestamp: new Date(), status: 'sent', provider: info?.provider || '', providerMessageId: String(info?.messageId || '').slice(0, 300) }); } catch (logError) { console.error('[Party Email] Sent email log write failed:', logError.message); }
       await Party.findByIdAndUpdate(party._id, { $set: { 'proposalAutomation.lastSentAt': new Date(), 'proposalAutomation.lastResult': 'success', 'proposalAutomation.lastError': '' } });
       return res.json({ success: true, message: 'Proposal email sent successfully', data: { log } });
     } catch (error) {
       const failureReason = sanitizeEmailError(error);
-      try { await ProposalEmailLog.create({ party: party._id, recipientEmail: party.email, trigger: 'manual', timestamp: new Date(), status: 'failed', failureReason }); } catch (logError) { console.error('[Party Email] Failed email log write failed:', logError.message); }
+      const failedProvider = ['brevo', 'smtp'].includes(String(process.env.EMAIL_PROVIDER || 'smtp').trim().toLowerCase()) ? String(process.env.EMAIL_PROVIDER || 'smtp').trim().toLowerCase() : '';
+      try { await ProposalEmailLog.create({ party: party._id, recipientEmail: party.email, trigger: 'manual', timestamp: new Date(), status: 'failed', provider: failedProvider, failureReason }); } catch (logError) { console.error('[Party Email] Failed email log write failed:', logError.message); }
       await Party.findByIdAndUpdate(party._id, { $set: { 'proposalAutomation.lastResult': 'failure', 'proposalAutomation.lastError': failureReason } });
       return res.status(502).json({ success: false, error: { message: 'Proposal email could not be sent', statusCode: 502, details: { reason: failureReason } } });
     }

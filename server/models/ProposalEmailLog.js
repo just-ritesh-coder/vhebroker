@@ -10,6 +10,7 @@ const ProposalEmailLogSchema = new mongoose.Schema(
     status: { type: String, enum: ['sent', 'failed'], required: true, index: true },
     failureReason: { type: String, default: '' },
     providerMessageId: { type: String, default: '' },
+    provider: { type: String, enum: ['', 'brevo', 'smtp'], default: '' },
   },
   { timestamps: true }
 );

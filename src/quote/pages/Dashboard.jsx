@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Plus, Search, FileText, Settings, Copy, Trash2 } from 'lucide-react';
 import axios, { getApiUrl } from '../quoteApi';
+import { useAuth } from '../../context/AuthContext';
 
 export default function Dashboard() {
   const [quotations, setQuotations] = useState([]);
@@ -9,6 +10,8 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const navigate = useNavigate();
+  const { accountType } = useAuth();
+  const isEmployee = accountType === 'employee';
 
   useEffect(() => {
     fetchQuotations();
@@ -54,12 +57,12 @@ export default function Dashboard() {
           <p style={{ color: 'var(--text-muted)' }}>Manage your history and create new quotations.</p>
         </div>
         <div className="quote-dashboard-actions" style={{ display: 'flex', gap: '1rem' }}>
-          <button className="btn btn-outline" onClick={() => navigate('/vhe-q/settings')}>
+          {!isEmployee && <button className="btn btn-outline" onClick={() => navigate('/vhe-q/settings')}>
             <Settings size={16} /> Settings
-          </button>
-          <button className="btn btn-outline" onClick={() => navigate('/vhe-q/customers')}>
+          </button>}
+          {!isEmployee && <button className="btn btn-outline" onClick={() => navigate('/vhe-q/customers')}>
             Customer Directory
-          </button>
+          </button>}
           <button className="btn btn-primary" onClick={() => navigate('/vhe-q/create-quotation')}>
             <Plus size={16} /> Create New Quotation
           </button>
@@ -111,9 +114,9 @@ export default function Dashboard() {
                         <button className="btn btn-outline" style={{ padding: '0.25rem 0.5rem', fontSize: '12px' }} title="Duplicate" onClick={() => navigate(`/vhe-q/create-quotation?duplicateId=${q._id}`)}>
                           <Copy size={14} />
                         </button>
-                        <button className="btn btn-outline" style={{ padding: '0.25rem 0.5rem', fontSize: '12px', color: 'red', borderColor: '#fca5a5' }} title="Delete" onClick={() => handleDelete(q._id)}>
+                        {!isEmployee && <button className="btn btn-outline" style={{ padding: '0.25rem 0.5rem', fontSize: '12px', color: 'red', borderColor: '#fca5a5' }} title="Delete" onClick={() => handleDelete(q._id)}>
                           <Trash2 size={14} />
-                        </button>
+                        </button>}
                       </td>
                     </tr>
                   ))

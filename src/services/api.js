@@ -121,12 +121,12 @@ export async function request(endpoint, options = {}) {
 
 export const api = {
   // Auth endpoints
-  async login(email, password) {
+  async login(identifier, password, accountType = 'admin') {
     const res = await request('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ identifier, email: identifier, password, accountType }),
     });
-    if (isAndroid && (!res.admin || typeof res.token !== 'string' || tokenExpiry(res.token) <= Date.now())) {
+    if (isAndroid && (!res.user && !res.admin || typeof res.token !== 'string' || tokenExpiry(res.token) <= Date.now())) {
       throw new Error('The cloud server did not return a valid session. Try again.');
     }
     if (res.token) await session.write(res.token);

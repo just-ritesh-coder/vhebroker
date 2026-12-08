@@ -7,6 +7,7 @@ import { ArrowLeft, Save, Printer, Plus, Trash2 } from 'lucide-react';
 import axios, { getApiUrl } from '../quoteApi';
 import PDFTemplate from '../components/PDFTemplate';
 import { exportQuotationPdf } from '../exportPdf';
+import { useAuth } from '../../context/AuthContext';
 
 const quotationSchema = z.object({
   quotationNo: z.string().min(1, 'Quotation number is required'),
@@ -37,6 +38,10 @@ const defaultTerms = `1. All rates mentioned are exclusive of taxes.
 export default function CreateQuotation() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { accountType } = useAuth();
+  const isEmployee = accountType === 'employee';
+  const existingId = new URLSearchParams(location.search).get('editId');
+  const readOnlyExisting = isEmployee && Boolean(existingId);
   const [searchResults, setSearchResults] = useState([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -72,21 +77,19 @@ export default function CreateQuotation() {
         
         let nextQuotationNo;
         if (!editId) {
-          const noRes = await axios.get(`${API_URL}/api/settings/quotation-number`);
+          const noRes = await axios.get(`${API_URL}/api/quotations/next-number`);
           if (!active) return;
           nextQuotationNo = noRes.data.quotationNo;
           setValue('quotationNo', nextQuotationNo);
         }
 
         // 2. Fetch Settings
-        const setRes = await axios.get(`${API_URL}/api/settings`);
-        if (!active) return;
-        if (setRes.data) {
-          if (setRes.data.defaultTerms) {
-            setValue('termsAndConditions', setRes.data.defaultTerms.join('\n'));
-          }
-          if (setRes.data.authorizedSignatory) {
-            setValue('authorizedSignatory', setRes.data.authorizedSignatory);
+        if (!isEmployee) {
+          const setRes = await axios.get(`${API_URL}/api/settings`);
+          if (!active) return;
+          if (setRes.data) {
+            if (setRes.data.defaultTerms) setValue('termsAndConditions', setRes.data.defaultTerms.join('\n'));
+            if (setRes.data.authorizedSignatory) setValue('authorizedSignatory', setRes.data.authorizedSignatory);
           }
         }
 
@@ -190,9 +193,9 @@ export default function CreateQuotation() {
       const searchParams = new URLSearchParams(location.search);
       const editId = searchParams.get('editId');
       
-      if (editId) {
+      if (editId && !isEmployee) {
         await axios.put(`${API_URL}/api/quotations/${editId}`, data);
-      } else {
+      } else if (!editId) {
         await axios.post(`${API_URL}/api/quotations`, data);
       }
       localStorage.removeItem('vhe_q_draft');
@@ -213,7 +216,7 @@ export default function CreateQuotation() {
   };
 
   return (
-    <div className="app-container">
+    <div className={readOnlyExisting ? 'app-container employee-quotation-view' : 'app-container'}>
       <div className="split-pane">
         
         {/* Left Pane - Form */}
@@ -224,8 +227,8 @@ export default function CreateQuotation() {
               Create Quotation
             </div>
             <div className="header-actions">
-              <button type="button" className="btn btn-outline" onClick={saveDraft}><Save size={16} /> Save Draft</button>
-              <button type="button" className="btn btn-primary" disabled={Boolean(loadError)} onClick={handleSubmit(handlePrint)}><Printer size={16} /> Save & Generate PDF</button>
+              {!readOnlyExisting && <button type="button" className="btn btn-outline" onClick={saveDraft}><Save size={16} /> Save Draft</button>}
+              <button type="button" className="btn btn-primary" disabled={Boolean(loadError)} onClick={handleSubmit(handlePrint)}><Printer size={16} /> {readOnlyExisting ? 'Generate PDF' : 'Save & Generate PDF'}</button>
             </div>
           </header>
 

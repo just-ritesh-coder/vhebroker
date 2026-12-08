@@ -1,5 +1,5 @@
 import React from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { useNavigate, useOutletContext } from 'react-router-dom';
 import { Shield, Truck, UserCheck, Cloud } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import { SecondaryButton } from '../components/Buttons';
@@ -10,6 +10,7 @@ import { version as appVersion } from '../../package.json';
 
 export default function Settings() {
   const { admin } = useAuth();
+  const navigate = useNavigate();
   const { online } = useOutletContext();
   const [appInfo, setAppInfo] = React.useState({});
   const [health, setHealth] = React.useState({ backend: 'Checking…', database: 'Checking…' });
@@ -103,6 +104,16 @@ export default function Settings() {
                 </span>
                 <span className="text-xs text-slate-600 font-mono">Bearer JWT (Active)</span>
               </div>
+            </div>
+          </div>
+
+          <div className="card mobile-pad p-6">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-800">Employee Management</h2>
+                <p className="text-xs text-slate-400 mt-1">Create, deactivate and reset employee accounts.</p>
+              </div>
+              <SecondaryButton onClick={() => navigate('/settings/employees')}>Open</SecondaryButton>
             </div>
           </div>
 

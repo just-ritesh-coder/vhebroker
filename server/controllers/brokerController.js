@@ -330,6 +330,12 @@ const getBrokerById = async (req, res, next) => {
  */
 const createBroker = async (req, res, next) => {
   try {
+    if (req.employee && req.body?.status !== undefined) {
+      return res.status(403).json({
+        success: false,
+        error: { message: 'Employees cannot set broker status during creation.', statusCode: 403 },
+      });
+    }
     const validation = validateBrokerInput(req.body, false);
     if (!validation.isValid) {
       return res.status(400).json({

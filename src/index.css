@@ -2,6 +2,20 @@
 @tailwind components;
 @tailwind utilities;
 
+.employee-read-only button[aria-label^="Edit "],
+.employee-read-only button[aria-label^="Deactivate "],
+.employee-read-only button[aria-label^="Activate "] {
+  display: none;
+}
+
+.employee-quotation-view .form-scroll-area input,
+.employee-quotation-view .form-scroll-area textarea,
+.employee-quotation-view .form-scroll-area select,
+.employee-quotation-view .form-scroll-area button.btn-danger,
+.employee-quotation-view .form-scroll-area button.btn-outline:not([type="button"]) {
+  pointer-events: none;
+}
+
 @font-face {
   font-family: 'Inter';
   font-style: normal;

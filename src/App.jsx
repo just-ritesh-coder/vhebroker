@@ -5,7 +5,6 @@ import AppLayout from './layouts/AppLayout';
 import Dashboard from './pages/Dashboard';
 import Login from './pages/Login';
 import { Loader2 } from 'lucide-react';
-import { PrimaryButton, SecondaryButton } from './components/Buttons';
 import { minimizeAndroidApp, watchAndroidApp } from './services/platform.mjs';
 
 const BrokerManagement = lazy(() => import('./pages/BrokerManagement'));
@@ -16,9 +15,10 @@ const QuoteCustomers = lazy(() => import('./quote/pages/Customers'));
 const QuoteSettings = lazy(() => import('./quote/pages/Settings'));
 const CreateQuotation = lazy(() => import('./quote/pages/CreateQuotation'));
 const PartyManagement = lazy(() => import('./pages/PartyManagement'));
+const EmployeeManagement = lazy(() => import('./pages/EmployeeManagement'));
 
 function AuthenticatedApp() {
-  const { isAuthenticated, loading, restoreError, retryRestore, logout } = useAuth();
+  const { isAuthenticated, accountType, loading, restoreError, retryRestore, logout } = useAuth();
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
 
@@ -69,10 +69,11 @@ function AuthenticatedApp() {
         <Route path="/vehicles" element={<Navigate to="/route-search" replace />} />
         <Route path="/route-search" element={<RouteSearch />} />
         <Route path="/parties" element={<PartyManagement />} />
-        <Route path="/settings" element={<Settings />} />
+        {accountType === 'admin' && <Route path="/settings" element={<Settings />} />}
+        {accountType === 'admin' && <Route path="/settings/employees" element={<EmployeeManagement />} />}
         <Route path="/vhe-q" element={<QuoteDashboard />} />
-        <Route path="/vhe-q/customers" element={<QuoteCustomers />} />
-        <Route path="/vhe-q/settings" element={<QuoteSettings />} />
+        {accountType === 'admin' && <Route path="/vhe-q/customers" element={<QuoteCustomers />} />}
+        {accountType === 'admin' && <Route path="/vhe-q/settings" element={<QuoteSettings />} />}
         <Route path="/vhe-q/create-quotation" element={<CreateQuotation />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

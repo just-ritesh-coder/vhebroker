@@ -11,12 +11,12 @@ const {
   restoreBroker,
 } = require('../controllers/brokerController');
 const { getBrokerVehicles } = require('../controllers/vehicleController');
-const { authenticateAdmin } = require('../middleware/auth');
+const { authenticateAny, requireAdmin } = require('../middleware/auth');
 
 const router = express.Router();
 
 // Protect all broker routes with admin auth middleware
-router.use(authenticateAdmin);
+router.use(authenticateAny);
 
 // Stats routes (must be defined before /:id)
 router.get('/stats', getBrokerStats);
@@ -29,10 +29,10 @@ router.post('/', createBroker);
 // Single broker operations
 router.get('/:id', getBrokerById);
 router.get('/:id/vehicles', getBrokerVehicles);
-router.put('/:id', updateBroker);
-router.patch('/:id/status', updateBrokerStatus);
-router.delete('/:id', archiveBroker);
-router.post('/:id/restore', restoreBroker);
+router.put('/:id', requireAdmin, updateBroker);
+router.patch('/:id/status', requireAdmin, updateBrokerStatus);
+router.delete('/:id', requireAdmin, archiveBroker);
+router.post('/:id/restore', requireAdmin, restoreBroker);
 
 module.exports = router;
 

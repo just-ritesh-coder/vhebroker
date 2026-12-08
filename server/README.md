@@ -32,6 +32,8 @@ Set these in Render under **Environment**:
 | `JWT_EXPIRES_IN`| No | Token expiry duration | `8h` |
 | `CORS_ORIGIN` | Yes | Permitted origins | Comma-separated list (e.g. `https://admin.yourdomain.com`). Note: Electron desktop (`Origin: null` from `file://`) is safely accepted by design because auth is Bearer-token gated. |
 
+Proposal email provider configuration is server-side only. Use `EMAIL_PROVIDER=brevo` with `BREVO_API_KEY`, `BREVO_SENDER_EMAIL`, and optional `BREVO_SENDER_NAME`; SMTP remains available with the existing `SMTP_*` variables. Keep `PROPOSAL_EMAIL_DRY_RUN=true` and `PROPOSAL_SCHEDULER_ENABLED=false` until production email has been explicitly approved and configured.
+
 ### MongoDB Atlas Network Access Note
 In your [MongoDB Atlas Console](https://cloud.mongodb.com/):
 1. Navigate to **Network Access** -> **IP Access List**.
