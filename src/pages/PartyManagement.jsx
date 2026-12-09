@@ -95,6 +95,7 @@ export default function PartyManagement() {
   const [logs, setLogs] = useState([]);
   const [logsLoading, setLogsLoading] = useState(false);
   const [sendingNow, setSendingNow] = useState(false);
+  const [confirmingSend, setConfirmingSend] = useState(null);
   const [saving, setSaving] = useState(false);
   const [searchParams] = useSearchParams();
 
@@ -172,14 +173,32 @@ export default function PartyManagement() {
     } catch (err) { showToast(err.message || 'Failed to update proposal automation', 'error'); }
   }
 
-  async function sendNow() {
-    if (!viewing) return;
+  function requestSend(party) {
+    if (!party?.email?.trim()) {
+      showToast('Email address required', 'error');
+      return;
+    }
+    if (!sendingNow) setConfirmingSend(party);
+  }
+
+  async function confirmSend() {
+    const party = confirmingSend;
+    if (!party || sendingNow) return;
+    const partyId = party._id || party.id;
     setSendingNow(true);
     try {
-      await partyService.sendNow(viewing._id || viewing.id);
-      const activity = await partyService.emailLogs(viewing._id || viewing.id);
-      setLogs(activity?.logs || []);
-      showToast('Proposal email sent successfully', 'success');
+      await partyService.sendNow(partyId);
+      const [profile, activity] = await Promise.all([
+        partyService.getById(partyId),
+        partyService.emailLogs(partyId),
+      ]);
+      setParties((items) => items.map((item) => (item._id || item.id) === partyId ? (profile || item) : item));
+      if (viewing && (viewing._id || viewing.id) === partyId) {
+        setViewing(profile || viewing);
+        setLogs(activity?.logs || []);
+      }
+      setConfirmingSend(null);
+      showToast(`Proposal sent successfully to ${party.email}`, 'success');
     } catch (err) { showToast(err.message || 'Failed to send proposal email', 'error'); }
     finally { setSendingNow(false); }
   }
@@ -195,7 +214,7 @@ export default function PartyManagement() {
       {error && <p role="alert" className="mb-4 p-3 rounded-lg bg-red-50 text-red-700 text-sm">{error}</p>}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         {loading ? <p role="status" className="p-10 text-center text-sm text-slate-500">Loading parties…</p> : parties.length === 0 ? <EmptyState icon={<Building2 className="w-7 h-7" />} title="No parties found" description="Add a company or prospect to start your outreach list." action={<SecondaryButton onClick={openAdd}>Add Party</SecondaryButton>} /> : (
-          <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-slate-50 text-slate-500 text-xs uppercase"><tr><th className="text-left px-4 py-3">Company</th><th className="text-left px-4 py-3">Contact</th><th className="text-left px-4 py-3">Email</th><th className="text-left px-4 py-3">Status</th><th className="text-left px-4 py-3">Automation</th><th className="text-left px-4 py-3">Last Sent</th><th className="text-left px-4 py-3">Next Send</th><th className="text-right px-4 py-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{parties.map((party) => { const automation = automationDefaults(party.proposalAutomation); return <tr key={party._id} className="hover:bg-slate-50"><td className="px-4 py-3 font-semibold text-slate-800">{party.companyName}</td><td className="px-4 py-3 text-slate-600">{party.contactPerson || '—'}</td><td className="px-4 py-3 text-slate-600">{party.email}</td><td className="px-4 py-3"><StatusBadge status={party.status} /></td><td className="px-4 py-3"><span className={`text-xs font-semibold ${automation.enabled ? 'text-emerald-700' : automation.pausedAt ? 'text-amber-700' : 'text-slate-400'}`}>{automation.enabled ? 'ON' : automation.pausedAt ? 'Paused' : 'OFF'}</span></td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{formatAutomationDate(automation.lastSentAt)}</td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{automation.enabled ? formatAutomationDate(automation.nextSendAt) : '—'}</td><td className="px-4 py-3"><div className="flex justify-end gap-1"><button aria-label={`View ${party.companyName}`} className="icon-btn" onClick={() => openView(party)}><Eye className="w-4 h-4" /></button><button aria-label={`Edit ${party.companyName}`} className="icon-btn" onClick={() => openEdit(party)}><Pencil className="w-4 h-4" /></button><button aria-label={`${party.status === 'active' ? 'Deactivate' : 'Activate'} ${party.companyName}`} className="icon-btn" onClick={() => toggleStatus(party)}><Power className="w-4 h-4" /></button></div></td></tr>; })}</tbody></table></div>
+          <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-slate-50 text-slate-500 text-xs uppercase"><tr><th className="text-left px-4 py-3">Company</th><th className="text-left px-4 py-3">Contact</th><th className="text-left px-4 py-3">Email</th><th className="text-left px-4 py-3">Status</th><th className="text-left px-4 py-3">Automation</th><th className="text-left px-4 py-3">Last Sent</th><th className="text-left px-4 py-3">Next Send</th><th className="text-right px-4 py-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{parties.map((party) => { const automation = automationDefaults(party.proposalAutomation); const partyEmail = party.email?.trim(); return <tr key={party._id} className="hover:bg-slate-50"><td className="px-4 py-3 font-semibold text-slate-800">{party.companyName}</td><td className="px-4 py-3 text-slate-600">{party.contactPerson || '—'}</td><td className="px-4 py-3 text-slate-600">{party.email || '—'}</td><td className="px-4 py-3"><StatusBadge status={party.status} /></td><td className="px-4 py-3"><span className={`text-xs font-semibold ${automation.enabled ? 'text-emerald-700' : automation.pausedAt ? 'text-amber-700' : 'text-slate-400'}`}>{automation.enabled ? 'ON' : automation.pausedAt ? 'Paused' : 'OFF'}</span></td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{formatAutomationDate(automation.lastSentAt)}</td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{automation.enabled ? formatAutomationDate(automation.nextSendAt) : '—'}</td><td className="px-4 py-3"><div className="flex justify-end gap-1"><button aria-label={`View ${party.companyName}`} title="View Party" className="icon-btn" onClick={() => openView(party)}><Eye className="w-4 h-4" /></button><button aria-label={`Send Proposal to ${party.companyName}`} title={partyEmail ? 'Send Proposal' : 'Email address required'} className="icon-btn" disabled={!partyEmail || sendingNow} onClick={() => requestSend(party)}><Mail className="w-4 h-4" /></button>{!isEmployee && <><button aria-label={`Edit ${party.companyName}`} title="Edit Party" className="icon-btn" onClick={() => openEdit(party)}><Pencil className="w-4 h-4" /></button><button aria-label={`${party.status === 'active' ? 'Deactivate' : 'Activate'} ${party.companyName}`} title={party.status === 'active' ? 'Deactivate Party' : 'Activate Party'} className="icon-btn" onClick={() => toggleStatus(party)}><Power className="w-4 h-4" /></button></>}</div></td></tr>; })}</tbody></table></div>
         )}
       </div>
       {pages > 1 && <div className="flex justify-between items-center py-4 text-sm"><span className="text-slate-500">Page {page} of {pages}</span><div className="flex gap-2"><SecondaryButton disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</SecondaryButton><SecondaryButton disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>Next</SecondaryButton></div></div>}
@@ -231,7 +250,8 @@ export default function PartyManagement() {
                   {!isEmployee && automationState === 'disabled' && <PrimaryButton onClick={() => automationAction('enable')}>Enable</PrimaryButton>}
                   {!isEmployee && automationState === 'active' && <SecondaryButton onClick={() => automationAction('pause')}>Pause</SecondaryButton>}
                   {!isEmployee && automationState === 'paused' && <PrimaryButton onClick={() => automationAction('resume')}>Resume</PrimaryButton>}
-                  <SecondaryButton disabled={sendingNow} onClick={sendNow}>{sendingNow ? 'Sending…' : 'Send Now'}</SecondaryButton>
+                  {!viewing.email?.trim() && <span className="self-center text-xs text-amber-700">Email address required</span>}
+                  <SecondaryButton disabled={sendingNow || !viewing.email?.trim()} onClick={() => requestSend(viewing)}>{sendingNow ? 'Sending…' : 'Send Proposal'}</SecondaryButton>
                 </div>
               </div>
               <div className="border-t border-slate-100 pt-4">
@@ -243,6 +263,16 @@ export default function PartyManagement() {
             </div>
           );
         })()}
+      </Modal>
+      <Modal isOpen={Boolean(confirmingSend)} onClose={() => { if (!sendingNow) setConfirmingSend(null); }} title="Send Proposal" size="sm">
+        <div className="p-6 space-y-4">
+          <p className="text-sm text-slate-600">Send proposal to <strong className="text-slate-800">{confirmingSend?.email}</strong>?</p>
+          {confirmingSend?.companyName && <p className="text-xs text-slate-500">Company: {confirmingSend.companyName}</p>}
+          <div className="flex justify-end gap-2">
+            <SecondaryButton disabled={sendingNow} onClick={() => setConfirmingSend(null)}>Cancel</SecondaryButton>
+            <PrimaryButton disabled={sendingNow} onClick={confirmSend}>{sendingNow ? 'Sending…' : 'Send Proposal'}</PrimaryButton>
+          </div>
+        </div>
       </Modal>
     </div>
   );
