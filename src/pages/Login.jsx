@@ -107,7 +107,7 @@ export default function Login() {
             {/* Email Field */}
             <div>
               <label htmlFor="login-email" className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                Admin Email
+                {accountType === 'admin' ? 'Admin Email' : 'Employee User ID or Email'}
               </label>
               <div className="relative">
                 {accountType === 'admin' ? <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" /> : <UserRound className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />}
