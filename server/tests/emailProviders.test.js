@@ -62,14 +62,12 @@ test('Brevo HTTP errors and timeout are sanitized', async () => {
 });
 
 test('proposal email dry-run performs zero Brevo requests', async (t) => {
-  const pdfPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vhe-email-')), 'proposal.pdf');
-  fs.writeFileSync(pdfPath, 'pdf');
+  const pdfPath = path.resolve(__dirname, '..', 'assets', 'Veer-Hanuman-Express-Proposal.pdf');
   const previous = { dryRun: process.env.PROPOSAL_EMAIL_DRY_RUN, provider: process.env.EMAIL_PROVIDER, pdf: process.env.PROPOSAL_PDF_PATH };
   t.after(() => {
     for (const [key, value] of [['PROPOSAL_EMAIL_DRY_RUN', previous.dryRun], ['EMAIL_PROVIDER', previous.provider], ['PROPOSAL_PDF_PATH', previous.pdf]]) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
-    fs.rmSync(path.dirname(pdfPath), { recursive: true, force: true });
   });
   process.env.PROPOSAL_EMAIL_DRY_RUN = 'true';
   process.env.EMAIL_PROVIDER = 'brevo';
@@ -93,7 +91,7 @@ test('Brevo configuration and approved PDF are validated before sending', async 
   await assert.rejects(() => sendProposalEmail({ party: { email: 'party@example.com', companyName: 'Party' } }), /Approved proposal PDF is unavailable/);
 
   const pdfPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'vhe-email-')), 'proposal.pdf');
-  fs.writeFileSync(pdfPath, 'pdf');
+  fs.copyFileSync(path.resolve(__dirname, '..', 'assets', 'Veer-Hanuman-Express-Proposal.pdf'), pdfPath);
   process.env.PROPOSAL_PDF_PATH = pdfPath;
   await assert.rejects(() => sendProposalEmail({ party: { email: 'party@example.com', companyName: 'Party' } }), /BREVO_API_KEY is not configured/);
   fs.rmSync(path.dirname(pdfPath), { recursive: true, force: true });

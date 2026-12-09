@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { createEmailProvider } = require('./emailProviders');
+const { personalizeProposalPdf } = require('./proposalPdfService');
 
 function required(name) {
   const value = process.env[name];
@@ -25,11 +26,11 @@ async function sendProposalEmail({ party, occurrenceKey, providerOptions } = {})
   if (!validEmail(party?.email)) throw Object.assign(new Error('Party email is invalid'), { code: 'INVALID_PARTY_EMAIL' });
   const pdfPath = path.resolve(required('PROPOSAL_PDF_PATH'));
   if (!fs.existsSync(pdfPath)) throw Object.assign(new Error('Approved proposal PDF is unavailable'), { code: 'PROPOSAL_PDF_MISSING' });
+  const pdf = await personalizeProposalPdf({ party, pdfPath });
   const providerName = String(process.env.EMAIL_PROVIDER || 'smtp').trim().toLowerCase();
   if (process.env.PROPOSAL_EMAIL_DRY_RUN !== 'false') {
     return { success: true, provider: providerName || 'smtp', messageId: 'dry-run' };
   }
-  const pdf = fs.readFileSync(pdfPath);
   const subject = process.env.PROPOSAL_EMAIL_SUBJECT || 'Veer Hanuman Express Business Proposal';
   const provider = createEmailProvider(providerOptions);
   return provider.send({
@@ -37,7 +38,7 @@ async function sendProposalEmail({ party, occurrenceKey, providerOptions } = {})
     subject,
     text: `Dear ${party.contactPerson || party.companyName},\n\nPlease find attached the Veer Hanuman Express business proposal.\n\nRegards,\nVeer Hanuman Express`,
     headers: occurrenceKey ? { 'X-VHE-Automation-Occurrence': occurrenceKey } : undefined,
-    attachments: [{ filename: process.env.PROPOSAL_PDF_FILENAME || path.basename(pdfPath), content: pdf.toString('base64') }],
+    attachments: [{ filename: process.env.PROPOSAL_PDF_FILENAME || 'Veer-Hanuman-Express-Proposal.pdf', content: pdf.toString('base64') }],
   });
 }
 
