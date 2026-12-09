@@ -52,6 +52,7 @@
   "build": {
     "appId": "com.jhaprojects.vhebroker",
     "productName": "Veer Hanuman Express TBMS",
+    "artifactName": "Veer-Hanuman-Express-TBMS-Setup-${version}.${ext}",
     "copyright": "Copyright © 2026 Veer Hanuman Express",
     "icon": "build/icon.ico",
     "asar": true,
