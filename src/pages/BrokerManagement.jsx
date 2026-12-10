@@ -23,6 +23,7 @@ import { vehicleService } from '../services/vehicleService';
 import { openWhatsApp as launchWhatsApp } from '../services/platform.mjs';
 import { getWhatsAppEnquiryUrl } from '../utils/routeEnquiry.mjs';
 import { summarizeRouteFleet } from '../utils/routeFleet.mjs';
+import { brokerPayload } from '../utils/brokerPayload.mjs';
 import vehicleCapabilityTypes from '../../server/vehicleCapabilityTypes.json';
 import {
   INDIAN_STATES, INDIAN_CITIES, VEHICLE_TYPES,
@@ -38,20 +39,6 @@ const EMPTY_FORM = {
   address: '', city: '', state: '', gst_number: '', notes: '', status: 'active',
   routes: [], vehicleCapabilities: [],
 };
-
-function brokerPayload(form, previousCapabilities = []) {
-  const { vehicleCapabilities, ...payload } = form;
-  const capabilities = vehicleCapabilities.map(({ vehicleType, capacityTons }) => ({
-    vehicleType, capacityTons: Number(capacityTons),
-  }));
-  if (capabilities.length !== previousCapabilities.length || capabilities.some((entry, index) =>
-    entry.vehicleType !== previousCapabilities[index].vehicleType ||
-    entry.capacityTons !== previousCapabilities[index].capacityTons
-  )) {
-    payload.vehicleCapabilities = capabilities;
-  }
-  return payload;
-}
 
 function formatDate(d) {
   if (!d) return '—';
@@ -383,15 +370,20 @@ export default function BrokerManagement() {
 
   // ── Create & Update Handlers ──
   async function handleAdd() {
+    if (submitting) return;
     const e = validate(form);
-    if (Object.keys(e).length) { setErrors(e); return; }
+    if (Object.keys(e).length) {
+      setErrors(e);
+      setApiError('Please correct the highlighted broker details before saving.');
+      return;
+    }
 
     setSubmitting(true);
     setApiError(null);
     setArchivedConflictId(null);
 
     try {
-      await brokerService.create(brokerPayload(form));
+      await brokerService.create(brokerPayload(form, [], accountType));
       setAddModal(false);
       showToast('Broker added successfully!', 'success');
       if (page !== 1) setPage(1);
@@ -403,7 +395,9 @@ export default function BrokerManagement() {
       if (err.data?.error?.details && typeof err.data.error.details === 'object' && !err.data.error.details.archivedBrokerId) {
         setErrors(err.data.error.details);
       }
-      setApiError(err.message || 'Failed to save broker');
+      setApiError(err.data?.error?.details?.archivedBrokerId
+        ? err.message
+        : formatApiErrorMessage(err, 'Failed to save broker'));
     } finally {
       setSubmitting(false);
     }
@@ -875,7 +869,7 @@ export default function BrokerManagement() {
             )}
           </div>
         )}
-        <BrokerForm form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} />
+        <BrokerForm form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} canSetStatus={!isEmployee} />
         <div className="modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <SecondaryButton disabled={submitting} onClick={() => setAddModal(false)}>Cancel</SecondaryButton>
           <PrimaryButton disabled={submitting} onClick={handleAdd}>
@@ -1284,7 +1278,7 @@ function FleetMiniStat({ icon, label, value, highlight }) {
 }
 
 // ── Broker Add/Edit Form ──
-function BrokerForm({ form, setField, errors, stateOptions }) {
+function BrokerForm({ form, setField, errors, stateOptions, canSetStatus = true }) {
   const [routeFrom, setRouteFrom] = useState('');
   const [routeTo, setRouteTo] = useState('');
   const [routeError, setRouteError] = useState('');
@@ -1344,7 +1338,7 @@ function BrokerForm({ form, setField, errors, stateOptions }) {
       <FormInput id="address" label="Office / Garage Address" value={form.address || ''} onChange={(e) => setField('address', e.target.value)} error={errors.address} placeholder="Street / Area / Transport Nagar" className="col-span-2" />
       <FormInput id="city" label="City" value={form.city || ''} onChange={(e) => setField('city', e.target.value)} error={errors.city} placeholder="e.g. Delhi" />
       <FormSelect id="state" label="State" value={form.state || ''} onChange={(e) => setField('state', e.target.value)} options={stateOptions} placeholder="Select state" />
-      <FormSelect id="status" label="Status" value={form.status} onChange={(e) => setField('status', e.target.value)} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} className="col-span-2" />
+      {canSetStatus && <FormSelect id="status" label="Status" value={form.status} onChange={(e) => setField('status', e.target.value)} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} className="col-span-2" />}
       <FormTextarea id="notes" label="Notes" value={form.notes || ''} onChange={(e) => setField('notes', e.target.value)} placeholder="Specialized routes, vehicle types, fleet size, etc." className="col-span-2" rows={3} />
 
       <fieldset className="col-span-2 min-w-0 border-t border-slate-100 pt-3" aria-describedby={`${capabilityId}-hint`}>
