@@ -9,6 +9,8 @@ async function findRouteBrokers(req, res, next) {
   try {
     const from = typeof req.query.from === 'string' ? req.query.from.trim() : '';
     const to = typeof req.query.to === 'string' ? req.query.to.trim() : '';
+    const vehicleType = typeof req.query.vehicleType === 'string' ? req.query.vehicleType.trim() : '';
+    const minCapacity = Number(req.query.minCapacity || req.query.weight);
 
     if (!from || !to) {
       return res.status(400).json({
@@ -23,13 +25,21 @@ async function findRouteBrokers(req, res, next) {
       isArchived: false,
       routes: { $elemMatch: corridor },
     })
-      .select('name contactPerson companyName mobile city state routes')
+      .select('name contactPerson companyName mobile city state routes vehicleCapabilities')
       .sort({ companyName: 1, _id: 1 })
       .lean();
 
-    const results = brokers.map((broker) => {
+    const results = brokers.flatMap((broker) => {
       const route = broker.routes.find(({ from, to }) => corridor.from.test(from) && corridor.to.test(to));
-      return {
+      const capabilities = (broker.vehicleCapabilities || []).filter((capability) =>
+        (!vehicleType || vehicleType.toLowerCase() === 'all' || capability.vehicleType?.toLowerCase() === vehicleType.toLowerCase()) &&
+        (!Number.isFinite(minCapacity) || minCapacity <= 0 || Number(capability.capacityTons) >= minCapacity)
+      );
+      // A broker with no capability entry remains visible for route contact;
+      // matching never depends on legacy quantity/availability fields.
+      if (!capabilities.length && (broker.vehicleCapabilities || []).length > 0) return [];
+      const matchedCapabilities = capabilities.length ? capabilities : [{ vehicleType: null, capacityTons: null }];
+      return matchedCapabilities.map((capability) => ({
         id: String(broker._id),
         companyName: broker.companyName,
         brokerName: broker.name || broker.contactPerson || broker.companyName,
@@ -38,7 +48,9 @@ async function findRouteBrokers(req, res, next) {
         city: broker.city,
         state: broker.state,
         matchedRoute: { from: route.from, to: route.to },
-      };
+        vehicleType: capability.vehicleType,
+        capacityTons: capability.capacityTons,
+      }));
     });
 
     return res.status(200).json({ success: true, data: { results, totalMatched: results.length } });

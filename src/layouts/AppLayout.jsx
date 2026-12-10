@@ -7,6 +7,7 @@ import useToast from '../hooks/useToast';
 import useOnline from '../hooks/useOnline';
 import { isAndroid } from '../services/platform.mjs';
 import { EMPTY_ENQUIRY_DRAFT } from '../utils/routeEnquiry.mjs';
+import AndroidUpdateManager from '../components/AndroidUpdateManager';
 import '../quote/quote.css';
 
 // Expose toast globally via context so any page can call it
@@ -43,6 +44,7 @@ export default function AppLayout() {
         </div>
         <MobileNavigation />
         <ToastContainer toasts={toasts} onClose={removeToast} />
+        <AndroidUpdateManager />
       </div>
     </ToastContext.Provider>
   );

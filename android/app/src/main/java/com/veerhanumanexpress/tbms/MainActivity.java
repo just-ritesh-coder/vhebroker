@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         WindowCompat.enableEdgeToEdge(getWindow());
         registerPlugin(SecureSessionPlugin.class);
         registerPlugin(WhatsAppEnquiryPlugin.class);
+        registerPlugin(AppUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

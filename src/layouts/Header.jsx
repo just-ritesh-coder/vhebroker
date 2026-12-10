@@ -39,7 +39,7 @@ export default function Header() {
       <header className="mobile-header desktop:hidden flex items-center justify-between gap-2 px-4 bg-white border-b border-slate-200 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="grid place-items-center w-8 h-8 shrink-0 rounded-lg bg-navy-600 text-white">
-            <img src="/official-logo.png" alt="" onError={(event) => { event.currentTarget.src = '/icon.png'; }} className="w-4 h-4 object-cover object-[50%_38%] rounded" aria-hidden="true" />
+            <img src="./icon.png" alt="" className="w-4 h-4 object-cover object-[50%_38%] rounded" aria-hidden="true" />
           </div>
           <span className="truncate font-bold text-sm text-navy-950">Veer Hanuman Express</span>
         </div>

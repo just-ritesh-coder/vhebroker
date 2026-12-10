@@ -108,9 +108,10 @@ function validateVehicleInput(body, isUpdate = false, brokerRoutes = null) {
     }
   }
 
-  // Total Quantity
+  // Legacy inventory quantities are optional. Capability records only need
+  // vehicleType and capacityTons; supplied legacy values remain validated.
   const rawTotal = body.totalQuantity !== undefined ? body.totalQuantity : body.quantity;
-  if (!isUpdate || rawTotal !== undefined) {
+  if (rawTotal !== undefined) {
     const totalNum = Number(rawTotal);
     if (
       rawTotal === undefined ||
@@ -133,7 +134,7 @@ function validateVehicleInput(body, isUpdate = false, brokerRoutes = null) {
     } else {
       sanitized.availableQuantity = availNum;
     }
-  } else if (!isUpdate && sanitized.totalQuantity !== undefined) {
+  } else if (sanitized.totalQuantity !== undefined) {
     sanitized.availableQuantity = sanitized.totalQuantity;
   }
 

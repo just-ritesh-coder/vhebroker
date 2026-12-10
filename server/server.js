@@ -91,9 +91,17 @@ app.use(
 );
 
 // ── General API Rate Limiting (300 requests / 15 minutes per IP) ──
+// Load-test overrides are accepted only outside production and are never
+// exposed as a request/header bypass. Production remains fixed at 300.
+const apiRateLimitMax = isProduction
+  ? 300
+  : Math.max(1, Number(process.env.API_RATE_LIMIT_MAX || 300));
+const apiRateLimitWindowMs = isProduction
+  ? 15 * 60 * 1000
+  : Math.max(1000, Number(process.env.API_RATE_LIMIT_WINDOW_MS || 15 * 60 * 1000));
 const generalApiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 300,
+  windowMs: apiRateLimitWindowMs,
+  max: apiRateLimitMax,
   standardHeaders: true,
   legacyHeaders: false,
   message: {

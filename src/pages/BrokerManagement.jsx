@@ -23,7 +23,6 @@ import { vehicleService } from '../services/vehicleService';
 import { openWhatsApp as launchWhatsApp } from '../services/platform.mjs';
 import { getWhatsAppEnquiryUrl } from '../utils/routeEnquiry.mjs';
 import { summarizeRouteFleet } from '../utils/routeFleet.mjs';
-import { localDateInputValue } from '../utils/dateInput.mjs';
 import vehicleCapabilityTypes from '../../server/vehicleCapabilityTypes.json';
 import {
   INDIAN_STATES, INDIAN_CITIES, VEHICLE_TYPES,
@@ -54,32 +53,11 @@ function brokerPayload(form, previousCapabilities = []) {
   return payload;
 }
 
-const EMPTY_VEHICLE_FORM = {
-  weight_capacity: '15',
-  vehicle_type: 'Open Body',
-  quantity: '1',
-  available_quantity: '1',
-  available_date: localDateInputValue(),
-  notes: '',
-  isActive: true,
-  servesAllRoutes: true,
-  routes: [],
-};
-
 function formatDate(d) {
   if (!d) return '—';
   return new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
-function normalizeDateToIso(dateStr) {
-  if (!dateStr || typeof dateStr !== 'string') return dateStr || null;
-  const trimmed = dateStr.trim();
-  const dmy = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
-  if (dmy) {
-    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
-  }
-  return trimmed;
-}
 
 function formatApiErrorMessage(err, fallback = 'Validation failed') {
   const details = err.data?.error?.details;
@@ -133,7 +111,6 @@ export default function BrokerManagement() {
   const [filterFrom, setFilterFrom] = useState('All');
   const [filterTo, setFilterTo] = useState('All');
   const [routeDraft, setRouteDraft] = useState({ from: '', to: '' });
-  const [filterAvailability, setFilterAvailability] = useState('All');
   const [filterBrokerStatus, setFilterBrokerStatus] = useState('All');
   const [showArchived, setShowArchived] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
@@ -153,7 +130,7 @@ export default function BrokerManagement() {
   const profileRequestId = useRef(0);
 
   const [form, setForm]                       = useState(EMPTY_FORM);
-  const [vehicleForm, setVehicleForm]         = useState(EMPTY_VEHICLE_FORM);
+  const [vehicleForm, setVehicleForm]         = useState({ weight_capacity: '15', vehicle_type: 'Open Body' });
   const [errors, setErrors]                   = useState({});
   const [vehicleErrors, setVehicleErrors]     = useState({});
 
@@ -200,7 +177,6 @@ export default function BrokerManagement() {
         vehicleType: filterVehicleType,
         from: filterFrom,
         to: filterTo,
-        availability: filterAvailability,
         status: filterBrokerStatus,
         archived: showArchived ? 'true' : 'false',
     }).then(data => {
@@ -228,7 +204,6 @@ export default function BrokerManagement() {
     filterVehicleType,
     filterFrom,
     filterTo,
-    filterAvailability,
     filterBrokerStatus,
     showArchived,
     refreshVersion,
@@ -251,13 +226,6 @@ export default function BrokerManagement() {
     ...VEHICLE_TYPES.map((t) => ({ value: t, label: t })),
   ], []);
 
-  const availabilityFilterOptions = [
-    { value: 'All', label: 'All Fleet Status' },
-    { value: 'Available', label: 'Available' },
-    { value: 'Partially Available', label: 'Partially Available' },
-    { value: 'Unavailable', label: 'Unavailable' },
-  ];
-
   const brokerStatusFilterOptions = [
     { value: 'All', label: 'All Broker Status' },
     { value: 'active', label: 'Active Brokers' },
@@ -272,11 +240,10 @@ export default function BrokerManagement() {
     if (filterVehicleType !== 'All') count++;
     if (filterFrom !== 'All') count++;
     if (filterTo !== 'All') count++;
-    if (filterAvailability !== 'All') count++;
     if (filterBrokerStatus !== 'All') count++;
     if (showArchived) count++;
     return count;
-  }, [search, filterCity, filterState, filterVehicleType, filterFrom, filterTo, filterAvailability, filterBrokerStatus, showArchived]);
+  }, [search, filterCity, filterState, filterVehicleType, filterFrom, filterTo, filterBrokerStatus, showArchived]);
 
   function clearAllFilters() {
     setSearch('');
@@ -381,7 +348,12 @@ export default function BrokerManagement() {
       const data = await brokerService.getById(broker.id || broker._id);
       if (requestId !== profileRequestId.current) return;
       if (data?.broker) setSelected(data.broker);
-      if (data?.vehicles) setSelectedVehicles(data.vehicles);
+      if (data?.broker?.vehicleCapabilities) {
+        setSelectedVehicles(data.broker.vehicleCapabilities.map((capability, index) => ({
+          ...capability,
+          id: capability.id || `capability-${index}`,
+        })));
+      }
       if (data?.summary) setSelectedSummary(data.summary);
     } catch (err) {
       if (requestId === profileRequestId.current) showToast(err.message || 'Failed to load full profile', 'error');
@@ -524,13 +496,7 @@ export default function BrokerManagement() {
     setVehicleForm({
       weight_capacity: '15',
       vehicle_type: 'Open Body',
-      quantity: '1',
-      available_quantity: '1',
-      available_date: localDateInputValue(),
       notes: '',
-      isActive: true,
-      servesAllRoutes: true,
-      routes: [],
     });
     setVehicleErrors({});
     setAddVehicleModal(true);
@@ -543,21 +509,6 @@ export default function BrokerManagement() {
     if (!vehicleForm.weight_capacity || isNaN(capNum) || capNum <= 0) {
       errs.weight_capacity = 'Enter valid capacity in tons (> 0)';
     }
-    const qtyNum = Number(vehicleForm.quantity);
-    if (vehicleForm.quantity === '' || isNaN(qtyNum) || !Number.isInteger(qtyNum) || qtyNum < 0) {
-      errs.quantity = 'Total quantity must be an integer >= 0';
-    }
-    const availNum = Number(vehicleForm.available_quantity);
-    if (vehicleForm.available_quantity === '' || isNaN(availNum) || !Number.isInteger(availNum) || availNum < 0) {
-      errs.available_quantity = 'Available quantity must be an integer >= 0';
-    } else if (!errs.quantity && availNum > qtyNum) {
-      errs.available_quantity = 'Available quantity cannot exceed total quantity';
-    }
-    if (vehicleForm.servesAllRoutes === false) {
-      if (!vehicleForm.routes || vehicleForm.routes.length === 0) {
-        errs.routes = 'Please select at least one route this vehicle serves';
-      }
-    }
 
     if (Object.keys(errs).length) { setVehicleErrors(errs); return; }
 
@@ -568,17 +519,10 @@ export default function BrokerManagement() {
         broker: brokerId,
         vehicleType: vehicleForm.vehicle_type,
         capacityTons: capNum,
-        totalQuantity: qtyNum,
-        availableQuantity: availNum,
-        availableDate: normalizeDateToIso(vehicleForm.available_date),
-        notes: vehicleForm.notes?.trim() || '',
-        isActive: vehicleForm.isActive,
-        servesAllRoutes: vehicleForm.servesAllRoutes !== false,
-        routes: vehicleForm.servesAllRoutes === false ? vehicleForm.routes : [],
       });
 
       setAddVehicleModal(false);
-      showToast(`Vehicle recorded for ${selected.company_name || selected.companyName}!`, 'success');
+      showToast(`Vehicle capability added for ${selected.company_name || selected.companyName}!`, 'success');
       refreshBrokers();
 
       // If 360 profile modal is open for this broker, refresh its vehicles and summary
@@ -733,10 +677,6 @@ export default function BrokerManagement() {
               <FilterDropdown id="filter-vehicle" value={filterVehicleType} onChange={(v) => { setFilterVehicleType(v); setPage(1); }} options={vehicleTypeFilterOptions} className="w-full" />
             </div>
             <div>
-              <label htmlFor="filter-fleet" className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block">Fleet Availability</label>
-              <FilterDropdown id="filter-fleet" value={filterAvailability} onChange={(v) => { setFilterAvailability(v); setPage(1); }} options={availabilityFilterOptions} className="w-full" />
-            </div>
-            <div>
               <label htmlFor="filter-status" className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1 block">Broker Status</label>
               <FilterDropdown id="filter-status" value={filterBrokerStatus} onChange={(v) => { setFilterBrokerStatus(v); setPage(1); }} options={brokerStatusFilterOptions} className="w-full" />
             </div>
@@ -801,12 +741,6 @@ export default function BrokerManagement() {
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
                 Type: {filterVehicleType}
                 <button onClick={() => { setFilterVehicleType('All'); setPage(1); }}><X className="w-3 h-3 hover:text-slate-900" /></button>
-              </span>
-            )}
-            {filterAvailability !== 'All' && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200">
-                Fleet: {filterAvailability}
-                <button onClick={() => { setFilterAvailability('All'); setPage(1); }}><X className="w-3 h-3 hover:text-slate-900" /></button>
               </span>
             )}
             {filterBrokerStatus !== 'All' && (
@@ -1058,17 +992,17 @@ export default function BrokerManagement() {
               <p className="text-sm text-slate-500">No vehicle capabilities recorded.</p>
             )}
 
-            {/* D. Optional vehicle records */}
+            {/* D. Capability records */}
             {selectedVehicles.length > 0 && (
               <FleetCapabilitySummary vehicles={selectedVehicles} summary={selectedSummary} />
             )}
             <div className="mobile-wrap flex items-center justify-between border-b border-slate-100 pb-2">
-              <SectionHeading icon={<FileText className="w-4 h-4" />} title={`Vehicle Records (${selectedVehicles.length})`} />
+              <SectionHeading icon={<FileText className="w-4 h-4" />} title={`Vehicle Capabilities (${selectedVehicles.length})`} />
               {!isEmployee && <button
                 onClick={() => openAddVehicleForBroker(selected)}
                 className="flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-navy-600 rounded-lg hover:bg-navy-700 transition-colors shadow-sm"
               >
-                <Plus className="w-3.5 h-3.5" /> Add Vehicle Record
+                <Plus className="w-3.5 h-3.5" /> Add Capability
               </button>}
             </div>
             <VehicleRecordsTable vehicles={selectedVehicles} />
@@ -1090,7 +1024,7 @@ export default function BrokerManagement() {
       </Modal>
 
       {/* ── Add Vehicle for Broker Modal ── */}
-      <Modal isOpen={addVehicleModal} onClose={() => setAddVehicleModal(false)} title={`Add Vehicle Entry — ${selected?.company_name || selected?.companyName}`} size="lg">
+      <Modal isOpen={addVehicleModal} onClose={() => setAddVehicleModal(false)} title={`Add Vehicle Capability — ${selected?.company_name || selected?.companyName}`} size="lg">
         {selected && (
           <div className="mobile-pad mobile-form p-6 grid grid-cols-2 gap-4">
             <div className="col-span-2 bg-navy-50 border border-navy-100 rounded-lg p-3">
@@ -1128,143 +1062,13 @@ export default function BrokerManagement() {
               placeholder="e.g. 25"
             />
 
-            <FormInput
-              id="v_qty"
-              label="Total Quantity (Fleet Size)"
-              required
-              type="number"
-              min="0"
-              value={vehicleForm.quantity}
-              onChange={(e) => {
-                const val = e.target.value;
-                setVehicleForm((f) => ({
-                  ...f,
-                  quantity: val,
-                  ...(f.available_quantity === '' || f.available_quantity === f.quantity ? { available_quantity: val } : {}),
-                }));
-              }}
-              error={vehicleErrors.totalQuantity || vehicleErrors.quantity}
-            />
-
-            <FormInput
-              id="v_avail_qty"
-              label="Available Quantity (Ready for Load)"
-              required
-              type="number"
-              min="0"
-              value={vehicleForm.available_quantity}
-              onChange={(e) => setVehicleForm((f) => ({ ...f, available_quantity: e.target.value }))}
-              error={vehicleErrors.availableQuantity || vehicleErrors.available_quantity}
-            />
-
-            <FormInput
-              id="v_date"
-              label="Available From Date"
-              type="date"
-              value={vehicleForm.available_date}
-              onChange={(e) => setVehicleForm((f) => ({ ...f, available_date: e.target.value }))}
-              error={vehicleErrors.availableDate || vehicleErrors.available_date}
-            />
-
-            <FormSelect
-              id="v_active"
-              label="Operational Status"
-              value={vehicleForm.isActive ? 'true' : 'false'}
-              onChange={(e) => setVehicleForm((f) => ({ ...f, isActive: e.target.value === 'true' }))}
-              options={[
-                { value: 'true', label: 'Active (Available for Operations)' },
-                { value: 'false', label: 'Inactive / Grounded' },
-              ]}
-            />
-
-            {/* Routes this vehicle serves */}
-            <div className="col-span-2 border border-slate-200 rounded-lg p-3 bg-slate-50">
-              <label className="block text-xs font-semibold text-slate-700 mb-2">
-                Routes this vehicle serves <span className="text-red-500">*</span>
-              </label>
-              <div className="mobile-wrap flex items-center gap-4 text-xs font-medium text-slate-700 mb-2">
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="modal_servesAllRoutes"
-                    checked={vehicleForm.servesAllRoutes !== false}
-                    onChange={() => setVehicleForm((f) => ({ ...f, servesAllRoutes: true }))}
-                    className="text-navy-600 focus:ring-navy-500"
-                  />
-                  <span>All routes of this broker</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="modal_servesAllRoutes"
-                    checked={vehicleForm.servesAllRoutes === false}
-                    onChange={() => setVehicleForm((f) => ({ ...f, servesAllRoutes: false }))}
-                    className="text-navy-600 focus:ring-navy-500"
-                  />
-                  <span>Specific routes only</span>
-                </label>
-              </div>
-
-              {vehicleForm.servesAllRoutes === false && (
-                <div className="mt-2 pt-2 border-t border-slate-200">
-                  {(!selected?.routes || selected.routes.length === 0) ? (
-                    <p className="text-xs text-amber-600 italic">This broker has no routes configured. Please add routes to the broker first or select "All routes".</p>
-                  ) : (
-                    <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-2">
-                      {selected.routes.map((r, idx) => {
-                        const isChecked = (vehicleForm.routes || []).some(
-                          (vr) => vr.from.toLowerCase() === r.from.toLowerCase() && vr.to.toLowerCase() === r.to.toLowerCase()
-                        );
-                        return (
-                          <label key={idx} className="flex items-center gap-2 p-1.5 bg-white rounded border border-slate-200 text-xs text-slate-700 cursor-pointer hover:bg-slate-50">
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              onChange={(e) => {
-                                setVehicleForm((f) => {
-                                  const cur = f.routes || [];
-                                  if (e.target.checked) {
-                                    return { ...f, routes: [...cur, { from: r.from, to: r.to }] };
-                                  } else {
-                                    return {
-                                      ...f,
-                                      routes: cur.filter(
-                                        (vr) => !(vr.from.toLowerCase() === r.from.toLowerCase() && vr.to.toLowerCase() === r.to.toLowerCase())
-                                      ),
-                                    };
-                                  }
-                                });
-                              }}
-                              className="rounded text-navy-600 focus:ring-navy-500"
-                            />
-                            <span className="mobile-untruncate truncate">{r.from} → {r.to}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-              {vehicleErrors.routes && (
-                <p className="text-xs text-red-600 mt-1.5">{vehicleErrors.routes}</p>
-              )}
-            </div>
-
-            <FormInput
-              id="v_notes"
-              label="Notes"
-              value={vehicleForm.notes}
-              onChange={(e) => setVehicleForm((f) => ({ ...f, notes: e.target.value }))}
-              placeholder="GPS enabled, container details, etc."
-              error={vehicleErrors.notes}
-              className="col-span-2"
-            />
+            <p className="col-span-2 text-xs text-slate-500">Record the vehicle type and weight capacity the broker can arrange. Actual availability is confirmed directly with the broker.</p>
           </div>
         )}
         <div className="modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <SecondaryButton onClick={() => setAddVehicleModal(false)} disabled={submitting}>Cancel</SecondaryButton>
           <PrimaryButton onClick={handleSaveVehicle} disabled={submitting}>
-            {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Record Vehicle Entry'}
+            {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Add Capability'}
           </PrimaryButton>
         </div>
       </Modal>
@@ -1293,7 +1097,7 @@ function BrokerCard({
   const menuRef = useRef(null);
 
   const b = broker;
-  const hasFleet = !!fleet && (fleet.totalQuantity > 0 || (fleet.types && fleet.types.length > 0));
+  const hasFleet = !!fleet && Array.isArray(fleet.types) && fleet.types.length > 0;
 
   useEffect(() => {
     function handleClickOutside(e) {
@@ -1341,7 +1145,7 @@ function BrokerCard({
         </div>
       </div>
 
-      {/* ─ Fleet Capability Summary ─ */}
+      {/* ─ Vehicle Capability Summary ─ */}
       <div className="mx-5 border-t border-slate-100 pt-3 pb-3">
         {hasFleet ? (
           <>
@@ -1353,20 +1157,10 @@ function BrokerCard({
                 </span>
               ))}
             </div>
-            {/* Stat row */}
-            <div className="grid grid-cols-3 gap-2">
-              <FleetMiniStat icon={<Weight className="w-3 h-3" />} label="Capacity" value={fleet.capacityRange || fleet.weightRange || '—'} />
-              <FleetMiniStat icon={<Truck className="w-3 h-3" />} label="Total Qty" value={fleet.totalQuantity ?? fleet.totalQty ?? 0} />
-              <FleetMiniStat
-                icon={<Truck className="w-3 h-3" />}
-                label="Available"
-                value={fleet.availableQuantity ?? fleet.availableQty ?? 0}
-                highlight={(fleet.availableQuantity ?? fleet.availableQty ?? 0) > 0}
-              />
-            </div>
+            <FleetMiniStat icon={<Weight className="w-3 h-3" />} label="Capacity" value={fleet.capacityRange || fleet.weightRange || '—'} />
           </>
         ) : (
-          <p className="text-xs text-slate-400 italic py-1">No fleet records linked</p>
+          <p className="text-xs text-slate-400 italic py-1">No vehicle capabilities recorded</p>
         )}
       </div>
 
@@ -1689,14 +1483,11 @@ function SectionHeading({ icon, title }) {
 }
 
 function FleetCapabilitySummary({ vehicles = [], summary = null }) {
-  const totalQty = summary?.totalQuantity ?? vehicles.reduce((sum, v) => sum + (v.totalQuantity || v.quantity || 0), 0);
-  const availQty = summary?.availableQuantity ?? vehicles.reduce((sum, v) => sum + (v.availableQuantity || (v.status === 'available' ? v.quantity : 0) || 0), 0);
   const weightRange = summary?.capacityRange || '—';
 
   return (
     <div className="grid grid-cols-3 gap-3">
-      <MiniMetric label="Total Listed Qty" value={totalQty} />
-      <MiniMetric label="Available Qty" value={availQty} highlight={availQty > 0} />
+      <MiniMetric label="Capability Records" value={vehicles.length} />
       <MiniMetric label="Weight Range" value={weightRange} />
       {summary?.types && summary.types.length > 0 && (
         <div className="col-span-3 bg-slate-50 rounded-lg px-3 py-2">
@@ -1743,20 +1534,7 @@ function SupportedRoutesSection({ broker = null, summary = null }) {
                 <MapPin className="w-3.5 h-3.5 text-navy-500 flex-shrink-0" />
                 <span>{typeof r === 'object' ? `${r.from} → ${r.to}` : r}</span>
               </div>
-              {rFleet ? (
-                <div className="text-[11px] text-slate-600 font-medium">
-                  <span className={rFleet.availableQuantity > 0 ? 'text-emerald-700 font-bold' : 'text-slate-500'}>
-                    {rFleet.availableQuantity} avail
-                  </span>
-                  <span className="text-slate-400 mx-1">/</span>
-                  <span>{rFleet.totalQuantity} total</span>
-                  {rFleet.vehicleTypes?.length > 0 && (
-                    <span className="ml-1 text-[10px] text-slate-400">({rFleet.vehicleTypes.join(', ')})</span>
-                  )}
-                </div>
-              ) : (
-                <span className="text-[10px] text-slate-400 italic">No vehicles</span>
-              )}
+              {rFleet ? <span className="text-[10px] text-slate-500 italic">Capability recorded</span> : <span className="text-[10px] text-slate-400 italic">No capability record</span>}
             </div>
           );
         })}
@@ -1766,28 +1544,22 @@ function SupportedRoutesSection({ broker = null, summary = null }) {
 }
 
 function VehicleRecordsTable({ vehicles = [] }) {
-  if (vehicles.length === 0) return <p className="text-xs text-slate-400 italic py-2">No vehicle records linked to this broker.</p>;
+  if (vehicles.length === 0) return <p className="text-xs text-slate-400 italic py-2">No vehicle capabilities linked to this broker.</p>;
 
   return (
     <div className="border border-slate-200 rounded-lg overflow-hidden">
-      <table className="mobile-table w-full text-xs" aria-label="Broker vehicle records" role="table">
+      <table className="mobile-table w-full text-xs" aria-label="Broker vehicle capabilities" role="table">
         <thead className="bg-slate-50 text-slate-500 border-b border-slate-200" role="rowgroup">
           <tr role="row">
             <th className="py-2 px-3 text-left">Routes Served</th>
             <th className="py-2 px-3 text-left">Type</th>
             <th className="py-2 px-3 text-left">Capacity</th>
-            <th className="py-2 px-3 text-center">Total Qty</th>
-            <th className="py-2 px-3 text-center">Available</th>
-            <th className="py-2 px-3 text-left">Status</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-100" role="rowgroup">
           {vehicles.map((v) => {
             const vType = v.vehicle_type || v.vehicleType || '—';
             const cap = v.weight_capacity || v.capacityTons || '—';
-            const total = v.quantity || v.totalQuantity || 0;
-            const avail = v.available_quantity ?? v.availableQuantity ?? 0;
-            const status = v.availabilityStatus || v.status || 'Available';
             const servesAll = v.servesAllRoutes !== false && v.serves_all_routes !== false;
             const specificRoutes = v.routes || [];
 
@@ -1813,9 +1585,6 @@ function VehicleRecordsTable({ vehicles = [] }) {
                 </td>
                 <td role="cell" className="table-card-title py-2 px-3 text-slate-600">{vType}</td>
                 <td role="cell" data-label="Capacity" className="py-2 px-3 text-slate-600">{cap}T</td>
-                <td role="cell" data-label="Total Qty" className="py-2 px-3 text-center font-semibold text-slate-700">{total}</td>
-                <td role="cell" data-label="Available" className="py-2 px-3 text-center font-semibold text-emerald-600">{avail}</td>
-                <td role="cell" data-label="Status" className="py-2 px-3"><StatusBadge status={status} /></td>
               </tr>
             );
           })}

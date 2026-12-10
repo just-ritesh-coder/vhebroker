@@ -36,7 +36,8 @@ const VehicleSchema = new mongoose.Schema(
     },
     totalQuantity: {
       type: Number,
-      required: [true, 'Total quantity is required'],
+      // Legacy inventory field. Capability records do not require quantities.
+      required: false,
       min: [0, 'Total quantity cannot be negative'],
       validate: {
         validator: Number.isInteger,
@@ -45,7 +46,8 @@ const VehicleSchema = new mongoose.Schema(
     },
     availableQuantity: {
       type: Number,
-      required: [true, 'Available quantity is required'],
+      // Legacy inventory field. Kept optional for backward compatibility.
+      required: false,
       min: [0, 'Available quantity cannot be negative'],
       validate: {
         validator: function (value) {
@@ -100,15 +102,17 @@ VehicleSchema.index({ broker: 1, availabilityStatus: 1 });
  * Pre-save hook: automatically calculate and set availabilityStatus
  */
 VehicleSchema.pre('save', function (next) {
-  if (this.availableQuantity > this.totalQuantity) {
+  if (this.availableQuantity !== undefined && this.totalQuantity !== undefined && this.availableQuantity > this.totalQuantity) {
     return next(new Error('Available quantity cannot exceed total quantity'));
   }
 
-  this.availabilityStatus = computeAvailabilityStatus({
-    totalQuantity: this.totalQuantity,
-    availableQuantity: this.availableQuantity,
-    isActive: this.isActive,
-  });
+  if (this.availableQuantity !== undefined && this.totalQuantity !== undefined) {
+    this.availabilityStatus = computeAvailabilityStatus({
+      totalQuantity: this.totalQuantity,
+      availableQuantity: this.availableQuantity,
+      isActive: this.isActive,
+    });
+  }
 
   next();
 });
@@ -139,20 +143,18 @@ VehicleSchema.pre('findOneAndUpdate', async function (next) {
       const isActive =
         fields.isActive !== undefined ? fields.isActive : docToUpdate.isActive;
 
-      if (availableQuantity > totalQuantity) {
+      if (availableQuantity !== undefined && totalQuantity !== undefined && availableQuantity > totalQuantity) {
         return next(new Error('Available quantity cannot exceed total quantity'));
       }
 
-      const status = computeAvailabilityStatus({
-        totalQuantity,
-        availableQuantity,
-        isActive,
-      });
+      const status = availableQuantity !== undefined && totalQuantity !== undefined
+        ? computeAvailabilityStatus({ totalQuantity, availableQuantity, isActive })
+        : undefined;
 
       if (update.$set) {
-        update.$set.availabilityStatus = status;
+        if (status) update.$set.availabilityStatus = status;
       } else {
-        update.availabilityStatus = status;
+        if (status) update.availabilityStatus = status;
       }
     }
   }

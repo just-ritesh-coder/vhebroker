@@ -56,7 +56,7 @@ export default function Sidebar() {
       {/* Logo & Brand */}
       <div className="flex items-center gap-3 px-5 py-5 border-b border-white/10">
         <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center flex-shrink-0 shadow-inner overflow-hidden">
-          <img src="/official-logo.png" alt="Veer Hanuman Express" onError={(event) => { event.currentTarget.src = '/icon.png'; }} className="w-full h-full object-cover object-[50%_38%]" />
+          <img src="./icon.png" alt="Veer Hanuman Express" className="w-full h-full object-cover object-[50%_38%]" />
         </div>
         <div className="min-w-0">
           <p className="text-white font-bold text-sm tracking-wide leading-tight truncate">Veer Hanuman Express</p>

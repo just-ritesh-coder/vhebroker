@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
-import { Shield, Truck, UserCheck, Cloud } from 'lucide-react';
+import { Shield, Truck, UserCheck, Cloud, RefreshCw } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import { SecondaryButton } from '../components/Buttons';
 import { useAuth } from '../context/AuthContext';
@@ -177,6 +177,11 @@ export default function Settings() {
             {isAndroid && (
               <SecondaryButton className="mt-4 min-h-12" onClick={refreshHealth} disabled={!online || health.backend === 'Checking…'}>
                 Check Connection
+              </SecondaryButton>
+            )}
+            {isAndroid && (
+              <SecondaryButton className="mt-2 min-h-12" onClick={() => window.dispatchEvent(new Event('tbms:check-update'))}>
+                <RefreshCw className="w-4 h-4" /> Check for Updates
               </SecondaryButton>
             )}
           </div>

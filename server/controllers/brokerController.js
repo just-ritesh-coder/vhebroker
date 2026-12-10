@@ -97,12 +97,7 @@ const getBrokers = async (req, res, next) => {
 
     // Filter by vehicle attributes (e.g. vehicleType)
     if (req.query.vehicleType && req.query.vehicleType !== 'All') {
-      const vehicleConditions = {
-        isActive: true,
-        vehicleType: new RegExp(`^${escapeRegex(req.query.vehicleType.trim())}$`, 'i'),
-      };
-      const matchedBrokerIds = await Vehicle.distinct('broker', vehicleConditions);
-      query._id = { $in: matchedBrokerIds };
+      query['vehicleCapabilities.vehicleType'] = new RegExp(`^${escapeRegex(req.query.vehicleType.trim())}$`, 'i');
     }
 
     // Sort order
@@ -115,49 +110,12 @@ const getBrokers = async (req, res, next) => {
       sortOptions = { createdAt: 1 };
     }
 
-    // Availability is computed from vehicle records, so apply that filter before
-    // pagination to keep the result count and page boundaries accurate.
-    const hasAvailabilityFilter = req.query.availability && req.query.availability !== 'All';
     let brokers;
     let total;
     let summaryMap;
-
-    if (hasAvailabilityFilter) {
-      const allCandidates = await Broker.find(query).sort(sortOptions);
-      const brokerStatusMap = Object.fromEntries(
-        allCandidates.map((broker) => [String(broker._id), broker.status])
-      );
-      const allSummaries = await computeBrokersVehicleSummary(
-        allCandidates.map((broker) => broker._id),
-        brokerStatusMap
-      );
-      const availTarget = String(req.query.availability).trim().toLowerCase();
-      const filteredCandidates = allCandidates.filter((broker) => {
-        const currentAvail = (allSummaries[String(broker._id)]?.availabilityStatus || '').toLowerCase();
-        if (availTarget === 'available') return currentAvail === 'available';
-        if (availTarget === 'partially available' || availTarget === 'partial') {
-          return currentAvail === 'partially available';
-        }
-        if (availTarget === 'unavailable') return currentAvail === 'unavailable';
-        return true;
-      });
-
-      total = filteredCandidates.length;
-      brokers = filteredCandidates.slice(skip, skip + limit);
-      summaryMap = Object.fromEntries(
-        brokers.map((broker) => [String(broker._id), allSummaries[String(broker._id)]])
-      );
-    } else {
-      total = await Broker.countDocuments(query);
-      brokers = await Broker.find(query).sort(sortOptions).skip(skip).limit(limit);
-      const brokerStatusMap = Object.fromEntries(
-        brokers.map((broker) => [String(broker._id), broker.status])
-      );
-      summaryMap = await computeBrokersVehicleSummary(
-        brokers.map((broker) => broker._id),
-        brokerStatusMap
-      );
-    }
+    total = await Broker.countDocuments(query);
+    brokers = await Broker.find(query).sort(sortOptions).skip(skip).limit(limit);
+    summaryMap = await computeBrokersVehicleSummary(brokers.map((broker) => broker._id));
 
     const formattedBrokers = brokers.map((broker) =>
       formatBrokerResponse(broker, summaryMap[String(broker._id)])

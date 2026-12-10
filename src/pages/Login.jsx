@@ -66,7 +66,7 @@ export default function Login() {
         {/* Brand Header */}
         <div className="text-center mb-7">
           <div className="mx-auto mb-4 flex h-[76px] w-[76px] items-center justify-center overflow-hidden rounded-[22px] bg-white p-1.5 shadow-xl shadow-black/20 ring-4 ring-white/10">
-            <img src="/official-logo.png" alt="Veer Hanuman Express" onError={(event) => { event.currentTarget.src = '/icon.png'; }} className="h-full w-full rounded-[17px] object-cover object-[50%_38%]" />
+            <img src="./icon.png" alt="Veer Hanuman Express" className="h-full w-full rounded-[17px] object-cover object-[50%_38%]" />
           </div>
           <h1 className="text-[26px] font-bold leading-tight tracking-tight text-white">Veer Hanuman Express</h1>
           <p className="text-xs uppercase tracking-widest text-navy-400 font-semibold mt-1">

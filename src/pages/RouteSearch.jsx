@@ -72,7 +72,10 @@ export default function RouteEnquiry() {
     setSearchResult(null);
     setLoading(true);
     try {
-      const data = await routeService.findBrokers(from, to);
+      const data = await routeService.findBrokers(from, to, {
+        vehicleType: filters.vehicle_type,
+        minCapacity: filters.weight,
+      });
       if (id === searchId.current) setSearchResult({ from, to, results: data.results });
     } catch (err) {
       if (id === searchId.current) setError(err.message || 'Could not find brokers.');
