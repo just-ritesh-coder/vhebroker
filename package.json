@@ -1,6 +1,6 @@
 {
   "name": "transport-broker-desktop",
-  "version": "1.1.3",
+  "version": "1.1.7",
   "description": "Veer Hanuman Express — Transport Broker Management System",
   "main": "electron/main.js",
   "author": "Veer Hanuman Express",
@@ -64,6 +64,7 @@
       "dist/**/*",
       "electron/**/*",
       "package.json",
+      "!node_modules/@capacitor/*/android/**/*",
       "!server/**/*",
       "!**/*.env*",
       "!backups/**/*",
