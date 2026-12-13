@@ -29,6 +29,8 @@ async function findRouteBrokers(req, res, next) {
       .sort({ companyName: 1, _id: 1 })
       .lean();
 
+    // A broker is the result identity.  Matching several capabilities must not
+    // create several rows for the same MongoDB document.
     const results = brokers.flatMap((broker) => {
       const route = broker.routes.find(({ from, to }) => corridor.from.test(from) && corridor.to.test(to));
       const capabilities = (broker.vehicleCapabilities || []).filter((capability) =>
@@ -39,7 +41,8 @@ async function findRouteBrokers(req, res, next) {
       // matching never depends on legacy quantity/availability fields.
       if (!capabilities.length && (broker.vehicleCapabilities || []).length > 0) return [];
       const matchedCapabilities = capabilities.length ? capabilities : [{ vehicleType: null, capacityTons: null }];
-      return matchedCapabilities.map((capability) => ({
+      const firstCapability = matchedCapabilities[0];
+      return [{
         id: String(broker._id),
         companyName: broker.companyName,
         brokerName: broker.name || broker.contactPerson || broker.companyName,
@@ -48,9 +51,11 @@ async function findRouteBrokers(req, res, next) {
         city: broker.city,
         state: broker.state,
         matchedRoute: { from: route.from, to: route.to },
-        vehicleType: capability.vehicleType,
-        capacityTons: capability.capacityTons,
-      }));
+        // Preserve every useful match while keeping one result per broker.
+        matchingCapabilities: matchedCapabilities.map(({ vehicleType, capacityTons }) => ({ vehicleType, capacityTons })),
+        vehicleType: firstCapability.vehicleType,
+        capacityTons: firstCapability.capacityTons,
+      }];
     });
 
     return res.status(200).json({ success: true, data: { results, totalMatched: results.length } });
