@@ -15,7 +15,7 @@ export default function Login() {
   const [errorMessage, setErrorMessage] = useState('');
   const [waitingForServer, setWaitingForServer] = useState(false);
   const online = useOnline();
-  const [appVersion, setAppVersion] = useState(isAndroid ? version : '1.0.0');
+  const [appVersion, setAppVersion] = useState(version);
 
   useEffect(() => {
     getDesktopVersion().then((v) => { if (v) setAppVersion(v); }).catch(() => {});
