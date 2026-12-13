@@ -30,31 +30,33 @@ const QUOTE_NAV = [
   { to: '/vhe-q/settings', icon: Settings, label: 'Settings' },
 ];
 
-function SectionSwitch({ mobile = false }) {
+function SectionSwitch() {
   const quoteMode = useLocation().pathname.startsWith('/vhe-q');
   return (
-    <div aria-label="Switch section" className={`grid grid-cols-2 gap-1 rounded-lg p-1 ${mobile ? 'bg-slate-100 mx-3 my-1' : 'bg-white/10 mx-3 mt-4'}`}>
+    <div aria-label="Switch section" className="grid grid-cols-2 gap-1 rounded-lg p-1 bg-white/10 mx-3 mt-4">
       {[
         { to: '/', label: 'BMS', active: !quoteMode },
         { to: '/vhe-q', label: 'VHE-Q', active: quoteMode },
       ].map(({ to, label, active }) => (
         <Link key={to} to={to} aria-current={active ? 'page' : undefined}
           className={`rounded-md px-2 py-2 text-center text-xs font-semibold ${active
-            ? mobile ? 'bg-white text-navy-800 shadow-sm' : 'bg-white text-navy-900'
-            : mobile ? 'text-slate-600' : 'text-navy-300 hover:text-white'}`}>{label}</Link>
+            ? 'bg-white text-navy-900'
+            : 'text-navy-300 hover:text-white'}`}>{label}</Link>
       ))}
     </div>
   );
 }
 
-export default function Sidebar() {
+export default function Sidebar({ open, onNavigate }) {
   const { admin, user, accountType, logout } = useAuth();
   const quoteMode = useLocation().pathname.startsWith('/vhe-q');
   const items = quoteMode
     ? (accountType === 'employee' ? QUOTE_NAV.filter((item) => !['/vhe-q/settings', '/vhe-q/customers'].includes(item.to)) : QUOTE_NAV)
     : NAV_ITEMS;
   return (
-    <aside className="w-[230px] flex-shrink-0 bg-navy-950 hidden desktop:flex flex-col h-full select-none">
+    <>
+    {open && <button type="button" className="mobile-sidebar-backdrop fixed inset-0 z-30 bg-black/40 desktop:hidden" aria-label="Close navigation" onClick={onNavigate} />}
+    <aside id="app-sidebar" className={`mobile-sidebar fixed inset-y-0 left-0 z-40 flex h-full w-[min(230px,85vw)] flex-shrink-0 flex-col select-none overflow-hidden bg-navy-950 transition-[transform,width] duration-200 desktop:relative desktop:z-auto desktop:translate-x-0 ${open ? 'translate-x-0 desktop:w-[230px]' : '-translate-x-full desktop:w-0'}`}>
       {/* Logo & Brand */}
       <div className="flex items-center gap-3 px-5 py-5 border-b border-white/10">
         <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center flex-shrink-0 shadow-inner overflow-hidden">
@@ -66,7 +68,7 @@ export default function Sidebar() {
         </div>
       </div>
 
-      <SectionSwitch />
+      <div onClick={onNavigate}><SectionSwitch /></div>
 
       {/* Main navigation */}
       <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
@@ -75,6 +77,7 @@ export default function Sidebar() {
           <NavLink
             key={to}
             to={to}
+            onClick={onNavigate}
             end={to === '/' || to === '/vhe-q'}
             className={({ isActive }) =>
               `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 group ${
@@ -100,6 +103,7 @@ export default function Sidebar() {
           <NavLink
             key={to}
             to={to}
+            onClick={onNavigate}
             className={({ isActive }) =>
               `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 group ${
                 isActive
@@ -129,8 +133,9 @@ export default function Sidebar() {
             </div>
           </div>
           <button
-            onClick={logout}
+            onClick={() => { onNavigate?.(); logout(); }}
             title="Sign out"
+            aria-label="Sign out"
             className="text-navy-400 hover:text-red-400 p-1 rounded transition-colors flex-shrink-0 ml-1"
           >
             <LogOut className="w-4 h-4" />
@@ -138,33 +143,6 @@ export default function Sidebar() {
         </div>
       </div>
     </aside>
-  );
-}
-
-export function MobileNavigation() {
-  const { accountType } = useAuth();
-  const quoteMode = useLocation().pathname.startsWith('/vhe-q');
-  const mobileItems = quoteMode
-    ? (accountType === 'employee' ? QUOTE_NAV.filter((item) => !['/vhe-q/settings', '/vhe-q/customers'].includes(item.to)) : QUOTE_NAV)
-    : (accountType === 'employee' ? NAV_ITEMS : [...NAV_ITEMS, ...BOTTOM_NAV]);
-  return (
-    <div className="mobile-nav desktop:hidden shrink-0 border-t border-slate-200 bg-white">
-      <SectionSwitch mobile />
-      <nav aria-label="Main navigation" className={`grid ${quoteMode ? (accountType === 'employee' ? 'grid-cols-1' : 'grid-cols-3') : (accountType === 'employee' ? 'grid-cols-4' : 'grid-cols-4')}`}>
-      {mobileItems.map(({ to, icon: Icon, label, mobileLabel }) => (
-        <NavLink
-          key={to}
-          to={to}
-          end={to === '/' || to === '/vhe-q'}
-          className={({ isActive }) =>
-            `flex flex-col items-center justify-center rounded-xl font-semibold text-center ${isActive ? 'bg-navy-50 text-navy-800' : 'text-slate-600'}`
-          }
-        >
-          <Icon className="w-[19px] h-[19px] shrink-0" aria-hidden="true" />
-          <span>{mobileLabel || label}</span>
-        </NavLink>
-      ))}
-      </nav>
-    </div>
+    </>
   );
 }

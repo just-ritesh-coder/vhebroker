@@ -1,6 +1,6 @@
-import React, { Suspense, useEffect, useRef } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import Sidebar, { MobileNavigation } from './Sidebar';
+import Sidebar from './Sidebar';
 import Header from './Header';
 import { ToastContainer } from '../components/Toast';
 import useToast from '../hooks/useToast';
@@ -17,20 +17,40 @@ export default function AppLayout() {
   const { toasts, showToast, removeToast } = useToast();
   const { pathname } = useLocation();
   const quoteMode = pathname.startsWith('/vhe-q');
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia('(min-width: 1100px)').matches);
   const mainRef = useRef(null);
   const online = useOnline();
   const enquiryDraft = useRef(EMPTY_ENQUIRY_DRAFT);
 
   useEffect(() => {
     mainRef.current.scrollTop = 0;
+    if (!window.matchMedia('(min-width: 1100px)').matches) setSidebarOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    const desktop = window.matchMedia('(min-width: 1100px)');
+    const syncSidebar = (event) => setSidebarOpen(event.matches);
+    desktop.addEventListener('change', syncSidebar);
+    return () => desktop.removeEventListener('change', syncSidebar);
+  }, []);
+
+  useEffect(() => {
+    if (!sidebarOpen) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape' && !window.matchMedia('(min-width: 1100px)').matches) setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [sidebarOpen]);
 
   return (
     <ToastContext.Provider value={showToast}>
       <div className="app-shell flex h-full flex-col desktop:flex-row bg-slate-50 overflow-hidden">
-        <Sidebar />
+        <Sidebar open={sidebarOpen} onNavigate={() => {
+          if (!window.matchMedia('(min-width: 1100px)').matches) setSidebarOpen(false);
+        }} />
         <div className="flex flex-col flex-1 min-w-0 overflow-hidden">
-          <Header />
+          <Header sidebarOpen={sidebarOpen} onToggleSidebar={() => setSidebarOpen((open) => !open)} />
           {isAndroid && !online && (
             <p role="status" className="shrink-0 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
               Offline. Reconnect to load or save changes.
@@ -42,7 +62,6 @@ export default function AppLayout() {
             </Suspense>
           </main>
         </div>
-        <MobileNavigation />
         <ToastContainer toasts={toasts} onClose={removeToast} />
         <AndroidUpdateManager />
       </div>

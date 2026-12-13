@@ -14,6 +14,16 @@ body {
 }
 
 @media (max-width: 1099.98px) {
+  .mobile-sidebar {
+    top: var(--safe-top);
+    bottom: var(--safe-bottom);
+  }
+
+  .mobile-sidebar-backdrop {
+    top: var(--safe-top);
+    bottom: var(--safe-bottom);
+  }
+
   .app-main,
   .modal-body {
     overflow-wrap: anywhere;

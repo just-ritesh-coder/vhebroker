@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Search, ChevronRight, LogOut } from 'lucide-react';
+import { Search, ChevronRight, LogOut, Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 const PAGE_META = {
@@ -21,7 +21,7 @@ function formatDate() {
   });
 }
 
-export default function Header() {
+export default function Header({ sidebarOpen, onToggleSidebar }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { admin, logout } = useAuth();
@@ -39,6 +39,9 @@ export default function Header() {
     <>
       <header className="mobile-header desktop:hidden flex items-center justify-between gap-2 px-4 bg-white border-b border-slate-200 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
+          <button type="button" onClick={onToggleSidebar} aria-label={sidebarOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={sidebarOpen} aria-controls="app-sidebar" className="grid min-h-11 min-w-11 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100">
+            {sidebarOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
+          </button>
           <div className="grid place-items-center w-8 h-8 shrink-0 rounded-lg bg-navy-600 text-white">
             <img src="./icon.png" alt="" className="w-4 h-4 object-cover object-[50%_38%] rounded" aria-hidden="true" />
           </div>
@@ -49,6 +52,9 @@ export default function Header() {
         </button>
       </header>
       <header className="h-14 flex-shrink-0 bg-white border-b border-slate-200 hidden desktop:flex items-center px-6 gap-4">
+      <button type="button" onClick={onToggleSidebar} aria-label={sidebarOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={sidebarOpen} aria-controls="app-sidebar" className="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100" title={sidebarOpen ? 'Close navigation' : 'Open navigation'}>
+        {sidebarOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
+      </button>
       {/* Breadcrumb */}
       <div className="flex items-center gap-1.5 text-sm flex-1 min-w-0">
         {meta.crumbs.map((crumb, i) => (
