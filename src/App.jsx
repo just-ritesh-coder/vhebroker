@@ -16,6 +16,7 @@ const QuoteSettings = lazy(() => import('./quote/pages/Settings'));
 const CreateQuotation = lazy(() => import('./quote/pages/CreateQuotation'));
 const PartyManagement = lazy(() => import('./pages/PartyManagement'));
 const EmployeeManagement = lazy(() => import('./pages/EmployeeManagement'));
+const LoadManagement = lazy(() => import('./pages/LoadManagementWorkflow'));
 
 function AuthenticatedApp() {
   const { isAuthenticated, accountType, loading, restoreError, retryRestore, logout } = useAuth();
@@ -69,6 +70,7 @@ function AuthenticatedApp() {
         <Route path="/vehicles" element={<Navigate to="/route-search" replace />} />
         <Route path="/route-search" element={<RouteSearch />} />
         <Route path="/parties" element={<PartyManagement />} />
+        <Route path="/loads" element={<LoadManagement />} />
         {accountType === 'admin' && <Route path="/settings" element={<Settings />} />}
         {accountType === 'admin' && <Route path="/settings/employees" element={<EmployeeManagement />} />}
         <Route path="/vhe-q" element={<QuoteDashboard />} />

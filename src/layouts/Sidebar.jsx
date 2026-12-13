@@ -8,6 +8,7 @@ import {
   LogOut,
   FileText,
   Building2,
+  ClipboardList,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
@@ -16,6 +17,7 @@ const NAV_ITEMS = [
   { to: '/brokers',      icon: Users,           label: 'Broker Management', mobileLabel: 'Brokers' },
   { to: '/route-search', icon: MapPin,          label: 'Route Enquiry' },
   { to: '/parties',      icon: Building2,       label: 'Parties' },
+  { to: '/loads',        icon: ClipboardList,   label: 'LR / Load Management', mobileLabel: 'Loads' },
 ];
 
 const BOTTOM_NAV = [

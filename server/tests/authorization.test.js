@@ -4,6 +4,7 @@ const { requireAdmin, requireBusinessAccess } = require('../middleware/auth');
 const brokerRoutes = require('../routes/brokerRoutes');
 const partyRoutes = require('../routes/partyRoutes');
 const quoteRoutes = require('../routes/quoteRoutes');
+const loadRoutes = require('../routes/loadRoutes');
 const { quoteInput } = require('../routes/quoteRoutes');
 const { createBroker } = require('../controllers/brokerController');
 const { createParty } = require('../controllers/partyController');
@@ -44,6 +45,8 @@ test('mutating business routes retain server-side admin enforcement', () => {
   assert.ok(routeMiddlewareNames(quoteRoutes, '/quotations/:id', 'delete').includes('requireAdmin'));
   assert.ok(routeMiddlewareNames(quoteRoutes, '/settings', 'get').includes('requireAdmin'));
   assert.ok(routeMiddlewareNames(quoteRoutes, '/settings/quotation-number', 'get').includes('requireAdmin'));
+  assert.ok(routeMiddlewareNames(loadRoutes, '/:id', 'patch').includes('requireAdmin'));
+  assert.equal(routeMiddlewareNames(loadRoutes, '/:id/status', 'patch').includes('requireAdmin'), false);
 });
 
 test('employee create endpoints reject protected status mass assignment', async () => {

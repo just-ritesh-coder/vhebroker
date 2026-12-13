@@ -1,0 +1,25 @@
+.load-print-sheet { display: none; }
+
+@page { size: A4 portrait; margin: 12mm; }
+
+@media print {
+  html, body { width: 100% !important; height: auto !important; overflow: visible !important; background: #fff !important; }
+  body * { visibility: hidden !important; }
+  .load-print-sheet, .load-print-sheet * { visibility: visible !important; }
+  .load-print-sheet {
+    display: block !important; position: absolute; inset: 0 auto auto 0; width: 186mm;
+    padding: 0; color: #15213a; background: #fff; font: 10pt/1.4 Arial, sans-serif;
+  }
+  .load-print-header { padding-bottom: 8mm; border-bottom: 1px solid #cbd5e1; }
+  .load-print-header h1 { margin: 0 0 2mm; color: #0f2352; font-size: 20pt; }
+  .load-print-header p { margin: 0 0 3mm; color: #53627a; font-size: 11pt; }
+  .load-print-header strong { font-size: 14pt; }
+  .load-print-section { margin-top: 5mm; break-inside: avoid; }
+  .load-print-section h2 { margin: 0 0 2mm; padding: 1.5mm 2mm; background: #f0f4fa !important; color: #0f2352; font-size: 11pt; print-color-adjust: exact; }
+  .load-print-section dl { margin: 0; }
+  .load-print-row { display: grid; grid-template-columns: 42mm minmax(0, 1fr); gap: 4mm; padding: 1mm 2mm; break-inside: avoid; }
+  .load-print-row dt { color: #596579; font-weight: 600; }
+  .load-print-row dd { margin: 0; overflow-wrap: anywhere; }
+  .modal-overlay, .modal-panel, .modal-body { position: static !important; display: block !important; width: auto !important; max-width: none !important; max-height: none !important; overflow: visible !important; padding: 0 !important; border: 0 !important; box-shadow: none !important; background: #fff !important; }
+  .modal-overlay > div:not(.modal-panel), .modal-header, .load-detail-actions, .mobile-nav, .app-shell > aside, .app-shell > div > header { display: none !important; }
+}

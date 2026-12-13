@@ -1,0 +1,59 @@
+const mongoose = require('mongoose');
+
+const PartySnapshotSchema = new mongoose.Schema({
+  party: { type: mongoose.Schema.Types.ObjectId, ref: 'Party', default: null },
+  name: { type: String, trim: true, default: '' },
+}, { _id: false });
+
+const BrokerSnapshotSchema = new mongoose.Schema({
+  broker: { type: mongoose.Schema.Types.ObjectId, ref: 'Broker', default: null },
+  name: { type: String, trim: true, default: '' },
+  companyName: { type: String, trim: true, default: '' },
+  mobile: { type: String, trim: true, default: '' },
+}, { _id: false });
+
+const LoadHistorySchema = new mongoose.Schema({
+  event: { type: String, required: true, trim: true },
+  previousStatus: { type: String, default: null },
+  newStatus: { type: String, default: null },
+  at: { type: Date, default: Date.now },
+  user: { type: mongoose.Schema.Types.ObjectId, required: true },
+  accountType: { type: String, enum: ['admin', 'employee'], required: true },
+  displayName: { type: String, trim: true, default: '' },
+}, { _id: true });
+
+const LoadSchema = new mongoose.Schema({
+  lrNumber: { type: String, required: true, trim: true },
+  from: { type: String, required: true, trim: true },
+  to: { type: String, required: true, trim: true },
+  packageQuantity: { type: Number, min: 0, default: null },
+  weight: { type: Number, min: 0, default: null },
+  weightUnit: { type: String, enum: ['KG', 'MT'], default: 'KG' },
+  consignor: { type: PartySnapshotSchema, default: () => ({}) },
+  consignee: { type: PartySnapshotSchema, default: () => ({}) },
+  loadingPoint: { type: String, trim: true, default: '' },
+  unloadingPoint: { type: String, trim: true, default: '' },
+  vehicleNumber: { type: String, trim: true, default: '' },
+  driverMobile: { type: String, trim: true, default: '' },
+  broker: { type: mongoose.Schema.Types.ObjectId, ref: 'Broker', default: null, index: true },
+  brokerSnapshot: { type: BrokerSnapshotSchema, default: () => ({}) },
+  ewayBillNumber: { type: String, trim: true, default: '' },
+  ewayBillExpiresAt: { type: Date, default: null },
+  loadedAt: { type: Date, default: null },
+  unloadedAt: { type: Date, default: null },
+  status: { type: String, enum: ['pending_loading', 'loaded', 'in_transit', 'completed'], default: 'pending_loading', index: true },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, required: true },
+  createdByAccountType: { type: String, enum: ['admin', 'employee'], required: true },
+  updatedBy: { type: mongoose.Schema.Types.ObjectId, required: true },
+  updatedByAccountType: { type: String, enum: ['admin', 'employee'], required: true },
+  history: { type: [LoadHistorySchema], default: [] },
+}, { timestamps: true });
+
+LoadSchema.index({ lrNumber: 1 });
+LoadSchema.index({ from: 1, to: 1 });
+LoadSchema.index({ vehicleNumber: 1 });
+LoadSchema.index({ 'brokerSnapshot.broker': 1 });
+LoadSchema.index({ 'consignor.party': 1, 'consignee.party': 1 });
+LoadSchema.index({ createdAt: -1 });
+
+module.exports = mongoose.model('Load', LoadSchema);

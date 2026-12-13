@@ -9,4 +9,5 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('appInfo', {
   getVersion: () => ipcRenderer.invoke('app:getVersion'),
   saveQuotationPdf: () => ipcRenderer.invoke('quote:savePdf'),
+  saveLoadPdf: (fileName, data) => ipcRenderer.invoke('load:savePdf', { fileName, data }),
 });

@@ -16,6 +16,7 @@ const brokerRoutes = require('./routes/brokerRoutes');
 const vehicleRoutes = require('./routes/vehicleRoutes');
 const routeRoutes = require('./routes/routeRoutes');
 const quoteRoutes = require('./routes/quoteRoutes');
+const loadRoutes = require('./routes/loadRoutes');
 const partyRoutes = require('./routes/partyRoutes');
 const employeeRoutes = require('./routes/employeeRoutes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
@@ -143,6 +144,7 @@ app.use('/api/v1/vehicles', vehicleRoutes);
 app.use('/api/v1/routes', routeRoutes);
 app.use('/api/v1/vhe-q', quoteRoutes);
 app.use('/api/v1/parties', partyRoutes);
+app.use('/api/v1/loads', loadRoutes);
 app.use('/api/v1/employees', employeeRoutes);
 
 // ── 404 & Centralized Error Handlers ──

@@ -1,0 +1,128 @@
+const mongoose = require('mongoose');
+const { Load, Broker, Party } = require('../models');
+const { ewayExpiryFilter } = require('../utils/ewayBill');
+
+const STATUSES = ['pending_loading', 'loaded', 'in_transit', 'completed'];
+const VEHICLE_RE = /^[A-Za-z0-9][A-Za-z0-9 .-]{1,19}$/;
+const MOBILE_RE = /^[6-9]\d{9}$/;
+const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function error(res, statusCode, message, details) {
+  return res.status(statusCode).json({ success: false, error: { message, statusCode, ...(details ? { details } : {}) } });
+}
+
+function parseDate(value, field, errors) {
+  if (value === undefined || value === null || value === '') return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) errors[field] = 'Must be a valid date';
+  return date;
+}
+
+function validateBody(body = {}, partial = false) {
+  const errors = {};
+  const required = ['lrNumber', 'from', 'to'];
+  for (const field of required) if (!partial || body[field] !== undefined) {
+    if (typeof body[field] !== 'string' || !body[field].trim()) errors[field] = `${field} is required`;
+  }
+  for (const field of ['packageQuantity', 'weight']) if (body[field] !== undefined && body[field] !== null && (typeof body[field] !== 'number' || !Number.isFinite(body[field]) || body[field] < 0)) errors[field] = `${field} must be a non-negative number`;
+  if (body.weightUnit !== undefined && !['KG', 'MT'].includes(body.weightUnit)) errors.weightUnit = 'Weight unit must be KG or MT';
+  if (body.status !== undefined && !STATUSES.includes(body.status)) errors.status = 'Invalid load status';
+  if (body.vehicleNumber !== undefined && body.vehicleNumber !== '' && !VEHICLE_RE.test(String(body.vehicleNumber).trim())) errors.vehicleNumber = 'Vehicle number is invalid';
+  if (body.driverMobile !== undefined && body.driverMobile !== '' && !MOBILE_RE.test(String(body.driverMobile).trim())) errors.driverMobile = 'Please enter a valid 10-digit Indian mobile number';
+  for (const field of ['ewayBillExpiresAt', 'loadedAt', 'unloadedAt']) parseDate(body[field], field, errors);
+  const loadedAt = parseDate(body.loadedAt, 'loadedAt', {});
+  const unloadedAt = parseDate(body.unloadedAt, 'unloadedAt', {});
+  if (loadedAt && unloadedAt && unloadedAt < loadedAt) errors.unloadedAt = 'Unload time cannot be earlier than load time';
+  if (body.status === 'completed' && !unloadedAt) errors.unloadedAt = 'Completed loads require an unload time';
+  for (const field of ['consignor', 'consignee']) if (body[field] !== undefined && (typeof body[field] !== 'object' || body[field] === null)) errors[field] = `${field} must be an object`;
+  return errors;
+}
+
+function identity(req) { return { id: req.identity.id, accountType: req.identity.accountType, displayName: req.identity.name || req.identity.username || req.identity.email || '' }; }
+function normalizeVehicle(value) { return String(value || '').trim().toUpperCase().replace(/\s+/g, ' '); }
+
+async function resolveParty(value, field) {
+  if (value === undefined) return undefined;
+  const data = value || {};
+  let party = null;
+  if (data.party !== undefined && data.party !== null && data.party !== '') {
+    if (!mongoose.Types.ObjectId.isValid(data.party)) return { error: `${field}.party is invalid` };
+    party = await Party.findById(data.party).select('_id companyName').lean();
+    if (!party) return { error: `${field}.party was not found` };
+  }
+  const name = party?.companyName || (typeof data.name === 'string' ? data.name.trim() : '');
+  return { value: { party: party?._id || null, name } };
+}
+
+async function resolveBroker(value) {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return { value: { broker: null, name: '', companyName: '', mobile: '' } };
+  if (!mongoose.Types.ObjectId.isValid(value)) return { error: 'broker is invalid' };
+  const broker = await Broker.findById(value).select('_id name companyName mobile').lean();
+  if (!broker) return { error: 'broker was not found' };
+  return { value: { broker: broker._id, name: broker.name || '', companyName: broker.companyName || '', mobile: broker.mobile || '' } };
+}
+
+function buildUpdate(body, resolved, actor) {
+  const update = {};
+  for (const field of ['lrNumber', 'from', 'to', 'packageQuantity', 'weight', 'weightUnit', 'loadingPoint', 'unloadingPoint', 'ewayBillNumber', 'ewayBillExpiresAt', 'loadedAt', 'unloadedAt', 'status']) if (body[field] !== undefined) update[field] = typeof body[field] === 'string' ? body[field].trim() : body[field];
+  if (body.vehicleNumber !== undefined) update.vehicleNumber = normalizeVehicle(body.vehicleNumber);
+  if (body.driverMobile !== undefined) update.driverMobile = String(body.driverMobile || '').trim();
+  if (resolved.consignor !== undefined) update.consignor = resolved.consignor;
+  if (resolved.consignee !== undefined) update.consignee = resolved.consignee;
+  if (resolved.brokerSnapshot !== undefined) update.brokerSnapshot = resolved.brokerSnapshot;
+  if (resolved.brokerSnapshot !== undefined) update.broker = resolved.brokerSnapshot.broker || null;
+  update.updatedBy = actor.id; update.updatedByAccountType = actor.accountType;
+  return update;
+}
+
+async function prepare(req, partial = false) {
+  const body = req.body || {};
+  const errors = validateBody(body, partial);
+  if (Object.keys(errors).length) return { errors };
+  const [consignor, consignee, brokerSnapshot] = await Promise.all([
+    resolveParty(body.consignor, 'consignor'), resolveParty(body.consignee, 'consignee'), resolveBroker(body.broker),
+  ]);
+  const resolved = { consignor: consignor?.value, consignee: consignee?.value, brokerSnapshot: brokerSnapshot?.value };
+  for (const item of [consignor, consignee, brokerSnapshot]) if (item?.error) errors.reference = item.error;
+  return { errors, resolved };
+}
+
+async function createLoad(req, res, next) {
+  try {
+    const prepared = await prepare(req);
+    if (Object.keys(prepared.errors).length) return error(res, 400, 'Validation failed', prepared.errors);
+    const lrNumber = req.body.lrNumber.trim();
+    if (await Load.exists({ lrNumber })) return error(res, 409, 'A load with this LR number already exists');
+    const actor = identity(req);
+    const data = buildUpdate(req.body, prepared.resolved, actor);
+    if (req.body.status === undefined) data.status = req.body.unloadedAt ? 'completed' : req.body.loadedAt ? 'loaded' : 'pending_loading';
+    data.createdBy = actor.id; data.createdByAccountType = actor.accountType;
+    data.history = [{ event: 'created', newStatus: data.status, user: actor.id, accountType: actor.accountType, displayName: actor.displayName }];
+    const load = await Load.create(data);
+    return res.status(201).json({ success: true, message: 'Load created successfully', data: load });
+  } catch (err) { return next(err); }
+}
+
+function listQuery(req, now = new Date()) {
+  const q = {};
+  const text = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (text) { const r = new RegExp(escapeRegex(text), 'i'); q.$or = [{ lrNumber: r }, { from: r }, { to: r }, { vehicleNumber: r }, { ewayBillNumber: r }, { 'consignor.name': r }, { 'consignee.name': r }, { 'brokerSnapshot.name': r }, { 'brokerSnapshot.companyName': r }]; }
+  for (const field of ['from', 'to', 'vehicleNumber', 'ewayBillNumber']) if (req.query[field]) q[field] = new RegExp(`^${escapeRegex(String(req.query[field]).trim())}$`, 'i');
+  if (req.query.status) q.status = String(req.query.status);
+  if (req.query.broker && mongoose.Types.ObjectId.isValid(req.query.broker)) q['brokerSnapshot.broker'] = req.query.broker;
+  const ewayFilter = ewayExpiryFilter(req.query.ewayStatus, now);
+  if (ewayFilter) Object.assign(q, ewayFilter);
+  const fromDate = req.query.fromDate ? new Date(req.query.fromDate) : null; const toDate = req.query.toDate ? new Date(req.query.toDate) : null;
+  if (fromDate && !Number.isNaN(fromDate.getTime())) q.createdAt = { $gte: fromDate };
+  if (toDate && !Number.isNaN(toDate.getTime())) q.createdAt = { ...(q.createdAt || {}), $lte: toDate };
+  return q;
+}
+
+async function listLoads(req, res, next) { try { const page = Math.max(1, parseInt(req.query.page, 10) || 1); const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20)); const query = listQuery(req); const [results, total] = await Promise.all([Load.find(query).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(), Load.countDocuments(query)]); return res.json({ success: true, data: { results, total, page, pages: Math.ceil(total / limit) || 1, limit } }); } catch (err) { return next(err); } }
+async function getLoad(req, res, next) { try { if (!mongoose.Types.ObjectId.isValid(req.params.id)) return error(res, 400, 'Invalid load ID format'); const load = await Load.findById(req.params.id).lean(); if (!load) return error(res, 404, 'Load not found'); return res.json({ success: true, data: load }); } catch (err) { return next(err); } }
+async function updateLoad(req, res, next) { try { if (!mongoose.Types.ObjectId.isValid(req.params.id)) return error(res, 400, 'Invalid load ID format'); const prepared = await prepare(req, true); if (Object.keys(prepared.errors).length) return error(res, 400, 'Validation failed', prepared.errors); if (req.body.lrNumber && await Load.exists({ lrNumber: req.body.lrNumber.trim(), _id: { $ne: req.params.id } })) return error(res, 409, 'A load with this LR number already exists'); const current = await Load.findById(req.params.id); if (!current) return error(res, 404, 'Load not found'); const actor = identity(req); const changes = buildUpdate(req.body, prepared.resolved, actor); changes.history = [...(current.history || []), { event: 'edited', previousStatus: current.status, newStatus: changes.status || current.status, user: actor.id, accountType: actor.accountType, displayName: actor.displayName }]; const load = await Load.findByIdAndUpdate(req.params.id, changes, { new: true, runValidators: true }); return res.json({ success: true, message: 'Load updated successfully', data: load }); } catch (err) { return next(err); } }
+async function updateStatus(req, res, next) { try { if (!mongoose.Types.ObjectId.isValid(req.params.id)) return error(res, 400, 'Invalid load ID format'); const nextStatus = req.body?.status; if (!STATUSES.includes(nextStatus)) return error(res, 400, 'Invalid load status'); const current = await Load.findById(req.params.id); if (!current) return error(res, 404, 'Load not found'); const allowed = { pending_loading: 'loaded', loaded: 'in_transit', in_transit: 'completed' }; if (allowed[current.status] !== nextStatus) return error(res, 409, `Cannot change status from ${current.status} to ${nextStatus}`); const loadedAt = req.body.loadedAt ? new Date(req.body.loadedAt) : current.loadedAt; const unloadedAt = req.body.unloadedAt ? new Date(req.body.unloadedAt) : current.unloadedAt; if (nextStatus === 'loaded' && (!loadedAt || Number.isNaN(loadedAt.getTime()))) return error(res, 400, 'Loaded status requires a valid load time'); if (nextStatus === 'completed' && (!loadedAt || !unloadedAt || Number.isNaN(unloadedAt.getTime()))) return error(res, 400, 'Completed status requires valid load and unload times'); if (loadedAt && unloadedAt && unloadedAt < loadedAt) return error(res, 400, 'Unload time cannot be earlier than load time'); const actor = identity(req); const event = nextStatus === 'loaded' ? 'marked_loaded' : nextStatus === 'in_transit' ? 'marked_in_transit' : 'completed'; const update = { status: nextStatus, updatedBy: actor.id, updatedByAccountType: actor.accountType, history: [...(current.history || []), { event, previousStatus: current.status, newStatus: nextStatus, user: actor.id, accountType: actor.accountType, displayName: actor.displayName }] }; if (nextStatus === 'loaded') update.loadedAt = loadedAt; if (nextStatus === 'completed') update.unloadedAt = unloadedAt; const load = await Load.findOneAndUpdate({ _id: req.params.id, status: current.status }, update, { new: true, runValidators: true }); if (!load) return error(res, 409, 'Load status changed. Refresh and try again.'); return res.json({ success: true, message: `Load ${nextStatus === 'completed' ? 'completed' : `marked as ${nextStatus.replace('_', ' ')}`} successfully`, data: load }); } catch (err) { return next(err); } }
+async function getStats(req, res, next) { try { const now = new Date(); const [total, grouped, loadedToday, ewayExpiringSoon, ewayExpiresToday, ewayExpired] = await Promise.all([Load.countDocuments(), Load.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]), Load.countDocuments({ loadedAt: { $gte: new Date(now.getFullYear(), now.getMonth(), now.getDate()) } }), Load.countDocuments(ewayExpiryFilter('expiringSoon', now)), Load.countDocuments(ewayExpiryFilter('expiresToday', now)), Load.countDocuments(ewayExpiryFilter('expired', now))]); const counts = Object.fromEntries(grouped.map((item) => [item._id, item.count])); return res.json({ success: true, data: { total, pendingLoading: counts.pending_loading || 0, loaded: counts.loaded || 0, inTransit: counts.in_transit || 0, completed: counts.completed || 0, loadedToday, ewayExpiringSoon, ewayExpiresToday, ewayExpired } }); } catch (err) { return next(err); } }
+
+module.exports = { createLoad, listLoads, listQuery, getLoad, updateLoad, updateStatus, getStats, validateBody };

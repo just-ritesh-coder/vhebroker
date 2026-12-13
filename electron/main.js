@@ -152,6 +152,27 @@ ipcMain.handle('quote:savePdf', async (event) => {
   await fs.promises.writeFile(filePath, pdf);
   return { filePath };
 });
+ipcMain.handle('load:savePdf', async (event, { fileName, data } = {}) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (!win || !event.sender.getURL().includes('#/loads')) {
+    throw new Error('Load PDF is available only from Load Management.');
+  }
+  if (typeof data !== 'string' || data.length > 12_000_000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
+    throw new Error('Invalid Load PDF data.');
+  }
+  const pdf = Buffer.from(data, 'base64');
+  if (pdf.length < 5 || pdf.length > 8_000_000 || pdf.subarray(0, 5).toString() !== '%PDF-') {
+    throw new Error('Invalid Load PDF data.');
+  }
+  const safeName = typeof fileName === 'string' && /^[A-Za-z0-9-]{1,140}\.pdf$/i.test(fileName) ? fileName : 'Load-Details.pdf';
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    title: 'Save Load PDF', defaultPath: safeName,
+    filters: [{ name: 'PDF Documents', extensions: ['pdf'] }],
+  });
+  if (canceled || !filePath) return { canceled: true };
+  await fs.promises.writeFile(filePath, pdf);
+  return { filePath };
+});
 
 // ── App Lifecycle ─────────────────────────────────────────────────────────────
 app.whenReady().then(() => {
