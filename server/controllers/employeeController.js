@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
-const { Employee } = require('../models');
+const { Admin, Employee } = require('../models');
 
 const USERNAME_RE = /^[a-z0-9._-]{3,64}$/;
 const EMAIL_RE = /^\S+@\S+\.\S+$/;
@@ -51,6 +51,8 @@ function validId(res, id) {
 }
 
 async function ensureUnique(value, id = null) {
+  const adminCollision = await Admin.findOne({ username: value.username }).select('_id username');
+  if (adminCollision) return adminCollision;
   const conditions = [{ username: value.username }];
   if (value.email) conditions.push({ email: value.email });
   const query = { $or: conditions };

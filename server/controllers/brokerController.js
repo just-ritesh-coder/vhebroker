@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { Broker, Vehicle } = require('../models');
+const { Broker, Vehicle, Load } = require('../models');
 const { validateBrokerInput } = require('../validators/brokerValidator');
 const {
   computeBrokersVehicleSummary,
@@ -10,6 +10,26 @@ const {
  * Escapes special characters for safe regular expression queries
  */
 const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function preserveRouteCapabilities(routes, existingRoutes = []) {
+  return routes.flatMap((route) => {
+    if (route.vehicleType !== undefined || route.capacity !== undefined || route.capacityUnit !== undefined) return [route];
+    const matching = existingRoutes.filter((existing) =>
+      existing.from?.trim().toLowerCase() === route.from.toLowerCase() &&
+      existing.to?.trim().toLowerCase() === route.to.toLowerCase() &&
+      (existing.vehicleType !== undefined || existing.capacity !== undefined || existing.capacityUnit !== undefined)
+    );
+    if (!matching.length) return [route];
+    // Older clients only send From/To. Keep every existing route capability
+    // for that corridor instead of erasing it during a legacy Broker edit.
+    return matching.map((existing) => ({
+      ...route,
+      ...(existing.vehicleType !== undefined ? { vehicleType: existing.vehicleType } : {}),
+      ...(existing.capacity !== undefined ? { capacity: existing.capacity } : {}),
+      ...(existing.capacityUnit !== undefined ? { capacityUnit: existing.capacityUnit } : {}),
+    }));
+  });
+}
 
 /**
  * GET /api/v1/brokers
@@ -438,6 +458,10 @@ const updateBroker = async (req, res, next) => {
 
     const { sanitized } = validation;
 
+    if (sanitized.routes !== undefined) {
+      sanitized.routes = preserveRouteCapabilities(sanitized.routes, broker.routes || []);
+    }
+
     // Check mobile conflict with other brokers
     if (sanitized.mobile && sanitized.mobile !== broker.mobile) {
       const otherMobile = await Broker.findOne({
@@ -747,6 +771,51 @@ const restoreBroker = async (req, res, next) => {
   }
 };
 
+/**
+ * DELETE /api/v1/brokers/:id/permanent
+ * Permanently remove an unused Broker only. Historical records are never
+ * cascaded or rewritten; linked records require the existing archive workflow.
+ */
+const permanentlyDeleteBroker = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, error: { message: 'Invalid broker ID format', statusCode: 400 } });
+    }
+
+    const broker = await Broker.findById(id);
+    if (!broker) return res.status(404).json({ success: false, error: { message: 'Broker not found', statusCode: 404 } });
+
+    // Count a Load once even if both its live and snapshot Broker references exist.
+    const [vehicles, loads] = await Promise.all([
+      Vehicle.countDocuments({ broker: broker._id }),
+      Load.countDocuments({ $or: [{ broker: broker._id }, { 'brokerSnapshot.broker': broker._id }] }),
+    ]);
+    const dependencies = [
+      ...(loads ? [{ type: 'Loads / LRs', count: loads }] : []),
+      ...(vehicles ? [{ type: 'Vehicle capability records', count: vehicles }] : []),
+    ];
+    if (dependencies.length) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          message: 'Cannot permanently delete this Broker because linked business records exist. Archive it instead.',
+          statusCode: 409,
+          details: { dependencies },
+        },
+      });
+    }
+
+    // The final delete is atomic for the Broker document. Dependency checks are
+    // server-side and run immediately before it; no related records are changed.
+    const deleted = await Broker.findOneAndDelete({ _id: broker._id });
+    if (!deleted) return res.status(404).json({ success: false, error: { message: 'Broker not found', statusCode: 404 } });
+    return res.status(200).json({ success: true, message: 'Broker permanently deleted' });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   getBrokers,
   getBrokerStats,
@@ -757,5 +826,6 @@ module.exports = {
   updateBrokerStatus,
   archiveBroker,
   restoreBroker,
+  permanentlyDeleteBroker,
 };
 

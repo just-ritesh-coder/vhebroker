@@ -2,6 +2,7 @@ import { CapacitorHttp } from '@capacitor/core';
 import { isAndroid } from './platform.mjs';
 import { session, tokenExpiry } from './session.mjs';
 import { getOnline } from './network.mjs';
+import { shouldInvalidateSession } from '../utils/authResponse.mjs';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? 'http://localhost:5000/api/v1' : '');
 const ANDROID_API = new URL('https://vhebroker.onrender.com/api/v1');
@@ -102,7 +103,7 @@ export async function request(endpoint, options = {}) {
   }
   const { status, data } = response;
   if (status < 200 || status >= 300) {
-    if (status === 401 && (!isAndroid || token)) await invalidate(token);
+    if (shouldInvalidateSession(status, data) && (!isAndroid || token)) await invalidate(token);
 
     const unavailable = isAndroid && status >= 500;
     const error = new Error(unavailable
@@ -135,6 +136,13 @@ export const api = {
 
   async getMe() {
     return await request('/auth/me');
+  },
+
+  async updateAdminCredentials(credentials) {
+    return await request('/auth/admin-credentials', {
+      method: 'PATCH',
+      body: JSON.stringify(credentials),
+    });
   },
 
   async logout() {

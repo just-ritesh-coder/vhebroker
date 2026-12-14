@@ -9,6 +9,7 @@ const {
   updateBrokerStatus,
   archiveBroker,
   restoreBroker,
+  permanentlyDeleteBroker,
 } = require('../controllers/brokerController');
 const { getBrokerVehicles } = require('../controllers/vehicleController');
 const { authenticateAny, requireAdmin } = require('../middleware/auth');
@@ -29,6 +30,7 @@ router.post('/', createBroker);
 // Single broker operations
 router.get('/:id', getBrokerById);
 router.get('/:id/vehicles', getBrokerVehicles);
+router.delete('/:id/permanent', requireAdmin, permanentlyDeleteBroker);
 router.put('/:id', requireAdmin, updateBroker);
 router.patch('/:id/status', requireAdmin, updateBrokerStatus);
 router.delete('/:id', requireAdmin, archiveBroker);

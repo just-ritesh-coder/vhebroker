@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getWhatsAppEnquiryUrl, validateRouteEnquiry } from './routeEnquiry.mjs';
+import { buildRouteEnquirySearchParams, getWhatsAppEnquiryUrl, validateRouteEnquiry } from './routeEnquiry.mjs';
 
 const enquiry = { from_city: 'Bhiwandi', to_city: 'Chennai', required_quantity: '', weight: '' };
 
@@ -16,6 +16,22 @@ test('rejects blank cities, nonpositive capacity and fractional or nonpositive q
   assert.deepEqual(Object.keys(errors), ['from_city', 'to_city', 'required_quantity', 'weight']);
   assert.ok(validateRouteEnquiry({ ...enquiry, required_quantity: '-1' }).required_quantity);
   assert.deepEqual(validateRouteEnquiry({ ...enquiry, weight: '0.5' }), {});
+});
+
+test('keeps quantity optional and validates an Other vehicle name and capacity unit', () => {
+  assert.deepEqual(validateRouteEnquiry({ ...enquiry, required_quantity: '', vehicle_type: 'Container', weight: '', weight_unit: 'MT' }), {});
+  assert.ok(validateRouteEnquiry({ ...enquiry, vehicle_type: 'Other', custom_vehicle_type: '' }).custom_vehicle_type);
+  assert.deepEqual(validateRouteEnquiry({ ...enquiry, vehicle_type: 'Other', custom_vehicle_type: 'Refrigerated Truck', weight: '18', weight_unit: 'KG' }), {});
+  assert.ok(validateRouteEnquiry({ ...enquiry, weight: '18', weight_unit: 'LB' }).weight_unit);
+});
+
+test('route search sends vehicle and capacity criteria but never truck quantity as availability', () => {
+  const params = buildRouteEnquirySearchParams('Bhiwandi', 'Chennai', {
+    vehicleType: 'Container', minCapacity: '18', capacityUnit: 'MT', requiredQuantity: '2',
+  });
+  assert.deepEqual([...params.entries()], [
+    ['from', 'Bhiwandi'], ['to', 'Chennai'], ['vehicleType', 'Container'], ['minCapacity', '18'], ['capacityUnit', 'MT'],
+  ]);
 });
 
 test('WhatsApp requires a remark and a valid saved mobile', () => {

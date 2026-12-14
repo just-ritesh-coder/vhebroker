@@ -19,6 +19,7 @@ const quoteRoutes = require('./routes/quoteRoutes');
 const loadRoutes = require('./routes/loadRoutes');
 const partyRoutes = require('./routes/partyRoutes');
 const employeeRoutes = require('./routes/employeeRoutes');
+const adminRoutes = require('./routes/adminRoutes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 // ── Startup Security Validation ──
@@ -146,6 +147,7 @@ app.use('/api/v1/vhe-q', quoteRoutes);
 app.use('/api/v1/parties', partyRoutes);
 app.use('/api/v1/loads', loadRoutes);
 app.use('/api/v1/employees', employeeRoutes);
+app.use('/api/v1/admins', adminRoutes);
 
 // ── 404 & Centralized Error Handlers ──
 app.use(notFoundHandler);

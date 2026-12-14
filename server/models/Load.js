@@ -22,6 +22,14 @@ const LoadHistorySchema = new mongoose.Schema({
   displayName: { type: String, trim: true, default: '' },
 }, { _id: true });
 
+const LoadRemarkSchema = new mongoose.Schema({
+  text: { type: String, required: true, trim: true, maxlength: 1500 },
+  createdAt: { type: Date, required: true, default: Date.now },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, required: true },
+  displayName: { type: String, trim: true, default: '' },
+  accountType: { type: String, enum: ['admin', 'employee'], required: true },
+}, { _id: true });
+
 const LoadSchema = new mongoose.Schema({
   lrNumber: { type: String, required: true, trim: true },
   from: { type: String, required: true, trim: true },
@@ -47,6 +55,7 @@ const LoadSchema = new mongoose.Schema({
   updatedBy: { type: mongoose.Schema.Types.ObjectId, required: true },
   updatedByAccountType: { type: String, enum: ['admin', 'employee'], required: true },
   history: { type: [LoadHistorySchema], default: [] },
+  remarks: { type: [LoadRemarkSchema], default: [] },
 }, { timestamps: true });
 
 LoadSchema.index({ lrNumber: 1 });

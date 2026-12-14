@@ -126,3 +126,66 @@ test('deduplicates a broker with multiple matching routes and capabilities', asy
   assert.equal(response.body.data.totalMatched, 1);
   assert.equal(response.body.data.results[0].matchingCapabilities.length, 2);
 });
+
+test('route-wise capability filters reject a mismatched vehicle while preserving From/To matching', async (t) => {
+  const broker = {
+    _id: 'route-capability-only', companyName: 'Route Capability Broker',
+    status: 'active', isArchived: false,
+    routes: [{ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', capacity: '15-20', capacityUnit: 'MT' }],
+  };
+  t.mock.method(Broker, 'find', () => ({
+    select() { return this; }, sort() { return this; }, async lean() { return [broker]; },
+  }));
+  const response = await enquire({ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Trailer', minCapacity: '50' });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.data.totalMatched, 0);
+});
+
+test('route-wise capacity returns the matched route capability and a strong match status', async (t) => {
+  const broker = {
+    _id: 'capacity-match', companyName: 'Capacity Match', name: 'Dispatch', mobile: '9123456789',
+    status: 'active', isArchived: false,
+    routes: [{ from: 'Bhiwandi, Maharashtra', to: 'Chennai, Tamil Nadu', vehicleType: 'Container', capacity: '15-20', capacityUnit: 'MT' }],
+    vehicleCapabilities: [{ vehicleType: 'Trailer', capacityTons: 40 }],
+  };
+  t.mock.method(Broker, 'find', () => ({ select() { return this; }, sort() { return this; }, async lean() { return [broker]; } }));
+  const response = await enquire({ from: ' BHIWANDI ', to: 'chennai', vehicleType: 'container', minCapacity: '18', capacityUnit: 'MT' });
+  assert.equal(response.body.data.totalMatched, 1);
+  assert.equal(response.body.data.results[0].matchQuality, 'strong');
+  assert.deepEqual(response.body.data.results[0].matchedRoute, { from: 'Bhiwandi, Maharashtra', to: 'Chennai, Tamil Nadu' });
+  assert.deepEqual(response.body.data.results[0].matchingCapabilities.map(({ vehicleType, capacity, capacityUnit, capacityStatus, source }) => ({ vehicleType, capacity, capacityUnit, capacityStatus, source })), [
+    { vehicleType: 'Container', capacity: '15-20', capacityUnit: 'MT', capacityStatus: 'compatible', source: 'route' },
+  ]);
+});
+
+test('city plus state matches the same city, but different explicit states do not match', async (t) => {
+  const records = [
+    { _id: 'same-state', status: 'active', isArchived: false, routes: [{ from: 'Bhiwandi', to: 'Chennai, Tamil Nadu' }] },
+    { _id: 'wrong-state', status: 'active', isArchived: false, routes: [{ from: 'Bhiwandi, Gujarat', to: 'Chennai, Tamil Nadu' }] },
+  ];
+  t.mock.method(Broker, 'find', (query) => ({
+    select() { return this; }, sort() { return this; },
+    async lean() { return records.filter((broker) => broker.routes.some((route) => query.routes.$elemMatch.from.test(route.from) && query.routes.$elemMatch.to.test(route.to))); },
+  }));
+  const response = await enquire({ from: 'Bhiwandi, Maharashtra', to: 'Chennai, Tamil Nadu' });
+  assert.deepEqual(response.body.data.results.map(({ id }) => id), ['same-state']);
+});
+
+test('ambiguous free-text capacity remains visible with Verify status', async (t) => {
+  const broker = {
+    _id: 'verify-capacity', status: 'active', isArchived: false,
+    routes: [{ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', capacity: '10 to 15 approx', capacityUnit: 'MT' }],
+  };
+  t.mock.method(Broker, 'find', () => ({ select() { return this; }, sort() { return this; }, async lean() { return [broker]; } }));
+  const response = await enquire({ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', minCapacity: '18', capacityUnit: 'MT' });
+  assert.equal(response.body.data.totalMatched, 1);
+  assert.equal(response.body.data.results[0].capacityMatchStatus, 'verify');
+  assert.equal(response.body.data.results[0].matchQuality, 'verify');
+});
+
+test('duplicate query documents with the same Broker ID still produce one result', async (t) => {
+  const broker = { _id: 'same-id', companyName: 'Same Broker', status: 'active', isArchived: false, routes: [{ from: 'Bhiwandi', to: 'Chennai' }] };
+  t.mock.method(Broker, 'find', () => ({ select() { return this; }, sort() { return this; }, async lean() { return [broker, { ...broker }]; } }));
+  const response = await enquire({ from: 'Bhiwandi', to: 'Chennai' });
+  assert.equal(response.body.data.totalMatched, 1);
+});

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { MapPin, X } from 'lucide-react';
 import { INDIAN_LOCATIONS } from '../data/sampleData';
+import { scheduleLocationSearch, searchIndianLocations } from '../utils/locationSearch.mjs';
 
 /**
  * CityAutocomplete
@@ -17,9 +18,12 @@ export default function CityAutocomplete({
   error = '',
   className = '',
   extraPlaces = [],
+  minChars = 0,
+  debounceMs = 0,
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(-1);
+  const [searchValue, setSearchValue] = useState(value || '');
   const wrapperRef = useRef(null);
   const inputRef = useRef(null);
 
@@ -40,30 +44,22 @@ export default function CityAutocomplete({
     return list;
   }, [extraPlaces]);
 
-  // Filter suggestions by typed input
+  useEffect(() => {
+    if (debounceMs <= 0) {
+      setSearchValue(value || '');
+      return undefined;
+    }
+    return scheduleLocationSearch(value, debounceMs, setSearchValue);
+  }, [value, debounceMs]);
+
   const suggestions = useMemo(() => {
-    const q = (value || '').trim().toLowerCase();
-    if (!q) {
-      // Popular major transport hubs when input is empty
+    const q = (searchValue || '').trim();
+    if (!q && minChars === 0) {
+      // Existing callers may show popular hubs before typing.
       return allLocations.slice(0, 8);
     }
-    const matched = [];
-    for (const loc of allLocations) {
-      const cityLower = loc.city.toLowerCase();
-      const stateLower = (loc.state || '').toLowerCase();
-      if (cityLower.startsWith(q)) {
-        matched.push({ ...loc, score: 3 });
-      } else if (cityLower.includes(q)) {
-        matched.push({ ...loc, score: 2 });
-      } else if (stateLower.includes(q)) {
-        matched.push({ ...loc, score: 1 });
-      }
-      if (matched.length >= 15) break;
-    }
-    // Sort highest relevance first
-    matched.sort((a, b) => b.score - a.score);
-    return matched.slice(0, 8);
-  }, [value, allLocations]);
+    return searchIndianLocations(allLocations, q, minChars, 8);
+  }, [searchValue, allLocations, minChars]);
 
   // Close popup on outside click
   useEffect(() => {
@@ -77,6 +73,7 @@ export default function CityAutocomplete({
   }, []);
 
   function handleSelect(city) {
+    setSearchValue(city);
     if (onChange) {
       // Support both direct string and synthetic event shape
       onChange(city);
@@ -128,6 +125,10 @@ export default function CityAutocomplete({
           value={value || ''}
           placeholder={placeholder}
           autoComplete="off"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={isOpen && suggestions.length > 0}
+          aria-controls={`${id}-suggestions`}
           onFocus={() => setIsOpen(true)}
           onChange={(e) => {
             if (onChange) onChange(e.target.value);
@@ -157,17 +158,20 @@ export default function CityAutocomplete({
       {error && <p className="mt-1 text-xs text-red-500">{error}</p>}
 
       {/* Floating Auto-suggestions Dropdown */}
-      {isOpen && suggestions.length > 0 && (
-        <div className="city-options absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-50 text-xs">
-          <div className="px-3 py-1.5 bg-slate-50 text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+      {isOpen && (suggestions.length > 0 || (value.trim() && value.trim().length >= minChars)) && (
+        <div id={`${id}-suggestions`} role="listbox" className="city-options absolute z-50 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-lg shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-50 text-xs">
+          {suggestions.length > 0 && <div className="px-3 py-1.5 bg-slate-50 text-[10px] uppercase font-bold text-slate-400 tracking-wider">
             {value.trim() ? 'Matching Indian Locations' : 'Major Transport Hubs'}
-          </div>
+          </div>}
+          {suggestions.length === 0 && <p className="px-3 py-2 text-slate-500">No saved location matches. Keep typing your custom place.</p>}
           {suggestions.map((loc, idx) => {
             const isHighlighted = idx === highlightIndex;
             return (
               <button
                 key={`${loc.city}-${loc.state}-${idx}`}
                 type="button"
+                role="option"
+                aria-selected={isHighlighted}
                 onMouseDown={(e) => {
                   e.preventDefault();
                 }}

@@ -117,6 +117,10 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  const updateAdminProfile = useCallback((updates) => {
+    setUser(current => current?.accountType === 'admin' ? { ...current, ...updates } : current);
+  }, []);
+
   const value = {
     user,
     admin: user?.accountType === 'admin' ? user : null,
@@ -126,6 +130,7 @@ export function AuthProvider({ children }) {
     sessionNotice,
     login,
     logout,
+    updateAdminProfile,
     isAuthenticated: Boolean(user),
     accountType: user?.accountType || null,
   };

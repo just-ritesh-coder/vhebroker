@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CalendarClock, ChevronLeft, ChevronRight, Download, Edit3, Eye, Loader2, MessageCircle, Package, Printer, RefreshCw } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import Modal from '../components/Modal';
@@ -11,16 +11,17 @@ import { loadService } from '../services/loadService';
 import { openWhatsApp } from '../services/platform.mjs';
 import { downloadLoadPdf } from '../services/loadPdfService.mjs';
 import { buildLoadWhatsAppShare } from '../utils/loadWhatsApp.mjs';
+import { canMarkLoadDelivered, indiaDateTimeDefaults, loadRegisterStatus, loadStatusPresentation } from '../utils/loadWorkflow.mjs';
+import { MAX_LOAD_REMARK_LENGTH, newestFirstRemarks, validateLoadRemark } from '../utils/loadRemarks.mjs';
 import { formatIndiaDate, getEwayBillState } from '../utils/ewayBill.mjs';
 import LoadEntryForm from '../components/LoadEntryForm';
 
-const LABELS = { pending_loading: 'Pending Loading', loaded: 'Loaded', in_transit: 'In Transit', completed: 'Completed' };
 const indiaDateTime = (value) => formatIndiaDate(value, { dateStyle: 'medium', timeStyle: 'short' });
 const stamp = (date, time) => `${date}T${time}:00+05:30`;
 
 function LoadStatusBadge({ status }) {
-  const tones = { pending_loading: 'bg-amber-50 text-amber-700', loaded: 'bg-blue-50 text-blue-700', in_transit: 'bg-indigo-50 text-indigo-700', completed: 'bg-emerald-50 text-emerald-700' };
-  return <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-medium ${tones[status] || 'bg-slate-100 text-slate-600'}`}>{LABELS[status] || status || 'Unknown'}</span>;
+  const presentation = loadStatusPresentation(status);
+  return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${presentation.badgeClass}`}>{presentation.label}</span>;
 }
 
 function EwayBadge({ load }) {
@@ -32,30 +33,56 @@ function EwayBadge({ load }) {
 
 function TransitionDialog({ load, onClose, onComplete, toast }) {
   const next = load.status === 'pending_loading' ? 'loaded' : load.status === 'loaded' ? 'in_transit' : 'completed';
-  const needsTime = next !== 'in_transit'; const now = new Date();
-  const [date, setDate] = useState(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(now));
-  const [time, setTime] = useState(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false }).format(now));
+  const needsTime = next !== 'in_transit'; const isDelivery = next === 'completed';
+  const defaults = indiaDateTimeDefaults();
+  const [date, setDate] = useState(defaults.date);
+  const [time, setTime] = useState(defaults.time);
   const [saving, setSaving] = useState(false);
+  const submitLock = useRef(false);
   async function submit(event) {
-    event.preventDefault(); if (saving || (needsTime && (!date || !time))) return; setSaving(true);
+    event.preventDefault(); if (submitLock.current || (needsTime && (!date || !time))) return; submitLock.current = true; setSaving(true);
     try {
       const value = needsTime ? stamp(date, time) : undefined;
-      const data = next === 'loaded' ? { loadedAt: value } : next === 'completed' ? { unloadedAt: value } : {};
-      const response = await loadService.setStatus(load._id || load.id, next, data);
-      toast(next === 'completed' ? 'Load completed successfully.' : next === 'in_transit' ? 'Load is now in transit.' : 'Load marked as loaded.', 'success'); onComplete(response);
+      const response = isDelivery
+        ? await loadService.markDelivered(load._id || load.id, date, time)
+        : await loadService.setStatus(load._id || load.id, next, next === 'loaded' ? { loadedAt: value } : {});
+      toast(isDelivery ? 'Load marked as delivered.' : next === 'in_transit' ? 'Load is now in transit.' : 'Load marked as loaded.', 'success'); onComplete(response);
     } catch (error) {
-      toast(error.status === 409 ? 'This load was updated by another user. Latest details have been refreshed.' : (error.message || 'Unable to update load.'), 'error');
+      toast(error.status === 409 ? 'This load was already delivered or changed by another user. Latest details have been refreshed.' : (error.message || 'Unable to update load.'), 'error');
       if (error.status === 409) onComplete();
-    } finally { setSaving(false); }
+    } finally { submitLock.current = false; setSaving(false); }
   }
-  return <Modal isOpen title={next === 'loaded' ? 'Mark Loaded' : next === 'in_transit' ? 'Mark In Transit' : 'Mark Unloaded'} onClose={saving ? () => {} : onClose} size="sm"><form onSubmit={submit} className="p-5 space-y-4">{needsTime ? <div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><FormInput id="transition-date" label={next === 'loaded' ? 'Actual Load Date' : 'Actual Unload Date'} type="date" value={date} onChange={(event) => setDate(event.target.value)} /><FormInput id="transition-time" label={next === 'loaded' ? 'Actual Load Time' : 'Actual Unload Time'} type="time" value={time} onChange={(event) => setTime(event.target.value)} /></div> : <p className="text-sm text-slate-600">Confirm that this load has entered transit.</p>}<div className="flex justify-end gap-2"><SecondaryButton type="button" onClick={onClose} disabled={saving}>Cancel</SecondaryButton><PrimaryButton type="submit" disabled={saving}>{saving ? 'Saving…' : 'Confirm'}</PrimaryButton></div></form></Modal>;
+  return <Modal isOpen title={isDelivery ? 'Mark as Delivered' : next === 'loaded' ? 'Mark Loaded' : 'Mark In Transit'} onClose={saving ? () => {} : onClose} size="sm"><form onSubmit={submit} className="p-5 space-y-4">{needsTime ? <div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><FormInput id="transition-date" label={isDelivery ? 'Delivery Date' : 'Actual Load Date'} type="date" value={date} onChange={(event) => setDate(event.target.value)} required /><FormInput id="transition-time" label={isDelivery ? 'Delivery Time' : 'Actual Load Time'} type="time" value={time} onChange={(event) => setTime(event.target.value)} required /></div> : <p className="text-sm text-slate-600">Confirm that this load has entered transit.</p>}<div className="flex flex-wrap justify-end gap-2"><SecondaryButton type="button" onClick={onClose} disabled={saving}>Cancel</SecondaryButton><PrimaryButton type="submit" disabled={saving}>{saving ? 'Saving…' : isDelivery ? 'Mark as Delivered' : 'Confirm'}</PrimaryButton></div></form></Modal>;
 }
 
-function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onShare, downloading }) {
+function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onShare, onRemarkAdded, toast, downloading }) {
+  const [remarkText, setRemarkText] = useState('');
+  const [savingRemark, setSavingRemark] = useState(false);
+  const remarkSubmitLock = useRef(false);
   const broker = load.brokerSnapshot || {};
-  const transitionAction = load.status === 'pending_loading' ? 'Mark Loaded' : load.status === 'loaded' ? 'Mark In Transit' : load.status === 'in_transit' ? 'Mark Unloaded' : null;
+  const transitionAction = load.status === 'pending_loading' ? 'Mark Loaded' : load.status === 'loaded' ? 'Mark In Transit' : canMarkLoadDelivered(load) ? 'Mark as Delivered' : null;
   const ewayState = getEwayBillState(load.ewayBillNumber, load.ewayBillExpiresAt);
   const detail = (label, value) => <div className="min-w-0"><b className="text-slate-500">{label}</b><p className="break-words">{value || '—'}</p></div>;
+  const remarkError = validateLoadRemark(remarkText);
+  const displayedRemarks = newestFirstRemarks(load.remarks);
+
+  async function submitRemark(event) {
+    event.preventDefault();
+    if (remarkSubmitLock.current || remarkError) return;
+    remarkSubmitLock.current = true;
+    setSavingRemark(true);
+    try {
+      const updatedLoad = await loadService.addRemark(load._id || load.id, remarkText);
+      onRemarkAdded(updatedLoad);
+      setRemarkText('');
+      toast('Load update added successfully.', 'success');
+    } catch (error) {
+      toast(error.message || 'Unable to add the Load update. Please try again.', 'error');
+    } finally {
+      remarkSubmitLock.current = false;
+      setSavingRemark(false);
+    }
+  }
   return <div className="p-5 space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><p className="text-xs text-slate-500">Route</p><p className="font-semibold break-words">{load.from || '—'} → {load.to || '—'}</p><p className="text-sm text-slate-600">LR: <strong>{load.lrNumber || '—'}</strong></p></div>
@@ -75,9 +102,43 @@ function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onSh
       {detail('Broker Name', broker.name || broker.companyName)}{detail('Broker Company', broker.companyName)}{detail('Broker Contact', broker.mobile)}
       {detail('E-Way Bill Number', load.ewayBillNumber || 'Not Added')}
       <div><b className="text-slate-500">E-Way Validity</b><p className="mt-1"><EwayBadge load={load} />{load.ewayBillExpiresAt && <span className="ml-2 text-slate-500">{formatIndiaDate(load.ewayBillExpiresAt)}</span>}</p></div>
-      {detail('Loaded At', indiaDateTime(load.loadedAt))}{detail('Unloaded At', indiaDateTime(load.unloadedAt))}
+      {detail('Loaded At', indiaDateTime(load.loadedAt))}{detail(load.status === 'completed' ? 'Delivered At' : 'Unloaded At', indiaDateTime(load.unloadedAt))}
     </div>
     <section><h3 className="font-semibold border-b pb-2">Activity / History</h3>{load.history?.length ? <div className="mt-2 space-y-2">{load.history.map((item) => <p key={item._id || item.at} className="text-xs text-slate-600">{String(item.event || 'Activity').replaceAll('_', ' ')} by {item.displayName || item.accountType || 'System'} · {indiaDateTime(item.at)}</p>)}</div> : <p className="text-xs text-slate-500 mt-2">No activity history available.</p>}</section>
+    <section aria-labelledby="load-remarks-heading" className="min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+      <div className="mb-3 border-b border-slate-200 pb-3">
+        <h3 id="load-remarks-heading" className="font-semibold text-slate-800">Load Updates / Remarks</h3>
+        <p className="mt-1 text-xs text-slate-500">Operational notes are saved with the Load record.</p>
+      </div>
+      <form onSubmit={submitRemark} className="space-y-2">
+        <label htmlFor="load-remark-text" className="block text-sm font-medium text-slate-700">Add an update</label>
+        <textarea
+          id="load-remark-text"
+          value={remarkText}
+          onChange={(event) => setRemarkText(event.target.value)}
+          maxLength={MAX_LOAD_REMARK_LENGTH}
+          rows={3}
+          placeholder="Add location, unloading, party or other operational update..."
+          aria-describedby="load-remark-count"
+          className="w-full min-w-0 max-w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-navy-500 focus:outline-none focus:ring-2 focus:ring-navy-200"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span id="load-remark-count" className="text-xs text-slate-500">{remarkText.length}/{MAX_LOAD_REMARK_LENGTH}</span>
+          <PrimaryButton type="submit" disabled={savingRemark || Boolean(remarkError)} className="min-h-11">{savingRemark ? 'Adding…' : 'Add Update'}</PrimaryButton>
+        </div>
+        {remarkText.length > 0 && remarkError && <p role="alert" className="text-xs text-rose-600">{remarkError}</p>}
+      </form>
+      <div className="mt-4 space-y-3" aria-live="polite">
+        {displayedRemarks.length === 0 ? <p className="rounded-lg border border-dashed border-slate-300 bg-white px-3 py-4 text-sm text-slate-500">No load updates added yet.</p> : displayedRemarks.map((remark) => {
+          const role = remark.accountType === 'admin' ? 'Admin' : remark.accountType === 'employee' ? 'Employee' : '';
+          const actor = remark.displayName || (role || 'Team member');
+          return <article key={remark._id || `${remark.createdAt}-${remark.text}`} className="min-w-0 rounded-lg border border-slate-200 bg-white p-3">
+            <p className="whitespace-pre-wrap break-words text-sm text-slate-800">{remark.text}</p>
+            <p className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-xs text-slate-500"><span className="break-words font-medium text-slate-700">{actor}</span>{role && <span>· {role}</span>}<span>· {indiaDateTime(remark.createdAt)}</span></p>
+          </article>;
+        })}
+      </div>
+    </section>
     <LoadPrintSheet load={load} />
   </div>;
 }
@@ -94,6 +155,7 @@ export default function LoadManagementWorkflow() {
   const toast = useContext(ToastContext); const { accountType } = useAuth(); const isAdmin = accountType === 'admin';
   const [loads, setLoads] = useState([]); const [selected, setSelected] = useState(null); const [transition, setTransition] = useState(null);
   const [entry, setEntry] = useState(false); const [editLoad, setEditLoad] = useState(null); const [share, setShare] = useState(null);
+  const [registerView, setRegisterView] = useState('active');
   const [search, setSearch] = useState(''); const [ewayFilter, setEwayFilter] = useState(''); const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0); const [pages, setPages] = useState(1); const [stats, setStats] = useState({});
   const [loading, setLoading] = useState(true); const [downloading, setDownloading] = useState(false); const [error, setError] = useState(''); const [refresh, setRefresh] = useState(0);
@@ -106,12 +168,12 @@ export default function LoadManagementWorkflow() {
 
   useEffect(() => {
     let live = true; setLoading(true); setError('');
-    loadService.list({ page, limit: 25, q: search || undefined, ewayStatus: ewayFilter || undefined })
+    loadService.list({ page, limit: 25, q: search || undefined, status: loadRegisterStatus(registerView), ewayStatus: registerView === 'active' ? ewayFilter || undefined : undefined })
       .then((data) => { if (live) { setLoads(data.results || []); setTotal(data.total || 0); setPages(data.pages || 1); } })
       .catch((err) => live && setError(err.message || 'Unable to load records'))
       .finally(() => live && setLoading(false));
     return () => { live = false; };
-  }, [search, ewayFilter, page, refresh]);
+  }, [search, ewayFilter, page, refresh, registerView]);
 
   async function refreshDetails() {
     if (selected) {
@@ -136,29 +198,51 @@ export default function LoadManagementWorkflow() {
   }
 
   function toggleEwayFilter(value) { setPage(1); setEwayFilter((current) => current === value ? '' : value); }
+  function switchRegisterView(view) { setRegisterView(view); setPage(1); setEwayFilter(''); }
+  function openLoad(load) { loadService.getById(load._id || load.id).then(setSelected).catch((err) => toast(err.message || 'Unable to open Load.', 'error')); }
+
+  const deliveredView = registerView === 'delivered';
+  const columns = deliveredView
+    ? ['LR No.', 'Route', 'Consignor', 'Consignee', 'Vehicle No.', 'Driver / Contact', 'Broker', 'Load Date / Time', 'Delivery Date / Time', 'Action']
+    : ['LR', 'Route', 'Vehicle', 'Status', 'E-Way Bill', 'Loaded', 'Action'];
 
   return <div className="max-w-[1400px] mx-auto">
     <PageHeader title="LR / Load Management" subtitle="Operational consignment workflow" actions={<PrimaryButton onClick={() => setEntry(true)}><Package className="w-4 h-4" /> New Load Entry</PrimaryButton>} />
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+    {!deliveredView && <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
       <AttentionCard title="E-Way Expiring Soon · 48h" value={stats.ewayExpiringSoon} icon={CalendarClock} tone="amber" active={ewayFilter === 'expiringSoon'} onClick={() => toggleEwayFilter('expiringSoon')} />
       <AttentionCard title="E-Way Expires Today" value={stats.ewayExpiresToday} icon={AlertTriangle} tone="amber" active={ewayFilter === 'expiresToday'} onClick={() => toggleEwayFilter('expiresToday')} />
       <AttentionCard title="Expired E-Way Bills" value={stats.ewayExpired} icon={AlertTriangle} tone="rose" active={ewayFilter === 'expired'} onClick={() => toggleEwayFilter('expired')} />
+    </div>}
+    <div role="tablist" aria-label="Load register views" className="card mb-4 flex gap-2 p-2">
+      <button type="button" role="tab" aria-selected={!deliveredView} onClick={() => switchRegisterView('active')} className={`min-h-11 flex-1 rounded-lg px-3 py-2 text-sm font-medium ${!deliveredView ? 'bg-navy-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>Active Loads</button>
+      <button type="button" role="tab" aria-selected={deliveredView} onClick={() => switchRegisterView('delivered')} className={`min-h-11 flex-1 rounded-lg px-3 py-2 text-sm font-medium ${deliveredView ? 'bg-navy-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>Delivered Register</button>
     </div>
-    <div className="card p-4 mb-5"><FormInput id="load-search-workflow" label="Search LR, route, vehicle or broker" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} />{ewayFilter && <button type="button" className="mt-3 text-sm text-navy-700 underline" onClick={() => toggleEwayFilter(ewayFilter)}>Clear E-Way filter</button>}</div>
+    <div className="card p-4 mb-5"><FormInput id="load-search-workflow" label={deliveredView ? 'Search delivered LR, route, vehicle, party or broker' : 'Search LR, route, vehicle or broker'} value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} />{ewayFilter && !deliveredView && <button type="button" className="mt-3 text-sm text-navy-700 underline" onClick={() => toggleEwayFilter(ewayFilter)}>Clear E-Way filter</button>}</div>
     <div className="card overflow-hidden">
-      <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3"><h2 className="text-sm font-semibold text-slate-700">Load Register</h2><span className="text-xs text-slate-500">{total} record{total === 1 ? '' : 's'}</span></div>
-      {loading ? <div role="status" className="p-10 text-center"><Loader2 className="animate-spin mx-auto" /></div> : error ? <div className="p-8 text-center text-rose-600">{error}<br /><SecondaryButton onClick={() => setRefresh((value) => value + 1)}><RefreshCw className="w-4 h-4" /> Retry</SecondaryButton></div> : loads.length === 0 ? <div className="p-10 text-center text-sm text-slate-500">No loads match this search or filter.</div> : <div className="overflow-x-auto"><table className="mobile-table w-full" aria-label="Load Register"><thead><tr>{['LR', 'Route', 'Vehicle', 'Status', 'E-Way Bill', 'Loaded', 'Action'].map((label) => <th className="table-header whitespace-nowrap" key={label}>{label}</th>)}</tr></thead><tbody>{loads.map((load) => <tr key={load._id || load.id}>
-        <td data-label="LR" className="table-cell table-card-title font-semibold break-words">{load.lrNumber || '—'}</td>
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-3"><h2 className="text-sm font-semibold text-slate-700">{deliveredView ? 'Delivered Register' : 'Active Loads'}</h2><span className="text-xs text-slate-500">{total} record{total === 1 ? '' : 's'}</span></div>
+      {loading ? <div role="status" className="p-10 text-center"><Loader2 className="animate-spin mx-auto" /></div> : error ? <div className="p-8 text-center text-rose-600">{error}<br /><SecondaryButton onClick={() => setRefresh((value) => value + 1)}><RefreshCw className="w-4 h-4" /> Retry</SecondaryButton></div> : loads.length === 0 ? <div className="p-10 text-center text-sm text-slate-500">No loads match this search or filter.</div> : <div className="overflow-x-auto">
+      <table className="mobile-table w-full" aria-label={deliveredView ? 'Delivered Register' : 'Active Loads'}><thead><tr>{columns.map((label) => <th className="table-header whitespace-nowrap" key={label}>{label}</th>)}</tr></thead><tbody>{loads.map((load) => <tr key={load._id || load.id} className={loadStatusPresentation(load.status).rowClass}>
+        <td data-label={deliveredView ? 'LR No.' : 'LR'} className={`table-cell table-card-title font-semibold break-words border-l-4 ${load.status === 'pending_loading' ? 'border-l-slate-400' : load.status === 'loaded' ? 'border-l-blue-500' : load.status === 'in_transit' ? 'border-l-orange-500' : load.status === 'completed' ? 'border-l-emerald-500' : 'border-l-transparent'}`}>{load.lrNumber || '—'}</td>
         <td data-label="Route" className="table-cell break-words">{load.from || '—'} → {load.to || '—'}</td>
-        <td data-label="Vehicle" className="table-cell break-words">{load.vehicleNumber || '—'}</td>
-        <td data-label="Status" className="table-cell"><LoadStatusBadge status={load.status} /></td>
-        <td data-label="E-Way Bill" className="table-cell"><span className="block max-w-48 truncate" title={load.ewayBillNumber || ''}>{load.ewayBillNumber || '—'}</span><EwayBadge load={load} /></td>
-        <td data-label="Loaded" className="table-cell text-xs whitespace-nowrap">{indiaDateTime(load.loadedAt)}</td>
-        <td data-label="Action" className="table-cell table-card-actions"><SecondaryButton onClick={() => loadService.getById(load._id || load.id).then(setSelected).catch((err) => toast(err.message || 'Unable to open Load.', 'error'))}><Eye className="w-4 h-4" /> View</SecondaryButton></td>
+        {deliveredView ? <>
+          <td data-label="Consignor" className="table-cell break-words">{load.consignor?.name || '—'}</td>
+          <td data-label="Consignee" className="table-cell break-words">{load.consignee?.name || '—'}</td>
+          <td data-label="Vehicle No." className="table-cell break-words">{load.vehicleNumber || '—'}</td>
+          <td data-label="Driver / Contact" className="table-cell break-words">{load.driverMobile || '—'}</td>
+          <td data-label="Broker" className="table-cell break-words">{load.brokerSnapshot?.companyName || load.brokerSnapshot?.name || '—'}</td>
+          <td data-label="Load Date / Time" className="table-cell text-xs">{indiaDateTime(load.loadedAt)}</td>
+          <td data-label="Delivery Date / Time" className="table-cell text-xs">{indiaDateTime(load.unloadedAt)}</td>
+        </> : <>
+          <td data-label="Vehicle" className="table-cell break-words">{load.vehicleNumber || '—'}</td>
+          <td data-label="Status" className="table-cell"><LoadStatusBadge status={load.status} /></td>
+          <td data-label="E-Way Bill" className="table-cell"><span className="block max-w-48 truncate" title={load.ewayBillNumber || ''}>{load.ewayBillNumber || '—'}</span><EwayBadge load={load} /></td>
+          <td data-label="Loaded" className="table-cell text-xs whitespace-nowrap">{indiaDateTime(load.loadedAt)}</td>
+        </>}
+        <td data-label="Action" className="table-cell table-card-actions"><div className="flex flex-wrap gap-2"><SecondaryButton onClick={() => openLoad(load)}><Eye className="w-4 h-4" /> View</SecondaryButton>{!deliveredView && canMarkLoadDelivered(load) && <PrimaryButton onClick={() => setTransition(load)} className="min-h-10 px-3">Delivery</PrimaryButton>}</div></td>
       </tr>)}</tbody></table></div>}
       {!loading && !error && total > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3"><span className="text-xs text-slate-500">Page {page} of {pages}</span><div className="flex gap-2"><SecondaryButton disabled={page <= 1} onClick={() => setPage((value) => value - 1)}><ChevronLeft className="w-4 h-4" /> Previous</SecondaryButton><SecondaryButton disabled={page >= pages} onClick={() => setPage((value) => value + 1)}>Next <ChevronRight className="w-4 h-4" /></SecondaryButton></div></div>}
     </div>
-    <Modal isOpen={Boolean(selected)} title={selected ? `Load ${selected.lrNumber}` : 'Load Details'} onClose={() => setSelected(null)} size="lg">{selected && <LoadDetails load={selected} isAdmin={isAdmin} onEdit={setEditLoad} onTransition={setTransition} onPdf={handlePdf} onPrint={() => window.print()} onShare={startShare} downloading={downloading} />}</Modal>
+    <Modal isOpen={Boolean(selected)} title={selected ? `Load ${selected.lrNumber}` : 'Load Details'} onClose={() => setSelected(null)} size="lg">{selected && <LoadDetails load={selected} isAdmin={isAdmin} onEdit={setEditLoad} onTransition={setTransition} onPdf={handlePdf} onPrint={() => window.print()} onShare={startShare} onRemarkAdded={setSelected} toast={toast} downloading={downloading} />}</Modal>
     {transition && <TransitionDialog load={transition} toast={toast} onClose={() => setTransition(null)} onComplete={async () => { setTransition(null); await refreshDetails(); }} />}
     <LoadEntryForm isOpen={entry} onClose={() => setEntry(false)} onCreated={() => setRefresh((value) => value + 1)} showToast={toast} />
     {isAdmin && <LoadEntryForm isOpen={Boolean(editLoad)} load={editLoad} onClose={() => setEditLoad(null)} onUpdated={refreshDetails} showToast={toast} />}

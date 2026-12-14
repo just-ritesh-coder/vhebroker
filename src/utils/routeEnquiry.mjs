@@ -3,12 +3,22 @@ export const EMPTY_ENQUIRY_DRAFT = {
   to_city: '',
   required_quantity: '',
   weight: '',
+  weight_unit: 'MT',
   vehicle_type: '',
+  custom_vehicle_type: '',
   material_type: '',
   remark: '',
 };
 
-export function validateRouteEnquiry({ from_city, to_city, required_quantity, weight }) {
+export function buildRouteEnquirySearchParams(from, to, options = {}) {
+  const params = new URLSearchParams({ from, to });
+  if (options.vehicleType) params.set('vehicleType', options.vehicleType);
+  if (options.minCapacity) params.set('minCapacity', options.minCapacity);
+  if (options.capacityUnit) params.set('capacityUnit', options.capacityUnit);
+  return params;
+}
+
+export function validateRouteEnquiry({ from_city, to_city, required_quantity, weight, weight_unit = 'MT', vehicle_type, custom_vehicle_type }) {
   const errors = {};
   if (!from_city.trim()) errors.from_city = 'Enter an origin city.';
   if (!to_city.trim()) errors.to_city = 'Enter a destination city.';
@@ -18,6 +28,8 @@ export function validateRouteEnquiry({ from_city, to_city, required_quantity, we
   if (weight !== '' && (!Number.isFinite(Number(weight)) || Number(weight) <= 0)) {
     errors.weight = 'Enter a capacity greater than zero.';
   }
+  if (weight !== '' && !['MT', 'KG', 'Ton'].includes(weight_unit)) errors.weight_unit = 'Select MT, KG, or Ton.';
+  if (vehicle_type === 'Other' && !custom_vehicle_type?.trim()) errors.custom_vehicle_type = 'Enter the custom vehicle type.';
   return errors;
 }
 

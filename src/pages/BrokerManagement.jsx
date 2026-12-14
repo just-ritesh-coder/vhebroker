@@ -4,7 +4,7 @@ import {
   Plus, Eye, Pencil, Users, Truck, MapPin, MessageCircle,
   Weight, ChevronDown, ChevronUp, Power, AlertTriangle,
   Building2, Phone, FileText, Route, Filter, X, RotateCcw,
-  MoreVertical, Archive, Loader2,
+  MoreVertical, Archive, Loader2, Trash2,
 } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import StatCard from '../components/StatCard';
@@ -20,11 +20,11 @@ import { useAuth } from '../context/AuthContext';
 import usePullToRefresh from '../hooks/usePullToRefresh';
 import { brokerService } from '../services/brokerService';
 import { vehicleService } from '../services/vehicleService';
+import { brokerRoutesForForm, createBrokerRoute, removeBrokerRoute, routeCapabilityLabel, ROUTE_CAPACITY_UNITS, ROUTE_VEHICLE_TYPES, serializeBrokerRoutes, validateBrokerRoutes } from '../utils/brokerRoutes.mjs';
 import { openWhatsApp as launchWhatsApp } from '../services/platform.mjs';
 import { getWhatsAppEnquiryUrl } from '../utils/routeEnquiry.mjs';
 import { summarizeRouteFleet } from '../utils/routeFleet.mjs';
 import { brokerPayload } from '../utils/brokerPayload.mjs';
-import vehicleCapabilityTypes from '../../server/vehicleCapabilityTypes.json';
 import {
   INDIAN_STATES, INDIAN_CITIES, VEHICLE_TYPES,
 } from '../data/sampleData';
@@ -32,7 +32,8 @@ import {
 const STATE_OPTIONS = INDIAN_STATES.map((s) => ({ value: s, label: s }));
 const CITY_FORM_OPTIONS = INDIAN_CITIES.map((c) => ({ value: c, label: c }));
 const VEHICLE_TYPE_FORM_OPTIONS = VEHICLE_TYPES.map((t) => ({ value: t, label: t }));
-const CAPABILITY_TYPE_OPTIONS = vehicleCapabilityTypes.map((value) => ({ value, label: value }));
+const ROUTE_VEHICLE_OPTIONS = ROUTE_VEHICLE_TYPES.map((value) => ({ value, label: value }));
+const ROUTE_UNIT_OPTIONS = ROUTE_CAPACITY_UNITS.map((value) => ({ value, label: value }));
 
 const EMPTY_FORM = {
   company_name: '', contact_person: '', mobile: '', alt_mobile: '',
@@ -67,6 +68,7 @@ export default function BrokerManagement() {
   const showToast = useContext(ToastContext);
   const { accountType } = useAuth();
   const isEmployee = accountType === 'employee';
+  const isAdmin = accountType === 'admin';
 
   // ── Server-side Broker Data State ──
   const [brokers, setBrokers] = useState([]);
@@ -108,6 +110,9 @@ export default function BrokerManagement() {
   const [editModal, setEditModal]             = useState(false);
   const [viewModal, setViewModal]             = useState(false);
   const [archiveModal, setArchiveModal]       = useState(false);
+  const [permanentDeleteTarget, setPermanentDeleteTarget] = useState(null);
+  const [permanentDeleteConfirmation, setPermanentDeleteConfirmation] = useState('');
+  const [permanentDeleteError, setPermanentDeleteError] = useState('');
   const [addVehicleModal, setAddVehicleModal] = useState(false);
 
   const [selected, setSelected]               = useState(null);
@@ -259,26 +264,15 @@ export default function BrokerManagement() {
     if (!f.contact_person?.trim()) e.contact_person = 'Required';
     if (!f.mobile?.trim()) e.mobile = 'Required';
     else if (!/^[6-9]\d{9}$/.test(f.mobile.trim())) e.mobile = 'Enter valid 10-digit Indian mobile';
-    const seen = new Set();
-    for (const [index, { vehicleType, capacityTons }] of f.vehicleCapabilities.entries()) {
-      const capacity = Number(capacityTons);
-      const key = `${vehicleType}:${capacity}`;
-      if (!vehicleCapabilityTypes.includes(vehicleType)) {
-        e.vehicleCapabilities = `Entry ${index + 1} requires a vehicle type.`;
-      } else if (!Number.isFinite(capacity) || capacity <= 0) {
-        e.vehicleCapabilities = `Entry ${index + 1} requires a capacity greater than zero.`;
-      } else if (seen.has(key)) {
-        e.vehicleCapabilities = `Entry ${index + 1} duplicates a vehicle type and capacity.`;
-      }
-      if (e.vehicleCapabilities) break;
-      seen.add(key);
-    }
-    return e;
+    return { ...e, ...validateBrokerRoutes(f.routes) };
   }
   const setField = (k, v) => {
     setForm((f) => ({ ...f, [k]: v }));
     if (k === 'vehicleCapabilities' && errors.vehicleCapabilities) {
       setErrors((current) => ({ ...current, vehicleCapabilities: undefined }));
+    }
+    if (k === 'routes') {
+      setErrors((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith('route-') && key !== 'routes')));
     }
   };
 
@@ -312,7 +306,7 @@ export default function BrokerManagement() {
       gst_number: broker.gst_number || broker.gstin || '',
       notes: broker.notes || '',
       status: broker.status || 'active',
-      routes: Array.isArray(broker.routes) ? broker.routes.map((r) => ({ from: r.from, to: r.to })) : [],
+      routes: brokerRoutesForForm(broker.routes),
       vehicleCapabilities: (broker.vehicleCapabilities ?? []).map(({ vehicleType, capacityTons }, index) => ({
         vehicleType, capacityTons: String(capacityTons), rowId: `saved-${index}`,
       })),
@@ -383,7 +377,7 @@ export default function BrokerManagement() {
     setArchivedConflictId(null);
 
     try {
-      await brokerService.create(brokerPayload(form, [], accountType));
+      await brokerService.create(brokerPayload({ ...form, routes: serializeBrokerRoutes(form.routes) }, [], accountType));
       setAddModal(false);
       showToast('Broker added successfully!', 'success');
       if (page !== 1) setPage(1);
@@ -412,7 +406,7 @@ export default function BrokerManagement() {
     setArchivedConflictId(null);
 
     try {
-      await brokerService.update(selected.id || selected._id, brokerPayload(form, selected.vehicleCapabilities ?? []));
+      await brokerService.update(selected.id || selected._id, brokerPayload({ ...form, routes: serializeBrokerRoutes(form.routes) }, selected.vehicleCapabilities ?? []));
       setEditModal(false);
       showToast('Broker updated successfully!', 'success');
       refreshBrokers();
@@ -453,6 +447,37 @@ export default function BrokerManagement() {
       refreshBrokers();
     } catch (err) {
       showToast(err.message || 'Failed to restore broker', 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function requestPermanentDelete(broker) {
+    setPermanentDeleteTarget(broker);
+    setPermanentDeleteConfirmation('');
+    setPermanentDeleteError('');
+  }
+
+  async function handlePermanentDelete() {
+    if (!permanentDeleteTarget || permanentDeleteConfirmation !== 'DELETE' || submitting) return;
+    const id = permanentDeleteTarget.id || permanentDeleteTarget._id;
+    setSubmitting(true);
+    setPermanentDeleteError('');
+    try {
+      await brokerService.permanentlyDelete(id);
+      if ((selected?.id || selected?._id) === id) closeView();
+      setPermanentDeleteTarget(null);
+      setPermanentDeleteConfirmation('');
+      showToast('Broker permanently deleted', 'success');
+      refreshBrokers();
+    } catch (err) {
+      const dependencies = err.data?.error?.details?.dependencies;
+      if (Array.isArray(dependencies) && dependencies.length) {
+        const summary = dependencies.map((item) => `${item.count} ${item.type}`).join(', ');
+        setPermanentDeleteError(`${err.data?.error?.message || 'Permanent deletion blocked.'} Linked records: ${summary}.`);
+      } else {
+        setPermanentDeleteError(err.data?.error?.message || err.message || 'Failed to permanently delete Broker.');
+      }
     } finally {
       setSubmitting(false);
     }
@@ -807,10 +832,12 @@ export default function BrokerManagement() {
                 onEdit={() => openEdit(b)}
                 onAddVehicle={() => openAddVehicleForBroker(b)}
                 onArchive={() => openArchive(b)}
+                onPermanentDelete={() => requestPermanentDelete(b)}
                 onRestore={() => handleRestore(b.id || b._id)}
                 onToggleStatus={() => toggleStatus(b)}
                 onWhatsApp={() => openWhatsApp(b)}
                 isEmployee={isEmployee}
+                isAdmin={isAdmin}
               />
             ))}
           </div>
@@ -929,6 +956,23 @@ export default function BrokerManagement() {
         )}
       </Modal>
 
+      <Modal isOpen={Boolean(permanentDeleteTarget)} onClose={() => { if (!submitting) setPermanentDeleteTarget(null); }} title="Permanently Delete Broker" size="sm">
+        {permanentDeleteTarget && <div className="p-6 space-y-4">
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            <p>This action permanently deletes <strong>{permanentDeleteTarget.company_name || permanentDeleteTarget.companyName}</strong> and cannot be undone.</p>
+            <p className="mt-2">If historical records are linked, deletion will be blocked. Archive is the safe, reversible option.</p>
+          </div>
+          {permanentDeleteError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{permanentDeleteError}</p>}
+          <label className="block text-sm font-medium text-slate-700">Type DELETE to confirm
+            <input aria-label="Type DELETE to confirm Broker deletion" value={permanentDeleteConfirmation} onChange={(event) => setPermanentDeleteConfirmation(event.target.value)} className="form-input mt-1" autoComplete="off" />
+          </label>
+          <div className="flex justify-end gap-2">
+            <SecondaryButton disabled={submitting} onClick={() => setPermanentDeleteTarget(null)}>Cancel</SecondaryButton>
+            <DangerButton disabled={submitting || permanentDeleteConfirmation !== 'DELETE'} onClick={handlePermanentDelete}>{submitting ? 'Deleting…' : 'Permanently Delete'}</DangerButton>
+          </div>
+        </div>}
+      </Modal>
+
       {/* ── 360° Broker Profile Modal ── */}
       <Modal isOpen={viewModal} onClose={closeView} title="Broker Profile — 360° View" size="xl">
         {viewLoading ? (
@@ -973,18 +1017,20 @@ export default function BrokerManagement() {
             <SectionHeading icon={<Route className="w-4 h-4" />} title="Supported Routes" />
             <SupportedRoutesSection broker={selected} summary={selectedSummary} />
 
-            <SectionHeading icon={<Truck className="w-4 h-4" />} title="Vehicle Capability" />
-            {selected.vehicleCapabilities?.length > 0 ? (
-              <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {selected.vehicleCapabilities.map(({ vehicleType, capacityTons }) => (
-                  <li key={`${vehicleType}:${capacityTons}`} className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-                    {vehicleType} <span className="font-semibold">{capacityTons} MT</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-slate-500">No vehicle capabilities recorded.</p>
-            )}
+            {!(selected.routes || []).some((route) => routeCapabilityLabel(route)) && <>
+              <SectionHeading icon={<Truck className="w-4 h-4" />} title="Legacy Vehicle Capability" />
+              {selected.vehicleCapabilities?.length > 0 ? (
+                <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {selected.vehicleCapabilities.map(({ vehicleType, capacityTons }) => (
+                    <li key={`${vehicleType}:${capacityTons}`} className="rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                      {vehicleType} <span className="font-semibold">{capacityTons} MT</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-slate-500">No vehicle capabilities recorded.</p>
+              )}
+            </>}
 
             {/* D. Capability records */}
             {selectedVehicles.length > 0 && (
@@ -1081,10 +1127,12 @@ function BrokerCard({
   onEdit,
   onAddVehicle,
   onArchive,
+  onPermanentDelete,
   onRestore,
   onToggleStatus,
   onWhatsApp,
   isEmployee = false,
+  isAdmin = false,
 }) {
   const [showAllRoutes, setShowAllRoutes] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1092,6 +1140,9 @@ function BrokerCard({
 
   const b = broker;
   const hasFleet = !!fleet && Array.isArray(fleet.types) && fleet.types.length > 0;
+  const routeCapabilities = (Array.isArray(b.routes) ? b.routes : [])
+    .map((route) => ({ route, label: routeCapabilityLabel(route) }))
+    .filter(({ label }) => label);
 
   useEffect(() => {
     function handleClickOutside(e) {
@@ -1141,7 +1192,16 @@ function BrokerCard({
 
       {/* ─ Vehicle Capability Summary ─ */}
       <div className="mx-5 border-t border-slate-100 pt-3 pb-3">
-        {hasFleet ? (
+        {routeCapabilities.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {routeCapabilities.slice(0, 3).map(({ route, label }, index) => (
+              <span key={`${route.from}-${route.to}-${label}-${index}`} className="inline-flex max-w-full items-center rounded-full bg-navy-50 px-2 py-1 text-[11px] font-medium text-navy-800">
+                <span className="truncate">{label}</span>
+              </span>
+            ))}
+            {routeCapabilities.length > 3 && <span className="text-[11px] text-slate-500">+{routeCapabilities.length - 3} more</span>}
+          </div>
+        ) : hasFleet ? (
           <>
             {/* Vehicle types as pills */}
             <div className="flex flex-wrap gap-1.5 mb-2.5">
@@ -1249,15 +1309,31 @@ function BrokerCard({
                   >
                     <Archive className="w-3.5 h-3.5 text-red-500" /> Archive Broker
                   </button>
+                  {isAdmin && <button
+                    onClick={() => { setMenuOpen(false); onPermanentDelete(); }}
+                    title="Permanently delete unused broker"
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 text-red-700 hover:bg-red-50 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-red-600" /> Permanently Delete
+                  </button>}
                 </>
               ) : (
-                <button
-                  onClick={() => { setMenuOpen(false); onRestore(); }}
-                  title="Restore broker to active list"
-                  className="w-full px-3 py-2 text-left flex items-center gap-2 text-emerald-600 hover:bg-emerald-50 transition-colors font-medium"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 text-emerald-500" /> Restore Broker
-                </button>
+                <>
+                  <button
+                    onClick={() => { setMenuOpen(false); onRestore(); }}
+                    title="Restore broker to active list"
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 text-emerald-600 hover:bg-emerald-50 transition-colors font-medium"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-emerald-500" /> Restore Broker
+                  </button>
+                  {isAdmin && <button
+                    onClick={() => { setMenuOpen(false); onPermanentDelete(); }}
+                    title="Permanently delete unused broker"
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 text-red-700 hover:bg-red-50 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 text-red-600" /> Permanently Delete
+                  </button>}
+                </>
               )}
             </div>
           )}
@@ -1279,53 +1355,17 @@ function FleetMiniStat({ icon, label, value, highlight }) {
 
 // ── Broker Add/Edit Form ──
 function BrokerForm({ form, setField, errors, stateOptions, canSetStatus = true }) {
-  const [routeFrom, setRouteFrom] = useState('');
-  const [routeTo, setRouteTo] = useState('');
-  const [routeError, setRouteError] = useState('');
   const capabilityId = useId();
-  const nextCapabilityRow = useRef(0);
-  const capabilities = form.vehicleCapabilities;
-  const changeCapability = (rowId, field, value) => {
-    setField('vehicleCapabilities', capabilities.map((entry) =>
-      entry.rowId === rowId ? { ...entry, [field]: value } : entry));
+  const nextRouteRow = useRef(0);
+  const routes = Array.isArray(form.routes) ? form.routes : [];
+  const changeRoute = (rowId, field, value) => {
+    setField('routes', routes.map((route) => route._rowId === rowId ? { ...route, [field]: value } : route));
   };
-
   const handleAddRoute = () => {
-    const f = routeFrom.trim();
-    const t = routeTo.trim();
-
-    if (!f || !t) {
-      setRouteError('Both origin and destination cities are required');
-      return;
-    }
-
-    if (f.toLowerCase() === t.toLowerCase()) {
-      setRouteError('Origin and destination cannot be the same');
-      return;
-    }
-
-    const currentRoutes = Array.isArray(form.routes) ? form.routes : [];
-    const isDuplicate = currentRoutes.some(
-      (r) => r.from.toLowerCase() === f.toLowerCase() && r.to.toLowerCase() === t.toLowerCase()
-    );
-
-    if (isDuplicate) {
-      setRouteError('This route has already been added');
-      return;
-    }
-
-    const titleCase = (s) =>
-      s.split(/\s+/).map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
-
-    setField('routes', [...currentRoutes, { from: titleCase(f), to: titleCase(t) }]);
-    setRouteFrom('');
-    setRouteTo('');
-    setRouteError('');
+    setField('routes', [...routes, createBrokerRoute(`draft-${nextRouteRow.current++}`)]);
   };
-
-  const handleRemoveRoute = (index) => {
-    const currentRoutes = Array.isArray(form.routes) ? form.routes : [];
-    setField('routes', currentRoutes.filter((_, i) => i !== index));
+  const handleRemoveRoute = (rowId) => {
+    setField('routes', removeBrokerRoute(routes, rowId));
   };
 
   return (
@@ -1341,119 +1381,58 @@ function BrokerForm({ form, setField, errors, stateOptions, canSetStatus = true 
       {canSetStatus && <FormSelect id="status" label="Status" value={form.status} onChange={(e) => setField('status', e.target.value)} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} className="col-span-2" />}
       <FormTextarea id="notes" label="Notes" value={form.notes || ''} onChange={(e) => setField('notes', e.target.value)} placeholder="Specialized routes, vehicle types, fleet size, etc." className="col-span-2" rows={3} />
 
-      <fieldset className="col-span-2 min-w-0 border-t border-slate-100 pt-3" aria-describedby={`${capabilityId}-hint`}>
-        <legend className="text-xs font-semibold text-slate-700">Vehicle Capability</legend>
-        <p id={`${capabilityId}-hint`} className="mb-2.5 text-xs text-slate-500">
-          Optional. Record the vehicle types and capacities this broker can handle.
-        </p>
-        <div className="space-y-3">
-          {capabilities.map(({ rowId, vehicleType, capacityTons }, index) => (
-            <div key={rowId} role="group" aria-label={`Vehicle capability ${index + 1}`}
-              className="grid gap-2 rounded-lg border border-slate-100 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
-              <FormSelect id={`${capabilityId}-type-${rowId}`} label="Vehicle Type" required options={CAPABILITY_TYPE_OPTIONS}
-                placeholder="Select vehicle type" value={vehicleType}
-                onChange={(event) => changeCapability(rowId, 'vehicleType', event.target.value)} />
-              <FormInput id={`${capabilityId}-capacity-${rowId}`} label="Weight Capacity (MT)" required
-                type="number" inputMode="decimal" step="any" value={capacityTons}
-                onChange={(event) => changeCapability(rowId, 'capacityTons', event.target.value)} />
-              <button type="button" className="btn-secondary" aria-label={`Remove vehicle capability ${index + 1}`}
-                onClick={() => setField('vehicleCapabilities', capabilities.filter((entry) => entry.rowId !== rowId))}>
-                Remove
-              </button>
-            </div>
-          ))}
-        </div>
-        {errors.vehicleCapabilities && <p role="alert" className="mt-2 text-xs text-rose-600">{errors.vehicleCapabilities}</p>}
-        <SecondaryButton className="mt-3" onClick={() => setField('vehicleCapabilities', [
-          ...capabilities, { rowId: `draft-${nextCapabilityRow.current++}`, vehicleType: '', capacityTons: '' },
-        ])}>
-          <Plus className="w-3.5 h-3.5" /> Add Another Vehicle Type
-        </SecondaryButton>
-      </fieldset>
-
-      {/* Service Capability Routes */}
-      <div className="col-span-2 border-t border-slate-100 pt-3">
+      <div className="col-span-2 min-w-0 border-t border-slate-100 pt-3">
         <div className="flex items-center justify-between mb-1.5">
           <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
             <Route className="w-3.5 h-3.5 text-navy-600" />
-            Service Routes (Corridors)
+            Service Route Capabilities
           </label>
           <span className="text-[11px] text-slate-400">
-            {Array.isArray(form.routes) ? form.routes.length : 0} configured
+            {routes.length} configured
           </span>
         </div>
-        <p className="text-[11px] text-slate-500 mb-2.5">
-          Corridors where this broker operates. Matched during Route Enquiry.
+        <p className="text-[11px] text-slate-500 mb-3">
+          Add each corridor with the vehicle type and capacity this broker can arrange. Vehicle details are optional.
         </p>
-
-        <div className="flex flex-col sm:flex-row gap-2 items-start sm:items-center">
-          <input
-            type="text"
-            placeholder="From city (e.g. Delhi)"
-            aria-label="Service route origin"
-            value={routeFrom}
-            onChange={(e) => {
-              setRouteFrom(e.target.value);
-              if (routeError) setRouteError('');
-            }}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddRoute(); } }}
-            className="flex-1 input-field text-xs py-2 px-3 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-navy-600 w-full"
-          />
-          <span className="text-slate-400 font-bold hidden sm:inline">→</span>
-          <input
-            type="text"
-            placeholder="To city (e.g. Mumbai)"
-            aria-label="Service route destination"
-            value={routeTo}
-            onChange={(e) => {
-              setRouteTo(e.target.value);
-              if (routeError) setRouteError('');
-            }}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddRoute(); } }}
-            className="flex-1 input-field text-xs py-2 px-3 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-navy-600 w-full"
-          />
-          <button
-            type="button"
-            onClick={handleAddRoute}
-            className="px-3.5 py-2 text-xs font-semibold text-white bg-navy-600 rounded-lg hover:bg-navy-700 transition-colors flex items-center gap-1 flex-shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add Route
-          </button>
-        </div>
-
-        {routeError && (
-          <p className="text-xs text-rose-600 mt-1.5 flex items-center gap-1 font-medium">
-            <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
-            {routeError}
-          </p>
-        )}
-        {errors.routes && (
-          <p className="text-xs text-rose-600 mt-1.5 font-medium">{errors.routes}</p>
-        )}
-
-        {Array.isArray(form.routes) && form.routes.length > 0 ? (
-          <div className="flex flex-wrap gap-2 mt-3">
-            {form.routes.map((r, idx) => (
-              <span
-                key={idx}
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-navy-800 bg-navy-50 border border-navy-200 px-2.5 py-1 rounded-lg"
-              >
-                <Route className="w-3 h-3 text-navy-600" />
-                <span>{r.from} → {r.to}</span>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveRoute(idx)}
-                  className="text-slate-400 hover:text-rose-600 ml-1 transition-colors"
-                  title="Remove route"
-                >
-                  <X className="w-3.5 h-3.5" />
+        <div className="space-y-3">
+          {routes.map((route, index) => {
+            const rowId = route._rowId ?? `route-${index}`;
+            const fieldError = (field) => errors[`route-${rowId}-${field}`];
+            return <fieldset key={rowId} style={{ zIndex: routes.length - index }}
+              className="relative grid min-w-0 grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3 sm:grid-cols-2">
+              <legend className="px-1 text-xs font-semibold text-slate-700">Route {index + 1}</legend>
+              <CityAutocomplete id={`${capabilityId}-${rowId}-from`} label="From" required value={route.from}
+                placeholder="Search or type origin" minChars={2} debounceMs={180} className="min-w-0"
+                error={fieldError('from')} onChange={(value) => changeRoute(rowId, 'from', value)} />
+              <CityAutocomplete id={`${capabilityId}-${rowId}-to`} label="To" required value={route.to}
+                placeholder="Search or type destination" minChars={2} debounceMs={180} className="min-w-0"
+                error={fieldError('to')} onChange={(value) => changeRoute(rowId, 'to', value)} />
+              <FormSelect id={`${capabilityId}-${rowId}-vehicle`} label="Vehicle Type" options={ROUTE_VEHICLE_OPTIONS}
+                placeholder="Select vehicle type" value={route.vehicleType}
+                onChange={(event) => changeRoute(rowId, 'vehicleType', event.target.value)} />
+              {route.vehicleType === 'Other' && <FormInput id={`${capabilityId}-${rowId}-custom-type`} label="Custom Vehicle Type" maxLength={100}
+                placeholder="e.g. Refrigerated Truck" value={route.customVehicleType || ''}
+                error={fieldError('customVehicleType')} onChange={(event) => changeRoute(rowId, 'customVehicleType', event.target.value)} />}
+              <FormInput id={`${capabilityId}-${rowId}-capacity`} label="Capacity" type="text" maxLength={50}
+                placeholder="e.g. 15-20, Up to 25, Any" value={route.capacity || ''}
+                error={fieldError('capacity')} onChange={(event) => changeRoute(rowId, 'capacity', event.target.value)} />
+              <FormSelect id={`${capabilityId}-${rowId}-unit`} label="Unit" options={ROUTE_UNIT_OPTIONS}
+                placeholder="Select unit" value={route.capacityUnit || ''}
+                error={fieldError('capacityUnit')} onChange={(event) => changeRoute(rowId, 'capacityUnit', event.target.value)} />
+              <div className="flex items-end justify-end sm:col-span-2">
+                <button type="button" onClick={() => handleRemoveRoute(rowId)}
+                  className="btn-secondary min-h-11 px-3" aria-label={`Remove route ${index + 1}`}>
+                  <X className="mr-1 inline h-4 w-4" /> Remove Route
                 </button>
-              </span>
-            ))}
-          </div>
-        ) : (
-          <p className="text-xs text-slate-400 italic mt-2">No service routes added yet.</p>
-        )}
+              </div>
+            </fieldset>;
+          })}
+        </div>
+        {errors.routes && <p role="alert" className="mt-2 text-xs text-rose-600">{errors.routes}</p>}
+        {routes.length === 0 && <p className="text-xs text-slate-400 italic mt-2">No service routes added yet.</p>}
+        <SecondaryButton className="mt-3" onClick={handleAddRoute}>
+          <Plus className="w-3.5 h-3.5" /> Add Route
+        </SecondaryButton>
       </div>
     </div>
   );
@@ -1521,14 +1500,18 @@ function SupportedRoutesSection({ broker = null, summary = null }) {
       <div className="p-3 bg-slate-50 divide-y divide-slate-100 text-xs">
         {routes.map((r, idx) => {
           const rFleet = summarizeRouteFleet(fleetByRoute, r);
+          const routeCapability = routeCapabilityLabel(r);
 
           return (
             <div key={idx} className="mobile-wrap py-2 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-medium text-slate-700">
-                <MapPin className="w-3.5 h-3.5 text-navy-500 flex-shrink-0" />
-                <span>{typeof r === 'object' ? `${r.from} → ${r.to}` : r}</span>
+              <div className="min-w-0 flex items-start gap-2 font-medium text-slate-700">
+                <MapPin className="w-3.5 h-3.5 mt-0.5 text-navy-500 flex-shrink-0" />
+                <div className="min-w-0">
+                  <p className="break-words">{typeof r === 'object' ? `${r.from} → ${r.to}` : r}</p>
+                  {routeCapability && <p className="mt-0.5 break-words text-[11px] font-normal text-slate-500">{routeCapability}</p>}
+                </div>
               </div>
-              {rFleet ? <span className="text-[10px] text-slate-500 italic">Capability recorded</span> : <span className="text-[10px] text-slate-400 italic">No capability record</span>}
+              {!routeCapability && (rFleet ? <span className="text-[10px] text-slate-500 italic">Legacy capability recorded</span> : <span className="text-[10px] text-slate-400 italic">No capability details</span>)}
             </div>
           );
         })}

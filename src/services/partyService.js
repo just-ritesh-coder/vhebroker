@@ -26,6 +26,10 @@ export const partyService = {
     const response = await request(`/parties/${id}`, { method: 'PUT', body: JSON.stringify(data) });
     return response.data;
   },
+  async permanentlyDelete(id) {
+    const response = await request(`/parties/${id}/permanent`, { method: 'DELETE' });
+    return response.data;
+  },
   async setStatus(id, status) {
     const response = await request(`/parties/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
     return response.data;

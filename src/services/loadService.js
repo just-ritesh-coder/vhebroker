@@ -1,4 +1,5 @@
 import { request } from './api';
+import { createLoadRemarkRequest } from '../utils/loadRemarks.mjs';
 
 function query(params = {}) {
   const search = new URLSearchParams();
@@ -16,4 +17,6 @@ export const loadService = {
   async create(data) { const response = await request('/loads', { method: 'POST', body: JSON.stringify(data) }); return response.data; },
   async update(id, data) { const response = await request(`/loads/${id}`, { method: 'PATCH', body: JSON.stringify(data) }); return response.data; },
   async setStatus(id, status, data = {}) { const response = await request(`/loads/${id}/status`, { method: 'PATCH', body: JSON.stringify({ ...data, status }) }); return response.data; },
+  async markDelivered(id, deliveryDate, deliveryTime) { const response = await request(`/loads/${id}/delivered`, { method: 'PATCH', body: JSON.stringify({ deliveryDate, deliveryTime }) }); return response.data; },
+  async addRemark(id, text) { const { endpoint, options } = createLoadRemarkRequest(id, text); const response = await request(endpoint, options); return response.data; },
 };

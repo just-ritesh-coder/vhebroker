@@ -96,6 +96,12 @@ export const brokerService = {
     return res.data;
   },
 
+  /** Permanently delete an unused broker; the server blocks linked records. */
+  async permanentlyDelete(id) {
+    const res = await request(`/brokers/${id}/permanent`, { method: 'DELETE' });
+    return res.data;
+  },
+
   /**
    * Restore broker from archive
    * @param {string} id

@@ -39,6 +39,8 @@ test('mutating business routes retain server-side admin enforcement', () => {
   assert.ok(routeMiddlewareNames(brokerRoutes, '/:id/status', 'patch').includes('requireAdmin'));
   assert.ok(routeMiddlewareNames(partyRoutes, '/:id', 'put').includes('requireAdmin'));
   assert.ok(routeMiddlewareNames(partyRoutes, '/:id', 'delete').includes('requireAdmin'));
+  assert.ok(routeMiddlewareNames(brokerRoutes, '/:id/permanent', 'delete').includes('requireAdmin'));
+  assert.ok(routeMiddlewareNames(partyRoutes, '/:id/permanent', 'delete').includes('requireAdmin'));
   assert.ok(routeMiddlewareNames(partyRoutes, '/:id/proposal-automation', 'patch').includes('requireAdmin'));
   assert.equal(routeMiddlewareNames(partyRoutes, '/:id/send-now', 'post').includes('requireAdmin'), false);
   assert.ok(routeMiddlewareNames(quoteRoutes, '/quotations/:id', 'put').includes('requireAdmin'));

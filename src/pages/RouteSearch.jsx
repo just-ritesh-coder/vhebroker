@@ -19,15 +19,20 @@ import { EMPTY_ENQUIRY_DRAFT, getWhatsAppEnquiryUrl, validateRouteEnquiry } from
 
 const TYPE_OPTIONS = [
   { value: '', label: 'Any type' },
-  ...VEHICLE_TYPES.map((t) => ({ value: t, label: t })),
+  ...Array.from(new Set([...VEHICLE_TYPES, 'Pickup', 'Other'])).map((t) => ({ value: t, label: t })),
 ];
+const UNIT_OPTIONS = ['MT', 'KG', 'Ton'].map((unit) => ({ value: unit, label: unit }));
 
 const brokerName = (broker) => broker.brokerName || broker.contactPerson || broker.companyName;
+const capabilityText = (capability) => [
+  capability.vehicleType || 'Vehicle type not recorded',
+  capability.capacity ? `${capability.capacity}${capability.capacityUnit ? ` ${capability.capacityUnit}` : ''}` : '',
+].filter(Boolean).join(' • ');
 
 export default function RouteEnquiry() {
   const showToast = useContext(ToastContext);
   const { enquiryDraft } = useOutletContext();
-  const [filters, setFilters] = useState(() => enquiryDraft.current);
+  const [filters, setFilters] = useState(() => ({ ...EMPTY_ENQUIRY_DRAFT, ...enquiryDraft.current }));
   const [searchResult, setSearchResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const searchId = useRef(0);
@@ -39,14 +44,18 @@ export default function RouteEnquiry() {
   const [openingWhatsApp, setOpeningWhatsApp] = useState(false);
   const from = filters.from_city.trim();
   const to = filters.to_city.trim();
-  const searched = searchResult?.from === from && searchResult?.to === to;
+  const matchKey = JSON.stringify([
+    from, to, filters.vehicle_type === 'Other' ? filters.custom_vehicle_type.trim() : filters.vehicle_type,
+    filters.weight, filters.weight_unit,
+  ]);
+  const searched = searchResult?.matchKey === matchKey;
   const results = searched ? searchResult.results : [];
 
   function setFilter(key, value) {
     enquiryDraft.current = { ...enquiryDraft.current, [key]: value };
     setFilters(enquiryDraft.current);
     setFieldErrors((current) => ({ ...current, [key]: undefined }));
-    if ((key === 'from_city' || key === 'to_city') && value.trim() !== filters[key].trim()) {
+    if (['from_city', 'to_city', 'vehicle_type', 'custom_vehicle_type', 'weight', 'weight_unit'].includes(key)) {
       searchId.current += 1;
       setSearchResult(null);
       setError(null);
@@ -65,6 +74,7 @@ export default function RouteEnquiry() {
     if (fields.weight.validity.badInput) {
       errors.weight = 'Enter a capacity greater than zero.';
     }
+    const requestedVehicleType = filters.vehicle_type === 'Other' ? filters.custom_vehicle_type.trim() : filters.vehicle_type;
     setFieldErrors((current) => ({ ...errors, remark: current.remark }));
     setError(null);
     if (Object.keys(errors).length) return;
@@ -73,10 +83,11 @@ export default function RouteEnquiry() {
     setLoading(true);
     try {
       const data = await routeService.findBrokers(from, to, {
-        vehicleType: filters.vehicle_type,
+        vehicleType: requestedVehicleType,
         minCapacity: filters.weight,
+        capacityUnit: filters.weight_unit,
       });
-      if (id === searchId.current) setSearchResult({ from, to, results: data.results });
+      if (id === searchId.current) setSearchResult({ matchKey, from, to, results: data.results });
     } catch (err) {
       if (id === searchId.current) setError(err.message || 'Could not find brokers.');
     } finally {
@@ -165,6 +176,8 @@ export default function RouteEnquiry() {
             required
             error={fieldErrors.from_city}
             placeholder="Search city, state, or hub..."
+            minChars={2}
+            debounceMs={180}
           />
           <CityAutocomplete
             id="to_city"
@@ -174,6 +187,8 @@ export default function RouteEnquiry() {
             required
             error={fieldErrors.to_city}
             placeholder="Search city, state, or hub..."
+            minChars={2}
+            debounceMs={180}
           />
           <FormInput
             id="required_quantity"
@@ -188,14 +203,16 @@ export default function RouteEnquiry() {
           />
           <FormInput
             id="weight"
-            label="Min Capacity (Tons)"
+            label="Required Capacity"
             type="number"
             step="any"
             error={fieldErrors.weight}
             value={filters.weight}
             onChange={(e) => setFilter('weight', e.target.value)}
-            placeholder="e.g. 15"
+            placeholder="e.g. 18"
           />
+          <FormSelect id="weight_unit" label="Capacity Unit" value={filters.weight_unit || 'MT'}
+            onChange={(e) => setFilter('weight_unit', e.target.value)} options={UNIT_OPTIONS} error={fieldErrors.weight_unit} />
           <FormSelect
             id="vehicle_type"
             label="Vehicle Type"
@@ -203,6 +220,9 @@ export default function RouteEnquiry() {
             onChange={(e) => setFilter('vehicle_type', e.target.value)}
             options={TYPE_OPTIONS}
           />
+          {filters.vehicle_type === 'Other' && <FormInput id="custom_vehicle_type" label="Custom Vehicle Type"
+            maxLength={100} value={filters.custom_vehicle_type || ''} error={fieldErrors.custom_vehicle_type}
+            onChange={(e) => setFilter('custom_vehicle_type', e.target.value)} placeholder="e.g. Refrigerated Truck" />}
           <FormInput
             id="material_type"
             label="Material Type"
@@ -212,7 +232,7 @@ export default function RouteEnquiry() {
         </div>
 
         <p className="mb-4 text-sm text-slate-600">
-          Matching uses the two cities. Confirm vehicle availability directly with the broker.
+          Route matching is directional. Vehicle type is matched against that route's capability; uncertain capacity should be confirmed with the broker. Required truck quantity is a request only, not broker availability.
         </p>
         <FormTextarea
           id="remark"
@@ -277,11 +297,16 @@ export default function RouteEnquiry() {
               </thead>
               <tbody className="divide-y divide-slate-100" role="rowgroup">
                 {results.map((broker) => (
-                    <tr key={broker.id} role="row" className="hover:bg-slate-50 transition-colors bg-emerald-50/30">
+                    <tr key={broker.id} role="row" className={`hover:bg-slate-50 transition-colors ${broker.matchQuality === 'verify' ? 'bg-amber-50/40' : 'bg-emerald-50/30'}`}>
                       <td role="cell" className="table-card-indicator px-3 py-3 text-center">
-                        <span title="Supported route" aria-label="Supported route">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 inline-block" />
+                        <span title={broker.matchQuality === 'strong' ? 'Route and requested vehicle/capacity criteria matched' : broker.matchQuality === 'route' ? 'Supported route match' : 'Route matched; confirm the highlighted requirements with the broker'} aria-label={broker.matchQuality === 'strong' ? 'Strong match' : broker.matchQuality === 'route' ? 'Route match' : 'Route match, verify with broker'}>
+                          {broker.matchQuality === 'verify'
+                            ? <AlertTriangle className="w-4 h-4 text-amber-600 inline-block" />
+                            : <CheckCircle2 className="w-4 h-4 text-emerald-600 inline-block" />}
                         </span>
+                        <p className={`mt-1 text-[10px] font-semibold ${broker.matchQuality === 'verify' ? 'text-amber-700' : 'text-emerald-700'}`}>
+                          {broker.matchQuality === 'strong' ? 'Strong Match' : broker.matchQuality === 'route' ? 'Route Match' : 'Verify'}
+                        </p>
                       </td>
                       <td role="cell" className="table-card-title table-card-title-with-indicator table-cell">
                         <p className="font-semibold text-slate-800 max-w-[150px] truncate">{broker.companyName}</p>
@@ -291,10 +316,24 @@ export default function RouteEnquiry() {
                         {broker.mobile || '—'}
                       </td>
                       <td role="cell" data-label="City / State" className="table-cell">{[broker.city, broker.state].filter(Boolean).join(', ') || '—'}</td>
-                      <td role="cell" data-label="Broker Corridor" className="table-card-wide table-cell whitespace-nowrap">
+                      <td role="cell" data-label="Broker Corridor" className="table-card-wide table-cell whitespace-normal">
                         <div className="flex items-center gap-1 text-xs font-semibold text-navy-900">
                           <MapPin className="w-3.5 h-3.5 text-navy-600 flex-shrink-0" />
-                          <span>{broker.matchedRoute.from} → {broker.matchedRoute.to}</span>
+                          <span className="break-words">{broker.matchedRoute.from} → {broker.matchedRoute.to}</span>
+                        </div>
+                        <div className="mt-1.5 space-y-1 pl-5">
+                          {(broker.matchingCapabilities || []).map((capability, index) => (
+                            <div key={`${capability.vehicleType || 'unknown'}-${capability.capacity || ''}-${index}`} className="text-[11px] text-slate-600">
+                              <p className="break-words">{capabilityText(capability)}</p>
+                              <div className="mt-0.5 flex flex-wrap gap-1">
+                                {broker.vehicleMatchStatus === 'matched' && <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">Vehicle Match</span>}
+                                {broker.vehicleMatchStatus === 'verify' && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">Vehicle Verify</span>}
+                                {capability.capacityStatus === 'compatible' && <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">Capacity Compatible</span>}
+                                {capability.capacityStatus === 'verify' && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">Capacity Verify</span>}
+                                {capability.source === 'legacy' && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-slate-600">Legacy</span>}
+                              </div>
+                            </div>
+                          ))}
                         </div>
                       </td>
                       <td role="cell" className="table-card-actions table-cell">
@@ -341,6 +380,10 @@ export default function RouteEnquiry() {
                   {enquiry.broker.matchedRoute.from} → {enquiry.broker.matchedRoute.to}
                 </span>
               </p>
+              {enquiry.broker.matchingCapabilities?.length > 0 && <p className="mt-2 text-xs text-slate-700">
+                Matched capability: <span className="font-semibold">{enquiry.broker.matchingCapabilities.map(capabilityText).join(' / ')}</span>
+              </p>}
+              {filters.required_quantity && <p className="mt-1 text-xs text-slate-600">Requested trucks: {filters.required_quantity} (availability to be confirmed)</p>}
             </div>
 
             {/* Pre-filled Message Preview */}

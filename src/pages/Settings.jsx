@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
-import { Shield, Truck, UserCheck, Cloud, RefreshCw } from 'lucide-react';
+import { Shield, Truck, UserCheck, Cloud, RefreshCw, UsersRound } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import { SecondaryButton } from '../components/Buttons';
 import { useAuth } from '../context/AuthContext';
@@ -104,6 +104,19 @@ export default function Settings() {
                 </span>
                 <span className="text-xs text-slate-600 font-mono">Bearer JWT (Active)</span>
               </div>
+            </div>
+          </div>
+
+          <div className="card mobile-pad p-6">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="w-10 h-10 shrink-0 rounded-xl bg-blue-50 flex items-center justify-center"><UsersRound className="w-5 h-5 text-blue-600" /></div>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-slate-800">Admin Management</h2>
+                  <p className="text-xs text-slate-400 mt-1">Manage Admin accounts, User IDs and login access.</p>
+                </div>
+              </div>
+              <SecondaryButton onClick={() => navigate('/settings/admins')}>Open</SecondaryButton>
             </div>
           </div>
 

@@ -18,6 +18,28 @@ function parseDate(value, field, errors) {
   return date;
 }
 
+function parseDeliveryDateTime(body = {}) {
+  if (body.deliveryDate !== undefined || body.deliveryTime !== undefined) {
+    if (typeof body.deliveryDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.deliveryDate) || typeof body.deliveryTime !== 'string' || !/^\d{2}:\d{2}$/.test(body.deliveryTime)) return null;
+    const [year, month, day] = body.deliveryDate.split('-').map(Number);
+    const [hour, minute] = body.deliveryTime.split(':').map(Number);
+    const localDate = new Date(Date.UTC(year, month - 1, day, hour, minute));
+    if (localDate.getUTCFullYear() !== year || localDate.getUTCMonth() !== month - 1 || localDate.getUTCDate() !== day || hour > 23 || minute > 59) return null;
+    // Delivery date/time entered by users is India time (UTC+05:30).
+    return new Date(localDate.getTime() - (5 * 60 + 30) * 60 * 1000);
+  }
+  const value = body.unloadedAt ?? body.deliveredAt;
+  if (typeof value !== 'string') return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|([+-])(\d{2}):(\d{2}))$/.exec(value);
+  if (!match) return null;
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText = '0', , , offsetHourText = '0', offsetMinuteText = '0'] = match;
+  const [year, month, day, hour, minute, second, offsetHour, offsetMinute] = [yearText, monthText, dayText, hourText, minuteText, secondText, offsetHourText, offsetMinuteText].map(Number);
+  const calendar = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day || hour > 23 || minute > 59 || second > 59 || offsetHour > 14 || offsetMinute > 59 || (offsetHour === 14 && offsetMinute !== 0)) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 function validateBody(body = {}, partial = false) {
   const errors = {};
   const required = ['lrNumber', 'from', 'to'];
@@ -109,7 +131,8 @@ function listQuery(req, now = new Date()) {
   const text = typeof req.query.q === 'string' ? req.query.q.trim() : '';
   if (text) { const r = new RegExp(escapeRegex(text), 'i'); q.$or = [{ lrNumber: r }, { from: r }, { to: r }, { vehicleNumber: r }, { ewayBillNumber: r }, { 'consignor.name': r }, { 'consignee.name': r }, { 'brokerSnapshot.name': r }, { 'brokerSnapshot.companyName': r }]; }
   for (const field of ['from', 'to', 'vehicleNumber', 'ewayBillNumber']) if (req.query[field]) q[field] = new RegExp(`^${escapeRegex(String(req.query[field]).trim())}$`, 'i');
-  if (req.query.status) q.status = String(req.query.status);
+  if (req.query.status === 'active') q.status = { $ne: 'completed' };
+  else if (req.query.status) q.status = String(req.query.status);
   if (req.query.broker && mongoose.Types.ObjectId.isValid(req.query.broker)) q['brokerSnapshot.broker'] = req.query.broker;
   const ewayFilter = ewayExpiryFilter(req.query.ewayStatus, now);
   if (ewayFilter) Object.assign(q, ewayFilter);
@@ -120,9 +143,74 @@ function listQuery(req, now = new Date()) {
 }
 
 async function listLoads(req, res, next) { try { const page = Math.max(1, parseInt(req.query.page, 10) || 1); const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20)); const query = listQuery(req); const [results, total] = await Promise.all([Load.find(query).sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(), Load.countDocuments(query)]); return res.json({ success: true, data: { results, total, page, pages: Math.ceil(total / limit) || 1, limit } }); } catch (err) { return next(err); } }
-async function getLoad(req, res, next) { try { if (!mongoose.Types.ObjectId.isValid(req.params.id)) return error(res, 400, 'Invalid load ID format'); const load = await Load.findById(req.params.id).lean(); if (!load) return error(res, 404, 'Load not found'); return res.json({ success: true, data: load }); } catch (err) { return next(err); } }
+async function getLoad(req, res, next) { try { if (!mongoose.Types.ObjectId.isValid(req.params.id)) return error(res, 400, 'Invalid load ID format'); const load = await Load.findById(req.params.id).lean(); if (!load) return error(res, 404, 'Load not found'); load.remarks = Array.isArray(load.remarks) ? load.remarks.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)) : []; return res.json({ success: true, data: load }); } catch (err) { return next(err); } }
+
+async function addLoadRemark(req, res, next) {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return error(res, 400, 'Invalid load ID format');
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text) return error(res, 400, 'Remark text is required');
+    if (text.length > 1500) return error(res, 400, 'Remark must be 1500 characters or fewer');
+
+    const actor = {
+      id: req.identity.id,
+      accountType: req.identity.accountType,
+      displayName: req.identity.name || req.identity.username || '',
+    };
+    const remark = {
+      text,
+      createdAt: new Date(),
+      createdBy: actor.id,
+      displayName: actor.displayName,
+      accountType: actor.accountType,
+    };
+    const load = await Load.findOneAndUpdate(
+      { _id: req.params.id },
+      { $push: { remarks: { $each: [remark], $sort: { createdAt: 1 } } } },
+      { new: true, runValidators: true },
+    );
+    if (!load) return error(res, 404, 'Load not found');
+    return res.status(201).json({ success: true, message: 'Load remark added successfully', data: load });
+  } catch (err) { return next(err); }
+}
 async function updateLoad(req, res, next) { try { if (!mongoose.Types.ObjectId.isValid(req.params.id)) return error(res, 400, 'Invalid load ID format'); const prepared = await prepare(req, true); if (Object.keys(prepared.errors).length) return error(res, 400, 'Validation failed', prepared.errors); if (req.body.lrNumber && await Load.exists({ lrNumber: req.body.lrNumber.trim(), _id: { $ne: req.params.id } })) return error(res, 409, 'A load with this LR number already exists'); const current = await Load.findById(req.params.id); if (!current) return error(res, 404, 'Load not found'); const actor = identity(req); const changes = buildUpdate(req.body, prepared.resolved, actor); changes.history = [...(current.history || []), { event: 'edited', previousStatus: current.status, newStatus: changes.status || current.status, user: actor.id, accountType: actor.accountType, displayName: actor.displayName }]; const load = await Load.findByIdAndUpdate(req.params.id, changes, { new: true, runValidators: true }); return res.json({ success: true, message: 'Load updated successfully', data: load }); } catch (err) { return next(err); } }
-async function updateStatus(req, res, next) { try { if (!mongoose.Types.ObjectId.isValid(req.params.id)) return error(res, 400, 'Invalid load ID format'); const nextStatus = req.body?.status; if (!STATUSES.includes(nextStatus)) return error(res, 400, 'Invalid load status'); const current = await Load.findById(req.params.id); if (!current) return error(res, 404, 'Load not found'); const allowed = { pending_loading: 'loaded', loaded: 'in_transit', in_transit: 'completed' }; if (allowed[current.status] !== nextStatus) return error(res, 409, `Cannot change status from ${current.status} to ${nextStatus}`); const loadedAt = req.body.loadedAt ? new Date(req.body.loadedAt) : current.loadedAt; const unloadedAt = req.body.unloadedAt ? new Date(req.body.unloadedAt) : current.unloadedAt; if (nextStatus === 'loaded' && (!loadedAt || Number.isNaN(loadedAt.getTime()))) return error(res, 400, 'Loaded status requires a valid load time'); if (nextStatus === 'completed' && (!loadedAt || !unloadedAt || Number.isNaN(unloadedAt.getTime()))) return error(res, 400, 'Completed status requires valid load and unload times'); if (loadedAt && unloadedAt && unloadedAt < loadedAt) return error(res, 400, 'Unload time cannot be earlier than load time'); const actor = identity(req); const event = nextStatus === 'loaded' ? 'marked_loaded' : nextStatus === 'in_transit' ? 'marked_in_transit' : 'completed'; const update = { status: nextStatus, updatedBy: actor.id, updatedByAccountType: actor.accountType, history: [...(current.history || []), { event, previousStatus: current.status, newStatus: nextStatus, user: actor.id, accountType: actor.accountType, displayName: actor.displayName }] }; if (nextStatus === 'loaded') update.loadedAt = loadedAt; if (nextStatus === 'completed') update.unloadedAt = unloadedAt; const load = await Load.findOneAndUpdate({ _id: req.params.id, status: current.status }, update, { new: true, runValidators: true }); if (!load) return error(res, 409, 'Load status changed. Refresh and try again.'); return res.json({ success: true, message: `Load ${nextStatus === 'completed' ? 'completed' : `marked as ${nextStatus.replace('_', ' ')}`} successfully`, data: load }); } catch (err) { return next(err); } }
+async function transitionStatus(req, res, next, requestedStatus) {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return error(res, 400, 'Invalid load ID format');
+    const current = await Load.findById(req.params.id);
+    if (!current) return error(res, 404, 'Load not found');
+    const allowed = { pending_loading: 'loaded', loaded: 'in_transit', in_transit: 'completed' };
+    if (allowed[current.status] !== requestedStatus) return error(res, 409, `Cannot change status from ${current.status} to ${requestedStatus}`);
+
+    const loadedAt = requestedStatus === 'loaded' && req.body?.loadedAt !== undefined ? new Date(req.body.loadedAt) : current.loadedAt;
+    const unloadedAt = requestedStatus === 'completed' ? parseDeliveryDateTime(req.body) : current.unloadedAt;
+    if (requestedStatus === 'loaded' && (!loadedAt || Number.isNaN(new Date(loadedAt).getTime()))) return error(res, 400, 'Loaded status requires a valid load time');
+    if (requestedStatus === 'completed' && (!current.loadedAt || Number.isNaN(new Date(current.loadedAt).getTime()) || !unloadedAt)) return error(res, 400, 'Completed status requires a valid delivery date and time');
+    if (requestedStatus === 'completed' && unloadedAt < new Date(current.loadedAt)) return error(res, 400, 'Delivery time cannot be earlier than load time');
+
+    const actor = identity(req);
+    const event = requestedStatus === 'loaded' ? 'marked_loaded' : requestedStatus === 'in_transit' ? 'marked_in_transit' : 'completed';
+    const historyEvent = { event, previousStatus: current.status, newStatus: requestedStatus, user: actor.id, accountType: actor.accountType, displayName: actor.displayName };
+    if (requestedStatus === 'completed') historyEvent.at = unloadedAt;
+    const update = { status: requestedStatus, updatedBy: actor.id, updatedByAccountType: actor.accountType, history: [...(current.history || []), historyEvent] };
+    if (requestedStatus === 'loaded') update.loadedAt = loadedAt;
+    if (requestedStatus === 'completed') update.unloadedAt = unloadedAt;
+    const load = await Load.findOneAndUpdate({ _id: req.params.id, status: current.status }, update, { new: true, runValidators: true });
+    if (!load) return error(res, 409, 'Load status changed. Refresh and try again.');
+    const message = requestedStatus === 'completed' ? 'Load marked as delivered successfully' : requestedStatus === 'in_transit' ? 'Load marked as in transit successfully' : 'Load marked as loaded successfully';
+    return res.json({ success: true, message, data: load });
+  } catch (err) { return next(err); }
+}
+
+async function updateStatus(req, res, next) {
+  const nextStatus = req.body?.status;
+  if (!STATUSES.includes(nextStatus)) return error(res, 400, 'Invalid load status');
+  return transitionStatus(req, res, next, nextStatus);
+}
+
+async function markDelivered(req, res, next) {
+  return transitionStatus(req, res, next, 'completed');
+}
 async function getStats(req, res, next) { try { const now = new Date(); const [total, grouped, loadedToday, ewayExpiringSoon, ewayExpiresToday, ewayExpired] = await Promise.all([Load.countDocuments(), Load.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]), Load.countDocuments({ loadedAt: { $gte: new Date(now.getFullYear(), now.getMonth(), now.getDate()) } }), Load.countDocuments(ewayExpiryFilter('expiringSoon', now)), Load.countDocuments(ewayExpiryFilter('expiresToday', now)), Load.countDocuments(ewayExpiryFilter('expired', now))]); const counts = Object.fromEntries(grouped.map((item) => [item._id, item.count])); return res.json({ success: true, data: { total, pendingLoading: counts.pending_loading || 0, loaded: counts.loaded || 0, inTransit: counts.in_transit || 0, completed: counts.completed || 0, loadedToday, ewayExpiringSoon, ewayExpiresToday, ewayExpired } }); } catch (err) { return next(err); } }
 
-module.exports = { createLoad, listLoads, listQuery, getLoad, updateLoad, updateStatus, getStats, validateBody };
+module.exports = { createLoad, listLoads, listQuery, getLoad, addLoadRemark, updateLoad, updateStatus, markDelivered, getStats, validateBody, parseDeliveryDateTime };

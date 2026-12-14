@@ -1,8 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Broker = require('../models/Broker');
+const Vehicle = require('../models/Vehicle');
 const { validateBrokerInput } = require('../validators/brokerValidator');
 const { formatBrokerResponse } = require('../utils/brokerSummary');
+const { createBroker, updateBroker } = require('../controllers/brokerController');
+
+function response() {
+  let statusCode = 200; let body;
+  return { status(code) { statusCode = code; return this; }, json(value) { body = value; return this; }, result() { return { status: statusCode, body }; } };
+}
 
 test('accepts distinct decimal capabilities alongside legacy vehicle types', () => {
   const capabilities = [
@@ -38,4 +45,112 @@ test('returns an empty list for legacy records and distinguishes omitted updates
   assert.deepEqual(formatBrokerResponse({ vehicleTypes: ['Open Body'] }).vehicleCapabilities, []);
   assert.deepEqual(validateBrokerInput({ notes: 'Updated' }, true).sanitized, { notes: 'Updated' });
   assert.deepEqual(validateBrokerInput({ vehicleCapabilities: [] }, true).sanitized, { vehicleCapabilities: [] });
+});
+
+test('stores route-specific capabilities with flexible capacity strings and canonical units', () => {
+  const routes = [
+    { from: ' BHIWANDI ', to: 'Chennai', vehicleType: ' Container ', capacity: ' 15-20 ', capacityUnit: 'mt' },
+    { from: 'Bhiwandi', to: 'Delhi', vehicleType: 'Full Body', capacity: 'Up to 25', capacityUnit: 'Ton' },
+    { from: 'Mumbai', to: 'Pune', vehicleType: 'Other - Refrigerated', capacity: '500-1000', capacityUnit: 'kg' },
+  ];
+  const result = validateBrokerInput({ companyName: 'Route Capabilities Co', mobile: '9123456789', routes });
+  assert.equal(result.isValid, true);
+  assert.deepEqual(result.sanitized.routes, [
+    { from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', capacity: '15-20', capacityUnit: 'MT' },
+    { from: 'Bhiwandi', to: 'Delhi', vehicleType: 'Full Body', capacity: 'Up to 25', capacityUnit: 'Ton' },
+    { from: 'Mumbai', to: 'Pune', vehicleType: 'Other - Refrigerated', capacity: '500-1000', capacityUnit: 'KG' },
+  ]);
+  const broker = new Broker(result.sanitized);
+  assert.equal(broker.validateSync(), undefined);
+  assert.deepEqual(formatBrokerResponse(broker).routes, result.sanitized.routes);
+});
+
+test('same corridor retains multiple distinct route capabilities instead of deduplicating them', () => {
+  const result = validateBrokerInput({ routes: [
+    { from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', capacity: '15-20', capacityUnit: 'MT' },
+    { from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Trailer', capacity: '25-30', capacityUnit: 'MT' },
+  ] }, true);
+  assert.equal(result.isValid, true);
+  assert.equal(result.sanitized.routes.length, 2);
+  assert.deepEqual(result.sanitized.routes.map((route) => route.vehicleType), ['Container', 'Trailer']);
+});
+
+test('route-wise capabilities remain optional for existing records and old route payloads', () => {
+  const legacy = { name: 'Legacy Broker', companyName: 'Legacy Co', mobile: '9123456789', routes: [{ from: 'Delhi', to: 'Jaipur' }], vehicleTypes: ['Open Body'], vehicleCapabilities: [{ vehicleType: 'Open Body', capacityTons: 15 }] };
+  assert.equal(new Broker(legacy).validateSync(), undefined);
+  const result = validateBrokerInput({ routes: [{ from: 'Delhi', to: 'Jaipur' }] }, true);
+  assert.equal(result.isValid, true);
+  assert.deepEqual(result.sanitized.routes, [{ from: 'Delhi', to: 'Jaipur' }]);
+});
+
+test('rejects missing route endpoints and malformed route objects', () => {
+  for (const routes of [
+    [{ to: 'Chennai' }], [{ from: 'Bhiwandi' }], [null], [[]], ['route'], [{ from: 12, to: 'Chennai' }],
+  ]) {
+    const result = validateBrokerInput({ routes }, true);
+    assert.equal(result.isValid, false);
+    assert.ok(result.errors.routes);
+  }
+});
+
+test('supplied route capability fields are validated and bounded', () => {
+  const base = { from: 'Bhiwandi', to: 'Chennai' };
+  const invalidRoutes = [
+    { ...base, vehicleType: '' },
+    { ...base, vehicleType: 'Trailer', capacity: '15-20', capacityUnit: 'Litre' },
+    { ...base, vehicleType: 'x'.repeat(101), capacity: '15', capacityUnit: 'MT' },
+    { ...base, vehicleType: 'Trailer', capacity: 'x'.repeat(51), capacityUnit: 'MT' },
+    { ...base, vehicleType: 4, capacity: '15', capacityUnit: 'MT' },
+  ];
+  for (const route of invalidRoutes) {
+    const result = validateBrokerInput({ routes: [route] }, true);
+    assert.equal(result.isValid, false);
+    assert.ok(result.errors.routes);
+  }
+});
+
+test('route capability fields remain optional, and numeric capacity input is stored as text', () => {
+  const partial = validateBrokerInput({ routes: [{ from: 'Delhi', to: 'Jaipur', vehicleType: 'Trailer' }] }, true);
+  assert.equal(partial.isValid, true);
+  assert.deepEqual(partial.sanitized.routes, [{ from: 'Delhi', to: 'Jaipur', vehicleType: 'Trailer' }]);
+  const numeric = validateBrokerInput({ routes: [{ from: 'Delhi', to: 'Jaipur', capacity: 15, capacityUnit: 'KG' }] }, true);
+  assert.equal(numeric.isValid, true);
+  assert.deepEqual(numeric.sanitized.routes, [{ from: 'Delhi', to: 'Jaipur', capacity: '15', capacityUnit: 'KG' }]);
+  assert.equal(validateBrokerInput({ routes: [{ from: 'Delhi', to: 'Jaipur', capacity: -2 }] }, true).isValid, false);
+});
+
+test('Broker create API accepts and returns route-wise capabilities', async (t) => {
+  t.mock.method(Broker, 'findOne', async () => null);
+  t.mock.method(Broker, 'create', async (data) => new Broker(data));
+  const res = response();
+  await createBroker({ body: {
+    companyName: 'New Route Broker', mobile: '9123456789',
+    routes: [{ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', capacity: '15-20', capacityUnit: 'MT' }],
+  } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.deepEqual(res.result().body.data.routes, [{ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', capacity: '15-20', capacityUnit: 'MT' }]);
+});
+
+test('legacy Broker edits preserve route capabilities omitted by an older From/To-only client', async (t) => {
+  const id = new Broker()._id;
+  const existingRoute = { from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', capacity: '15-20', capacityUnit: 'MT' };
+  const broker = { _id: id, mobile: '9123456789', isArchived: false, routes: [existingRoute], async save() { return this; } };
+  t.mock.method(Broker, 'findById', async () => broker);
+  t.mock.method(Vehicle, 'find', async () => []);
+  const res = response();
+  await updateBroker({ params: { id: String(id) }, body: { routes: [{ from: 'Bhiwandi', to: 'Chennai' }] } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.deepEqual(broker.routes, [existingRoute]);
+  assert.deepEqual(res.result().body.data.routes, [existingRoute]);
+});
+
+test('Broker update accepts explicit route capability changes', async (t) => {
+  const id = new Broker()._id;
+  const broker = { _id: id, mobile: '9123456789', isArchived: false, routes: [{ from: 'Bhiwandi', to: 'Chennai' }], async save() { return this; } };
+  t.mock.method(Broker, 'findById', async () => broker);
+  t.mock.method(Vehicle, 'find', async () => []);
+  const res = response();
+  await updateBroker({ params: { id: String(id) }, body: { routes: [{ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Trailer', capacity: '25-30', capacityUnit: 'MT' }] } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.deepEqual(res.result().body.data.routes, [{ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Trailer', capacity: '25-30', capacityUnit: 'MT' }]);
 });

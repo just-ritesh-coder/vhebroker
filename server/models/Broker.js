@@ -13,6 +13,10 @@ const RouteSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    // Route-specific capability fields are optional for legacy Broker records.
+    vehicleType: { type: String, trim: true, maxlength: 100 },
+    capacity: { type: String, trim: true, maxlength: 50 },
+    capacityUnit: { type: String, enum: ['MT', 'KG', 'Ton'] },
   },
   { _id: false }
 );

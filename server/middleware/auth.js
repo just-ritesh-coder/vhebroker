@@ -19,7 +19,7 @@ async function authenticateAny(req, res, next) {
       return next();
     }
     const admin = await Admin.findById(decoded.id);
-    if (!admin || !admin.isActive) return res.status(401).json({ success: false, error: { message: 'Invalid admin session', statusCode: 401 } });
+    if (!admin || !admin.isActive || Number(decoded.tokenVersion || 0) !== Number(admin.tokenVersion || 0)) return res.status(401).json({ success: false, error: { message: 'Invalid admin session', statusCode: 401 } });
     req.admin = admin;
     req.identity = { id: admin._id, name: admin.name, email: admin.email, role: admin.role, accountType: 'admin', lastLoginAt: admin.lastLoginAt };
     return next();
@@ -84,7 +84,7 @@ const authenticateAdmin = async (req, res, next) => {
 
     const admin = await Admin.findById(decoded.id);
 
-    if (!admin) {
+    if (!admin || Number(decoded.tokenVersion || 0) !== Number(admin.tokenVersion || 0)) {
       return res.status(401).json({
         success: false,
         error: {

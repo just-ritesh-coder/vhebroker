@@ -1,5 +1,5 @@
 const mongoose = require('mongoose');
-const { Party, ProposalEmailLog } = require('../models');
+const { Party, ProposalEmailLog, Load } = require('../models');
 const { nextSendAtForAutomation } = require('../utils/proposalSchedule');
 const { sendProposalEmail, sanitizeEmailError, validEmail } = require('../services/proposalEmailService');
 
@@ -215,4 +215,35 @@ async function sendPartyProposal(req, res, next) {
   } catch (error) { return next(error); }
 }
 
-module.exports = { getParties, getPartyStats, getPartyById, createParty, updateParty, updatePartyStatus, updateProposalAutomation, getPartyEmailLogs, sendPartyProposal };
+async function permanentlyDeleteParty(req, res, next) {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return invalidId(res);
+    const party = await Party.findById(req.params.id);
+    if (!party) return res.status(404).json({ success: false, error: { message: 'Party not found', statusCode: 404 } });
+
+    const [loads, proposalEmailLogs] = await Promise.all([
+      Load.countDocuments({ $or: [{ 'consignor.party': party._id }, { 'consignee.party': party._id }] }),
+      ProposalEmailLog.countDocuments({ party: party._id }),
+    ]);
+    const dependencies = [
+      ...(loads ? [{ type: 'Loads / LRs', count: loads }] : []),
+      ...(proposalEmailLogs ? [{ type: 'Proposal email history', count: proposalEmailLogs }] : []),
+    ];
+    if (dependencies.length) {
+      return res.status(409).json({
+        success: false,
+        error: {
+          message: 'Cannot permanently delete this Party because linked business history exists. Deactivate it instead.',
+          statusCode: 409,
+          details: { dependencies },
+        },
+      });
+    }
+
+    const deleted = await Party.findOneAndDelete({ _id: party._id });
+    if (!deleted) return res.status(404).json({ success: false, error: { message: 'Party not found', statusCode: 404 } });
+    return res.json({ success: true, message: 'Party permanently deleted' });
+  } catch (error) { return next(error); }
+}
+
+module.exports = { getParties, getPartyStats, getPartyById, createParty, updateParty, updatePartyStatus, updateProposalAutomation, getPartyEmailLogs, sendPartyProposal, permanentlyDeleteParty };
