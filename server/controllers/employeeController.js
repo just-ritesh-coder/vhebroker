@@ -51,8 +51,11 @@ function validId(res, id) {
 }
 
 async function ensureUnique(value, id = null) {
-  const adminCollision = await Admin.findOne({ username: value.username }).select('_id username');
-  if (adminCollision) return adminCollision;
+  const [adminCollision, adminEmailCollision] = await Promise.all([
+    Admin.findOne({ username: value.username }).select('_id username'),
+    value.email ? Admin.findOne({ email: value.email }).select('_id email') : null,
+  ]);
+  if (adminCollision || adminEmailCollision) return adminCollision || adminEmailCollision;
   const conditions = [{ username: value.username }];
   if (value.email) conditions.push({ email: value.email });
   const query = { $or: conditions };

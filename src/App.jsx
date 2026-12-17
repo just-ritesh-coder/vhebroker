@@ -29,6 +29,8 @@ function AuthenticatedApp() {
     const dialog = dialogs[dialogs.length - 1];
     if (dialog) {
       dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    } else if (document.querySelector('[data-mobile-drawer-open="true"]')) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     } else if (isAuthenticated && (pathname !== '/' || search)) {
       if (canGoBack && window.history.state?.idx > 0) navigate(-1);
       else navigate(pathname.startsWith('/vhe-q/') ? '/vhe-q' : '/', { replace: true });

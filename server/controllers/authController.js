@@ -184,8 +184,9 @@ const updateAdminCredentials = async (req, res, next) => {
   try {
     const currentPassword = req.body?.currentPassword;
     const hasUsername = Object.prototype.hasOwnProperty.call(req.body || {}, 'username');
+    const hasEmail = Object.prototype.hasOwnProperty.call(req.body || {}, 'email');
     const hasNewPassword = Object.prototype.hasOwnProperty.call(req.body || {}, 'newPassword');
-    if (typeof currentPassword !== 'string' || !currentPassword || (!hasUsername && !hasNewPassword)) {
+    if (typeof currentPassword !== 'string' || !currentPassword || (!hasUsername && !hasEmail && !hasNewPassword)) {
       return res.status(400).json({ success: false, error: { message: 'Current password and at least one new credential are required', statusCode: 400 } });
     }
 
@@ -196,6 +197,17 @@ const updateAdminCredentials = async (req, res, next) => {
     }
 
     const updates = {};
+    if (hasEmail) {
+      if (typeof req.body.email !== 'string') return res.status(400).json({ success: false, error: { message: 'A valid Admin email address is required', statusCode: 400 } });
+      const email = req.body.email.trim().toLowerCase();
+      if (!/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ success: false, error: { message: 'A valid Admin email address is required', statusCode: 400 } });
+      const [existingAdminEmail, existingEmployeeEmail] = await Promise.all([
+        Admin.findOne({ email, _id: { $ne: admin._id } }).select('_id'),
+        Employee.findOne({ email }).select('_id'),
+      ]);
+      if (existingAdminEmail || existingEmployeeEmail) return res.status(409).json({ success: false, error: { message: 'Email is already in use by another account', statusCode: 409 } });
+      updates.email = email;
+    }
     if (hasUsername) {
       if (typeof req.body.username !== 'string') return res.status(400).json({ success: false, error: { message: 'Username must be 3-64 letters, numbers, dots, underscores or hyphens', statusCode: 400 } });
       const username = req.body.username.trim().toLowerCase();
@@ -223,8 +235,8 @@ const updateAdminCredentials = async (req, res, next) => {
     const user = { id: admin._id, name: admin.name, email: admin.email, username: admin.username || '', role: admin.role, accountType: 'admin', lastLoginAt: admin.lastLoginAt };
     return res.status(200).json({ success: true, message: 'Admin credentials updated successfully', user });
   } catch (error) {
-    if (error?.code === 11000 && error?.keyPattern?.username) {
-      return res.status(409).json({ success: false, error: { message: 'Username is already in use', statusCode: 409 } });
+    if (error?.code === 11000 && (error?.keyPattern?.username || error?.keyPattern?.email)) {
+      return res.status(409).json({ success: false, error: { message: error?.keyPattern?.email ? 'Admin email is already in use' : 'Username is already in use', statusCode: 409 } });
     }
     return next(error);
   }

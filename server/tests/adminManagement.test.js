@@ -35,6 +35,14 @@ test('rejects Admin username collisions with Admins or Employees and weak passwo
   assert.equal(weak.result().status, 400);
 });
 
+test('Admin email cannot collide with an existing Employee email', async (t) => {
+  t.mock.method(Admin, 'findOne', () => selected(null));
+  t.mock.method(Employee, 'findOne', (query) => selected(query.email ? { _id: 'employee-1' } : null));
+  const res = response();
+  await createAdmin({ body: { name: 'New Admin', username: 'new.admin', email: 'employee@example.test', password: 'a123' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 409);
+});
+
 test('lists only safe Admin fields with pagination', async (t) => {
   const admin = record();
   let query;
@@ -57,6 +65,30 @@ test('updates allow-listed Admin profile fields and rejects duplicate usernames'
   await updateAdmin({ params: { id: '507f1f77bcf86cd799439011' }, body: { name: 'Updated', username: 'updated.admin', email: 'updated@example.test', isActive: false, passwordHash: 'ignored' } }, res, (error) => { throw error; });
   assert.equal(res.result().status, 200);
   assert.equal(res.result().body.data.isActive, true);
+});
+
+test('self profile updates require and verify current password', async (t) => {
+  const self = record({ passwordHash: bcrypt.hashSync('CurrentPass1', 4) });
+  t.mock.method(Admin, 'findById', () => selected(self));
+  let updated = false;
+  t.mock.method(Admin, 'findOne', () => selected(null));
+  t.mock.method(Employee, 'findOne', () => selected(null));
+  t.mock.method(Admin, 'findByIdAndUpdate', async () => { updated = true; return self; });
+
+  const missingPassword = response();
+  await updateAdmin({ params: { id: String(self._id) }, admin: { _id: self._id }, body: { name: 'Changed', username: 'changed.admin', email: 'changed@example.test' } }, missingPassword, (error) => { throw error; });
+  assert.equal(missingPassword.result().status, 400);
+  assert.equal(updated, false);
+
+  const wrongPassword = response();
+  await updateAdmin({ params: { id: String(self._id) }, admin: { _id: self._id }, body: { name: 'Changed', username: 'changed.admin', email: 'changed@example.test', currentPassword: 'WrongPassword' } }, wrongPassword, (error) => { throw error; });
+  assert.equal(wrongPassword.result().status, 401);
+  assert.equal(updated, false);
+
+  const valid = response();
+  await updateAdmin({ params: { id: String(self._id) }, admin: { _id: self._id }, body: { name: 'Changed', username: 'changed.admin', email: 'changed@example.test', currentPassword: 'CurrentPass1' } }, valid, (error) => { throw error; });
+  assert.equal(valid.result().status, 200);
+  assert.equal(updated, true);
 });
 
 test('prevents self-deactivation and deactivation of the last active Admin', async (t) => {

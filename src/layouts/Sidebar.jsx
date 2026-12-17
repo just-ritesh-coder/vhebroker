@@ -56,7 +56,13 @@ export default function Sidebar({ open, onNavigate }) {
   return (
     <>
     {open && <button type="button" className="mobile-sidebar-backdrop fixed inset-0 z-30 bg-black/40 desktop:hidden" aria-label="Close navigation" onClick={onNavigate} />}
-    <aside id="app-sidebar" className={`mobile-sidebar fixed inset-y-0 left-0 z-40 flex h-full w-[min(230px,85vw)] flex-shrink-0 flex-col select-none overflow-hidden bg-navy-950 transition-[transform,width] duration-200 desktop:relative desktop:z-auto desktop:translate-x-0 ${open ? 'translate-x-0 desktop:w-[230px]' : '-translate-x-full desktop:w-0'}`}>
+    <aside
+      id="app-sidebar"
+      aria-hidden={!open}
+      inert={!open ? true : undefined}
+      data-mobile-drawer-open={open ? 'true' : 'false'}
+      className={`mobile-sidebar fixed inset-y-0 left-0 z-40 flex w-[min(230px,85vw)] flex-shrink-0 flex-col select-none overflow-hidden bg-navy-950 transition-[transform,width] duration-200 desktop:relative desktop:inset-y-auto desktop:left-auto desktop:h-full desktop:z-auto desktop:translate-x-0 ${open ? 'translate-x-0 pointer-events-auto desktop:w-[230px]' : '-translate-x-full pointer-events-none desktop:pointer-events-auto desktop:w-0'}`}
+    >
       {/* Logo & Brand */}
       <div className="flex items-center gap-3 px-5 py-5 border-b border-white/10">
         <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center flex-shrink-0 shadow-inner overflow-hidden">
@@ -71,7 +77,7 @@ export default function Sidebar({ open, onNavigate }) {
       <div onClick={onNavigate}><SectionSwitch /></div>
 
       {/* Main navigation */}
-      <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
+      <nav aria-label={quoteMode ? 'VHE-Q navigation' : 'Main navigation'} className="min-h-0 flex-1 px-3 py-4 space-y-1 overflow-y-auto">
         <p className="text-navy-400 text-[10px] font-semibold uppercase tracking-widest px-2 mb-2">{quoteMode ? 'VHE-Q' : 'Main Menu'}</p>
         {items.map(({ to, icon: Icon, label }) => (
           <NavLink
@@ -80,7 +86,7 @@ export default function Sidebar({ open, onNavigate }) {
             onClick={onNavigate}
             end={to === '/' || to === '/vhe-q'}
             className={({ isActive }) =>
-              `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 group ${
+              `flex w-full min-w-0 items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 group ${
                 isActive
                   ? 'bg-navy-600 text-white shadow-sm'
                   : 'text-navy-300 hover:bg-white/5 hover:text-white'
@@ -90,7 +96,7 @@ export default function Sidebar({ open, onNavigate }) {
             {({ isActive }) => (
               <>
                 <Icon className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-white' : 'text-navy-400 group-hover:text-white'}`} />
-                <span className="truncate">{label}</span>
+                <span className="min-w-0 flex-1 truncate">{label}</span>
               </>
             )}
           </NavLink>
@@ -105,7 +111,7 @@ export default function Sidebar({ open, onNavigate }) {
             to={to}
             onClick={onNavigate}
             className={({ isActive }) =>
-              `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 group ${
+              `flex w-full min-w-0 items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 group ${
                 isActive
                   ? 'bg-navy-600 text-white'
                   : 'text-navy-300 hover:bg-white/5 hover:text-white'
@@ -115,7 +121,7 @@ export default function Sidebar({ open, onNavigate }) {
             {({ isActive }) => (
               <>
                 <Icon className={`w-4 h-4 flex-shrink-0 ${isActive ? 'text-white' : 'text-navy-400 group-hover:text-white'}`} />
-                <span className="truncate">{label}</span>
+                <span className="min-w-0 flex-1 truncate">{label}</span>
               </>
             )}
           </NavLink>

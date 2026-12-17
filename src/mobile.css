@@ -17,11 +17,23 @@ body {
   .mobile-sidebar {
     top: var(--safe-top);
     bottom: var(--safe-bottom);
+    left: var(--safe-left);
+    width: min(230px, calc(85vw - var(--safe-left) - var(--safe-right)));
   }
 
   .mobile-sidebar-backdrop {
     top: var(--safe-top);
+    right: var(--safe-right);
     bottom: var(--safe-bottom);
+    left: var(--safe-left);
+  }
+
+  .app-main {
+    width: 100%;
+  }
+
+  .app-shell.mobile-drawer-open .app-main {
+    overflow-y: hidden;
   }
 
   .app-main,

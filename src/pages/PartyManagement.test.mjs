@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const page = readFileSync(new URL('./PartyManagement.jsx', import.meta.url), 'utf8');
+const styles = readFileSync(new URL('../mobile.css', import.meta.url), 'utf8');
+const sidebar = readFileSync(new URL('../layouts/Sidebar.jsx', import.meta.url), 'utf8');
+const layout = readFileSync(new URL('../layouts/AppLayout.jsx', import.meta.url), 'utf8');
+
+test('desktop Parties table and mobile cards are mutually exclusive at the app breakpoint', () => {
+  assert.match(page, /hidden overflow-x-auto desktop:block/);
+  assert.match(page, /grid gap-3 p-3 desktop:hidden/);
+  assert.match(page, /<table className="w-full text-sm">/);
+  assert.match(page, /<PartyCard key=\{party\._id\}/);
+});
+
+test('mobile Party cards show names, contact, optional email and GSTIN, status, and proposal state', () => {
+  assert.match(page, /function PartyCard\(/);
+  assert.match(page, /<h2 className="break-words[^>]*>\{party\.companyName\}/);
+  assert.match(page, /party\.contactPerson &&/);
+  assert.match(page, /party\.mobile &&/);
+  assert.match(page, /partyEmail &&/);
+  assert.match(page, /party\.gstin &&/);
+  assert.match(page, /<StatusBadge status=\{party\.status\}/);
+  assert.match(page, /automationLabel/);
+  assert.match(page, /Last sent:/);
+});
+
+test('mobile cards retain View, Send Proposal and current Admin/Employee action permissions', () => {
+  assert.match(page, /onView\(party\)/);
+  assert.match(page, /onSend\(party\)/);
+  assert.match(page, /disabled=\{!partyEmail \|\| sendingNow\}/);
+  assert.match(page, /!isEmployee && <>[\s\S]*onEdit\(party\)[\s\S]*onToggleStatus\(party\)/);
+  assert.match(page, /isAdmin && <DangerButton[^>]*onClick=\{\(\) => onPermanentDelete\(party\)\}/);
+  assert.match(page, /!isAdmin \|\| permanentDeleteConfirmation !== 'DELETE'/);
+  assert.match(page, /isAdmin && <DangerButton[^>]*onClick=\{\(\) => requestPermanentDelete\(viewing\)\}/);
+});
+
+test('Party search and both existing filters retain their API query semantics', () => {
+  assert.match(page, /aria-label="Search parties"/);
+  assert.match(page, /Search company, contact, email or mobile/);
+  assert.match(page, /partyService\.list\(\{ page, limit: 12, q: search\.trim\(\) \|\| undefined, status: status \|\| undefined, automation: automationFilter \|\| undefined \}\)/);
+  assert.match(page, /aria-label="Party status"/);
+  assert.match(page, /aria-label="Automation filter"/);
+  assert.match(page, /setSearch\(e\.target\.value\); setPage\(1\)/);
+});
+
+test('Party pagination stays available and stacks on narrow screens', () => {
+  assert.match(page, /pages > 1/);
+  assert.match(page, /Page \{page\} of \{pages\}/);
+  assert.match(page, /flex flex-col gap-3 py-4 text-sm sm:flex-row/);
+  assert.match(page, /Previous/);
+  assert.match(page, /Next/);
+});
+
+test('Party forms and profile use narrow-screen columns and safe long-text wrapping', () => {
+  assert.match(page, /grid grid-cols-1 sm:grid-cols-2 gap-4 p-6/);
+  assert.match(page, /break-all text-slate-700/);
+  assert.match(page, /font-mono text-xs text-slate-700/);
+  assert.match(page, /grid grid-cols-1 gap-3 mt-3 text-sm sm:grid-cols-2/);
+  assert.match(page, /max-w-7xl mx-auto/);
+  assert.match(page, /flex flex-wrap justify-between gap-2/);
+  assert.match(page, /break-words \[overflow-wrap:anywhere\].*permanently deletes/s);
+  assert.match(page, /flex flex-wrap justify-end gap-2/);
+  assert.match(styles, /\.modal-overlay\s*\{\s*padding:\s*0;/);
+  assert.match(styles, /\.modal-panel\s*\{\s*height:\s*100%;/);
+});
+
+test('Party proposal activity, automation indicators, and Change #7 dependency dialog remain present', () => {
+  assert.match(page, /Proposal Email Activity/);
+  assert.match(page, /Proposal Email Automation/);
+  assert.match(page, /Permanently Delete Party/);
+  assert.match(page, /If historical records are linked, deletion will be blocked/);
+  assert.match(page, /Linked records: \$\{summary\}/);
+});
+
+test('Party navigation closes the mobile drawer, and the drawer does not offset main content', () => {
+  assert.match(sidebar, /to: '\/parties',\s+icon: Building2,\s+label: 'Parties'/);
+  assert.match(sidebar, /onClick=\{onNavigate\}/);
+  assert.match(layout, /if \(!window\.matchMedia\('\(min-width: 1100px\)'\)\.matches\) setSidebarOpen\(false\)/);
+  assert.match(layout, /app-main w-full min-w-0/);
+  assert.match(sidebar, /mobile-sidebar fixed/);
+});

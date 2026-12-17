@@ -4,6 +4,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { Admin, Employee } = require('../models');
 const { login, updateAdminCredentials } = require('../controllers/authController');
+const { createAdmin } = require('../controllers/adminController');
 const { authenticateAdmin } = require('../middleware/auth');
 
 process.env.JWT_SECRET = 'admin-credentials-test-secret-with-more-than-32-chars';
@@ -87,6 +88,75 @@ test('wrong current password blocks credential change', async (t) => {
   assert.equal(result.status, 401);
   assert.equal(result.body.error.code, 'INVALID_CURRENT_PASSWORD');
   assert.equal(admin.username, undefined);
+});
+
+test('Admin email change is normalized, scoped to the signed-in Admin, and rejects another Admin email', async (t) => {
+  const admin = adminRecord({ _id: 'admin-1', email: 'first@example.test' });
+  let lookup;
+  let collision = false;
+  let employeeCollision = false;
+  setModelQuery(t, Admin, 'findById', (id) => { assert.equal(id, 'admin-1'); return selected(admin); });
+  setModelQuery(t, Admin, 'findOne', (query) => { lookup = query; return selected(collision ? { _id: 'admin-2' } : null); });
+  setModelQuery(t, Employee, 'findOne', () => selected(employeeCollision ? { _id: 'employee-1' } : null));
+  const res = response();
+  await updateAdminCredentials({ admin, body: { currentPassword: 'CurrentPass1', email: ' SECOND@Example.Test ' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(lookup.email, 'second@example.test');
+  assert.equal(lookup._id.$ne, 'admin-1');
+  assert.equal(admin.email, 'second@example.test');
+  assert.equal(res.result().body.user.id, 'admin-1');
+
+  collision = true;
+  const collisionResponse = response();
+  await updateAdminCredentials({ admin, body: { currentPassword: 'CurrentPass1', email: 'other@example.test' } }, collisionResponse, (error) => { throw error; });
+  assert.equal(collisionResponse.result().status, 409);
+  assert.equal(admin.email, 'second@example.test');
+
+  collision = false;
+  employeeCollision = true;
+  const employeeCollisionResponse = response();
+  await updateAdminCredentials({ admin, body: { currentPassword: 'CurrentPass1', email: 'employee@example.test' } }, employeeCollisionResponse, (error) => { throw error; });
+  assert.equal(employeeCollisionResponse.result().status, 409);
+  assert.equal(admin.email, 'second@example.test');
+});
+
+test('Admin email changes reject invalid email and wrong current password', async (t) => {
+  const invalid = await performCredentialUpdate(t, adminRecord(), { currentPassword: 'CurrentPass1', email: 'bad-email' });
+  assert.equal(invalid.status, 400);
+  const wrongPassword = await performCredentialUpdate(t, adminRecord(), { currentPassword: 'WrongPass', email: 'new@example.test' });
+  assert.equal(wrongPassword.status, 401);
+});
+
+test('two Admin accounts retain independent credentials and authenticate separately', async (t) => {
+  const adminOne = adminRecord({ _id: 'admin-1', username: 'admin.one', email: 'one@example.test' });
+  const accounts = [adminOne];
+  const findAdmin = (query) => accounts.find((account) =>
+    (query.username && account.username === query.username) || (query.email && account.email === query.email),
+  ) || null;
+  setModelQuery(t, Admin, 'findOne', (query) => selected(findAdmin(query)));
+  setModelQuery(t, Employee, 'findOne', () => selected(null));
+  t.mock.method(Admin, 'create', async (data) => {
+    const created = adminRecord({ ...data, _id: 'admin-2' });
+    accounts.push(created);
+    return created;
+  });
+
+  const createResponse = response();
+  await createAdmin({ body: { name: 'Admin Two', username: 'admin.two', email: 'two@example.test', password: 'SecondPass2' } }, createResponse, (error) => { throw error; });
+  assert.equal(createResponse.result().status, 201);
+  assert.equal(accounts.length, 2);
+  assert.equal(adminOne.username, 'admin.one');
+  assert.equal(adminOne.email, 'one@example.test');
+  assert.equal(await bcrypt.compare('CurrentPass1', adminOne.passwordHash), true);
+
+  const firstLogin = await performLogin({ accountType: 'admin', identifier: 'admin.one', password: 'CurrentPass1' });
+  const secondLogin = await performLogin({ accountType: 'admin', identifier: 'two@example.test', password: 'SecondPass2' });
+  const crossedPassword = await performLogin({ accountType: 'admin', identifier: 'admin.two', password: 'CurrentPass1' });
+  assert.equal(firstLogin.status, 200);
+  assert.equal(jwt.verify(firstLogin.body.token, process.env.JWT_SECRET).id, 'admin-1');
+  assert.equal(secondLogin.status, 200);
+  assert.equal(jwt.verify(secondLogin.body.token, process.env.JWT_SECRET).id, 'admin-2');
+  assert.equal(crossedPassword.status, 401);
 });
 
 test('duplicate Admin and Employee usernames are rejected', async (t) => {

@@ -55,7 +55,11 @@ async function usernameTaken(username, id = null) {
 }
 
 async function emailTaken(email, id = null) {
-  return Boolean(await Admin.findOne({ email, ...(id ? { _id: { $ne: id } } : {}) }).select('_id'));
+  const [admin, employee] = await Promise.all([
+    Admin.findOne({ email, ...(id ? { _id: { $ne: id } } : {}) }).select('_id'),
+    Employee.findOne({ email }).select('_id'),
+  ]);
+  return Boolean(admin || employee);
 }
 
 async function listAdmins(req, res, next) {
@@ -101,6 +105,12 @@ async function updateAdmin(req, res, next) {
     if (!validId(res, req.params.id)) return;
     const { errors, value } = validateProfile(req.body);
     if (Object.keys(errors).length) return sendValidation(res, errors);
+    if (String(req.params.id) === String(req.admin?._id)) {
+      const currentPassword = req.body?.currentPassword;
+      if (typeof currentPassword !== 'string' || !currentPassword) return res.status(400).json({ success: false, error: { message: 'Current password is required to change your Admin credentials', statusCode: 400 } });
+      const self = await Admin.findById(req.params.id).select('+passwordHash');
+      if (!self || !(await bcrypt.compare(currentPassword, self.passwordHash))) return res.status(401).json({ success: false, error: { code: 'INVALID_CURRENT_PASSWORD', message: 'Current password is incorrect', statusCode: 401 } });
+    }
     const [usernameCollision, hasEmail] = await Promise.all([usernameTaken(value.username, req.params.id), emailTaken(value.email, req.params.id)]);
     if (usernameCollision.admin) return res.status(409).json({ success: false, error: { message: 'Admin username already exists', statusCode: 409 } });
     if (usernameCollision.employee) return res.status(409).json({ success: false, error: { message: 'Admin username conflicts with an Employee username', statusCode: 409 } });

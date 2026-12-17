@@ -66,7 +66,7 @@ export default function Dashboard() {
         </p>
       )}
 
-      <div className="grid grid-cols-3 gap-2 desktop:gap-4 mb-5" aria-busy={loading}>
+      <div className="grid grid-cols-1 min-[640px]:grid-cols-2 desktop:grid-cols-3 gap-2 desktop:gap-4 mb-5" aria-busy={loading}>
         <StatCard title="Total Brokers" value={stats?.totalBrokers ?? '—'}
           icon={<Users className="w-5 h-5" />} color="navy" onClick={openBrokers} />
         <StatCard title="Active Brokers" value={stats?.activeBrokers ?? '—'}

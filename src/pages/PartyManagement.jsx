@@ -72,7 +72,47 @@ function PartyForm({ value, onChange, errors, canConfigure = true }) {
 
 function Detail({ label, value, icon }) {
   if (!value) return null;
-  return <div className="flex gap-3 items-start"><span className="text-navy-600 mt-0.5">{icon}</span><div><p className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">{label}</p><p className="text-sm text-slate-700 break-words">{value}</p></div></div>;
+  return <div className="flex min-w-0 items-start gap-3"><span className="text-navy-600 mt-0.5 shrink-0">{icon}</span><div className="min-w-0"><p className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold">{label}</p><p className="break-words text-sm text-slate-700 [overflow-wrap:anywhere]">{value}</p></div></div>;
+}
+
+function PartyCard({ party, isEmployee, isAdmin, sendingNow, onView, onSend, onEdit, onToggleStatus, onPermanentDelete }) {
+  const automation = automationDefaults(party.proposalAutomation);
+  const partyEmail = party.email?.trim();
+  const automationLabel = automation.enabled ? 'Automation on' : automation.pausedAt ? 'Automation paused' : 'Automation off';
+
+  return (
+    <article className="party-mobile-card min-w-0 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="flex min-w-0 items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="break-words text-base font-semibold leading-snug text-slate-800 [overflow-wrap:anywhere]">{party.companyName}</h2>
+          {party.contactPerson && <p className="mt-1 break-words text-sm text-slate-600 [overflow-wrap:anywhere]">{party.contactPerson}</p>}
+        </div>
+        <StatusBadge status={party.status} />
+      </div>
+
+      <div className="mt-3 grid min-w-0 grid-cols-1 gap-2 text-sm">
+        {party.mobile && <p className="break-words text-slate-700"><span className="font-medium text-slate-500">Mobile: </span>{party.mobile}</p>}
+        {partyEmail && <p className="break-all text-slate-700"><span className="font-medium text-slate-500">Email: </span>{partyEmail}</p>}
+        {party.gstin && <p className="break-all font-mono text-xs text-slate-700"><span className="font-sans font-medium text-slate-500">GSTIN: </span>{party.gstin}</p>}
+      </div>
+
+      <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-slate-100 pt-3 text-xs text-slate-600">
+        <span className={`font-semibold ${automation.enabled ? 'text-emerald-700' : automation.pausedAt ? 'text-amber-700' : 'text-slate-500'}`}>{automationLabel}</span>
+        <span className="break-words">Last sent: {automation.lastSentAt ? formatAutomationDate(automation.lastSentAt) : 'Never'}</span>
+        {automation.enabled && <span className="break-words">Next: {formatAutomationDate(automation.nextSendAt)}</span>}
+      </div>
+
+      <div className="mt-3 flex min-w-0 flex-wrap gap-2 border-t border-slate-100 pt-3">
+        <SecondaryButton className="min-h-11" onClick={() => onView(party)}><Eye className="h-4 w-4" /> View</SecondaryButton>
+        <SecondaryButton className="min-h-11" disabled={!partyEmail || sendingNow} title={partyEmail ? 'Send Proposal' : 'Email address required'} onClick={() => onSend(party)}><Mail className="h-4 w-4" /> Send Proposal</SecondaryButton>
+        {!isEmployee && <>
+          <SecondaryButton className="min-h-11" onClick={() => onEdit(party)}><Pencil className="h-4 w-4" /> Edit</SecondaryButton>
+          <SecondaryButton className="min-h-11" onClick={() => onToggleStatus(party)}><Power className="h-4 w-4" /> {party.status === 'active' ? 'Deactivate' : 'Activate'}</SecondaryButton>
+          {isAdmin && <DangerButton className="min-h-11" onClick={() => onPermanentDelete(party)}><Trash2 className="h-4 w-4" /> Permanently Delete</DangerButton>}
+        </>}
+      </div>
+    </article>
+  );
 }
 
 export default function PartyManagement() {
@@ -252,10 +292,17 @@ export default function PartyManagement() {
       {error && <p role="alert" className="mb-4 p-3 rounded-lg bg-red-50 text-red-700 text-sm">{error}</p>}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         {loading ? <p role="status" className="p-10 text-center text-sm text-slate-500">Loading parties…</p> : parties.length === 0 ? <EmptyState icon={<Building2 className="w-7 h-7" />} title="No parties found" description="Add a company or prospect to start your outreach list." action={<SecondaryButton onClick={openAdd}>Add Party</SecondaryButton>} /> : (
-          <div className="overflow-x-auto"><table className="w-full text-sm"><thead className="bg-slate-50 text-slate-500 text-xs uppercase"><tr><th className="text-left px-4 py-3">Company</th><th className="text-left px-4 py-3">Contact</th><th className="text-left px-4 py-3">Email</th><th className="text-left px-4 py-3">Status</th><th className="text-left px-4 py-3">Automation</th><th className="text-left px-4 py-3">Last Sent</th><th className="text-left px-4 py-3">Next Send</th><th className="text-right px-4 py-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{parties.map((party) => { const automation = automationDefaults(party.proposalAutomation); const partyEmail = party.email?.trim(); return <tr key={party._id} className="hover:bg-slate-50"><td className="px-4 py-3 font-semibold text-slate-800">{party.companyName}</td><td className="px-4 py-3 text-slate-600">{party.contactPerson || '—'}</td><td className="px-4 py-3 text-slate-600">{party.email || '—'}</td><td className="px-4 py-3"><StatusBadge status={party.status} /></td><td className="px-4 py-3"><span className={`text-xs font-semibold ${automation.enabled ? 'text-emerald-700' : automation.pausedAt ? 'text-amber-700' : 'text-slate-400'}`}>{automation.enabled ? 'ON' : automation.pausedAt ? 'Paused' : 'OFF'}</span></td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{formatAutomationDate(automation.lastSentAt)}</td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{automation.enabled ? formatAutomationDate(automation.nextSendAt) : '—'}</td><td className="px-4 py-3"><div className="flex justify-end gap-1"><button aria-label={`View ${party.companyName}`} title="View Party" className="icon-btn" onClick={() => openView(party)}><Eye className="w-4 h-4" /></button><button aria-label={`Send Proposal to ${party.companyName}`} title={partyEmail ? 'Send Proposal' : 'Email address required'} className="icon-btn" disabled={!partyEmail || sendingNow} onClick={() => requestSend(party)}><Mail className="w-4 h-4" /></button>{!isEmployee && <><button aria-label={`Edit ${party.companyName}`} title="Edit Party" className="icon-btn" onClick={() => openEdit(party)}><Pencil className="w-4 h-4" /></button><button aria-label={`${party.status === 'active' ? 'Deactivate' : 'Activate'} ${party.companyName}`} title={party.status === 'active' ? 'Deactivate Party' : 'Activate Party'} className="icon-btn" onClick={() => toggleStatus(party)}><Power className="w-4 h-4" /></button>{isAdmin && <button aria-label={`Permanently delete ${party.companyName}`} title="Permanently Delete" className="icon-btn text-red-600 hover:bg-red-50" onClick={() => requestPermanentDelete(party)}><Trash2 className="w-4 h-4" /></button>}</>}</div></td></tr>; })}</tbody></table></div>
+          <>
+            <div className="hidden overflow-x-auto desktop:block">
+              <table className="w-full text-sm"><thead className="bg-slate-50 text-slate-500 text-xs uppercase"><tr><th className="text-left px-4 py-3">Company</th><th className="text-left px-4 py-3">Contact</th><th className="text-left px-4 py-3">Email</th><th className="text-left px-4 py-3">Status</th><th className="text-left px-4 py-3">Automation</th><th className="text-left px-4 py-3">Last Sent</th><th className="text-left px-4 py-3">Next Send</th><th className="text-right px-4 py-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{parties.map((party) => { const automation = automationDefaults(party.proposalAutomation); const partyEmail = party.email?.trim(); return <tr key={party._id} className="hover:bg-slate-50"><td className="px-4 py-3 font-semibold text-slate-800">{party.companyName}</td><td className="px-4 py-3 text-slate-600">{party.contactPerson || '—'}</td><td className="px-4 py-3 text-slate-600">{party.email || '—'}</td><td className="px-4 py-3"><StatusBadge status={party.status} /></td><td className="px-4 py-3"><span className={`text-xs font-semibold ${automation.enabled ? 'text-emerald-700' : automation.pausedAt ? 'text-amber-700' : 'text-slate-400'}`}>{automation.enabled ? 'ON' : automation.pausedAt ? 'Paused' : 'OFF'}</span></td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{formatAutomationDate(automation.lastSentAt)}</td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{automation.enabled ? formatAutomationDate(automation.nextSendAt) : '—'}</td><td className="px-4 py-3"><div className="flex justify-end gap-1"><button aria-label={`View ${party.companyName}`} title="View Party" className="icon-btn" onClick={() => openView(party)}><Eye className="w-4 h-4" /></button><button aria-label={`Send Proposal to ${party.companyName}`} title={partyEmail ? 'Send Proposal' : 'Email address required'} className="icon-btn" disabled={!partyEmail || sendingNow} onClick={() => requestSend(party)}><Mail className="w-4 h-4" /></button>{!isEmployee && <><button aria-label={`Edit ${party.companyName}`} title="Edit Party" className="icon-btn" onClick={() => openEdit(party)}><Pencil className="w-4 h-4" /></button><button aria-label={`${party.status === 'active' ? 'Deactivate' : 'Activate'} ${party.companyName}`} title={party.status === 'active' ? 'Deactivate Party' : 'Activate Party'} className="icon-btn" onClick={() => toggleStatus(party)}><Power className="w-4 h-4" /></button>{isAdmin && <button aria-label={`Permanently delete ${party.companyName}`} title="Permanently Delete" className="icon-btn text-red-600 hover:bg-red-50" onClick={() => requestPermanentDelete(party)}><Trash2 className="w-4 h-4" /></button>}</>}</div></td></tr>; })}</tbody></table>
+            </div>
+            <div className="grid gap-3 p-3 desktop:hidden">
+              {parties.map((party) => <PartyCard key={party._id} party={party} isEmployee={isEmployee} isAdmin={isAdmin} sendingNow={sendingNow} onView={openView} onSend={requestSend} onEdit={openEdit} onToggleStatus={toggleStatus} onPermanentDelete={requestPermanentDelete} />)}
+            </div>
+          </>
         )}
       </div>
-      {pages > 1 && <div className="flex justify-between items-center py-4 text-sm"><span className="text-slate-500">Page {page} of {pages}</span><div className="flex gap-2"><SecondaryButton disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</SecondaryButton><SecondaryButton disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>Next</SecondaryButton></div></div>}
+      {pages > 1 && <div className="flex flex-col gap-3 py-4 text-sm sm:flex-row sm:items-center sm:justify-between"><span className="text-slate-500">Page {page} of {pages}</span><div className="flex flex-wrap gap-2"><SecondaryButton className="min-h-11" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</SecondaryButton><SecondaryButton className="min-h-11" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>Next</SecondaryButton></div></div>}
 
       <Modal isOpen={Boolean(editing)} onClose={() => setEditing(null)} title={editing === 'new' ? 'Add Party' : 'Edit Party'} size="lg"><PartyForm value={form} onChange={setForm} errors={formErrors} canConfigure={!isEmployee} /><div className="flex justify-end gap-2 px-6 pb-6"><SecondaryButton onClick={() => setEditing(null)}>Cancel</SecondaryButton><PrimaryButton disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save Party'}</PrimaryButton></div></Modal>
       <Modal isOpen={Boolean(viewing)} onClose={() => setViewing(null)} title="Party Profile" size="lg">
@@ -264,7 +311,7 @@ export default function PartyManagement() {
           const automationState = automation.enabled ? 'active' : automation.pausedAt ? 'paused' : 'disabled';
           return (
             <div className="p-6 space-y-5">
-              <div><h3 className="text-lg font-bold text-slate-800">{viewing.companyName}</h3><StatusBadge status={viewing.status} /></div>
+              <div className="min-w-0"><h3 className="break-words text-lg font-bold text-slate-800 [overflow-wrap:anywhere]">{viewing.companyName}</h3><StatusBadge status={viewing.status} /></div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Detail label="Contact Person" value={viewing.contactPerson} icon={<UserRound className="w-4 h-4" />} />
                 <Detail label="Email" value={viewing.email} icon={<Mail className="w-4 h-4" />} />
@@ -275,7 +322,7 @@ export default function PartyManagement() {
               </div>
               <div className="border-t border-slate-100 pt-4">
                 <h4 className="text-sm font-semibold text-slate-700">Proposal Email Automation</h4>
-                <div className="grid grid-cols-2 gap-3 mt-3 text-sm">
+                <div className="grid grid-cols-1 gap-3 mt-3 text-sm sm:grid-cols-2">
                   <Detail label="State" value={automationState === 'active' ? 'Active' : automationState === 'paused' ? 'Paused' : 'Disabled'} icon={<Power className="w-4 h-4" />} />
                   <Detail label="Frequency" value={FREQUENCY_OPTIONS.find((option) => option.value === automation.frequency)?.label || automation.frequency} icon={<Building2 className="w-4 h-4" />} />
                   <Detail label="Send time" value={`${automation.sendTime} (${automation.timezone})`} icon={<Building2 className="w-4 h-4" />} />
@@ -296,8 +343,8 @@ export default function PartyManagement() {
                 <h4 className="text-sm font-semibold text-slate-700">Proposal Email Activity</h4>
                 {logsLoading ? <p className="text-xs text-slate-500 mt-3">Loading activity…</p> : logs.length === 0 ? <p className="text-xs text-slate-500 mt-3">No proposal email activity yet.</p> : <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">{logs.map((log) => <div key={log._id} className="flex items-start justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs"><div><p className="font-semibold text-slate-700">{formatAutomationDate(log.timestamp)} — <span className={log.status === 'sent' ? 'text-emerald-700' : 'text-rose-700'}>{log.status === 'sent' ? 'Sent' : 'Failed'}</span></p><p className="text-slate-500">{log.trigger === 'scheduled' ? 'Scheduled' : 'Manual'} · {log.recipientEmail}</p>{log.failureReason && <p className="text-rose-600 mt-0.5">{log.failureReason}</p>}</div></div>)}</div>}
               </div>
-              {viewing.notes && <div className="border-t border-slate-100 pt-4"><p className="text-xs font-semibold uppercase text-slate-400">Notes</p><p className="text-sm text-slate-700 mt-1 whitespace-pre-wrap">{viewing.notes}</p></div>}
-              {!isEmployee && <div className="flex justify-between">{isAdmin && <DangerButton onClick={() => requestPermanentDelete(viewing)}><Trash2 className="w-4 h-4" /> Permanently Delete</DangerButton>}<SecondaryButton onClick={() => { setViewing(null); openEdit(viewing); }}><Pencil className="w-4 h-4" /> Edit</SecondaryButton></div>}
+              {viewing.notes && <div className="min-w-0 border-t border-slate-100 pt-4"><p className="text-xs font-semibold uppercase text-slate-400">Notes</p><p className="mt-1 break-words whitespace-pre-wrap text-sm text-slate-700 [overflow-wrap:anywhere]">{viewing.notes}</p></div>}
+              {!isEmployee && <div className="flex flex-wrap justify-between gap-2">{isAdmin && <DangerButton className="min-h-11" onClick={() => requestPermanentDelete(viewing)}><Trash2 className="w-4 h-4 shrink-0" /> Permanently Delete</DangerButton>}<SecondaryButton className="min-h-11" onClick={() => { setViewing(null); openEdit(viewing); }}><Pencil className="w-4 h-4" /> Edit</SecondaryButton></div>}
             </div>
           );
         })()}
@@ -305,14 +352,14 @@ export default function PartyManagement() {
       <Modal isOpen={Boolean(permanentDeleteTarget)} onClose={() => { if (!permanentDeleteLoading) setPermanentDeleteTarget(null); }} title="Permanently Delete Party" size="sm">
         {permanentDeleteTarget && <div className="p-6 space-y-4">
           <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-            <p>This action permanently deletes <strong>{permanentDeleteTarget.companyName}</strong> and cannot be undone.</p>
+            <p className="break-words [overflow-wrap:anywhere]">This action permanently deletes <strong>{permanentDeleteTarget.companyName}</strong> and cannot be undone.</p>
               <p className="mt-2">If historical records are linked, deletion will be blocked. Deactivate the Party to retain its history.</p>
           </div>
           {permanentDeleteError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{permanentDeleteError}</p>}
           <label className="block text-sm font-medium text-slate-700">Type DELETE to confirm
             <input aria-label="Type DELETE to confirm Party deletion" value={permanentDeleteConfirmation} onChange={(event) => setPermanentDeleteConfirmation(event.target.value)} className="form-input mt-1" autoComplete="off" />
           </label>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap justify-end gap-2">
             <SecondaryButton disabled={permanentDeleteLoading} onClick={() => setPermanentDeleteTarget(null)}>Cancel</SecondaryButton>
             <DangerButton disabled={permanentDeleteLoading || permanentDeleteConfirmation !== 'DELETE'} onClick={confirmPermanentDelete}>{permanentDeleteLoading ? 'Deleting…' : 'Permanently Delete'}</DangerButton>
           </div>

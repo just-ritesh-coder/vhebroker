@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CalendarClock, ChevronLeft, ChevronRight, Download, Edit3, Eye, Loader2, MessageCircle, Package, Printer, RefreshCw } from 'lucide-react';
+import { AlertTriangle, CalendarClock, ChevronLeft, ChevronRight, Download, Edit3, Eye, Loader2, MessageCircle, Package, PhoneCall, Printer, RefreshCw } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import Modal from '../components/Modal';
 import LoadPrintSheet from '../components/LoadPrintSheet';
@@ -8,9 +8,10 @@ import { PrimaryButton, SecondaryButton } from '../components/Buttons';
 import { ToastContext } from '../layouts/AppLayout';
 import { useAuth } from '../context/AuthContext';
 import { loadService } from '../services/loadService';
-import { openWhatsApp } from '../services/platform.mjs';
+import { isAndroid, openWhatsApp } from '../services/platform.mjs';
 import { downloadLoadPdf } from '../services/loadPdfService.mjs';
 import { buildLoadWhatsAppShare } from '../utils/loadWhatsApp.mjs';
+import { driverTelUri } from '../utils/driverPhone.mjs';
 import { canMarkLoadDelivered, indiaDateTimeDefaults, loadRegisterStatus, loadStatusPresentation } from '../utils/loadWorkflow.mjs';
 import { MAX_LOAD_REMARK_LENGTH, newestFirstRemarks, validateLoadRemark } from '../utils/loadRemarks.mjs';
 import { formatIndiaDate, getEwayBillState } from '../utils/ewayBill.mjs';
@@ -89,6 +90,7 @@ function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onSh
       <div className="load-detail-actions flex flex-wrap gap-2">
         {isAdmin && <SecondaryButton onClick={() => onEdit(load)}><Edit3 className="w-4 h-4" /> Edit Load</SecondaryButton>}
         {transitionAction && <PrimaryButton onClick={() => onTransition(load)}>{transitionAction}</PrimaryButton>}
+        <DriverCallLink number={load.driverMobile} />
         <SecondaryButton onClick={() => onPdf(load)} disabled={downloading}><Download className="w-4 h-4" /> {downloading ? 'Preparing…' : 'Download PDF'}</SecondaryButton>
         <SecondaryButton onClick={onPrint}><Printer className="w-4 h-4" /> Print</SecondaryButton>
         <SecondaryButton onClick={() => onShare(load)}><MessageCircle className="w-4 h-4" /> Share on WhatsApp</SecondaryButton>
@@ -149,6 +151,14 @@ function AttentionCard({ title, value, icon: Icon, tone, active, onClick }) {
     <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${colors[tone]}`}><Icon className="h-5 w-5" /></span>
     <span className="min-w-0"><span className="block truncate text-xs text-slate-500">{title}</span><strong className="text-xl text-slate-800">{value ?? '—'}</strong></span>
   </button>;
+}
+
+function DriverCallLink({ number }) {
+  const href = driverTelUri(number);
+  if (!isAndroid || !href) return null;
+  return <a href={href} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-800" aria-label="Call Driver">
+    <PhoneCall className="h-4 w-4" aria-hidden="true" /> Call Driver
+  </a>;
 }
 
 export default function LoadManagementWorkflow() {
@@ -238,7 +248,7 @@ export default function LoadManagementWorkflow() {
           <td data-label="E-Way Bill" className="table-cell"><span className="block max-w-48 truncate" title={load.ewayBillNumber || ''}>{load.ewayBillNumber || '—'}</span><EwayBadge load={load} /></td>
           <td data-label="Loaded" className="table-cell text-xs whitespace-nowrap">{indiaDateTime(load.loadedAt)}</td>
         </>}
-        <td data-label="Action" className="table-cell table-card-actions"><div className="flex flex-wrap gap-2"><SecondaryButton onClick={() => openLoad(load)}><Eye className="w-4 h-4" /> View</SecondaryButton>{!deliveredView && canMarkLoadDelivered(load) && <PrimaryButton onClick={() => setTransition(load)} className="min-h-10 px-3">Delivery</PrimaryButton>}</div></td>
+        <td data-label="Action" className="table-cell table-card-actions"><div className="flex flex-wrap gap-2"><SecondaryButton onClick={() => openLoad(load)}><Eye className="w-4 h-4" /> View</SecondaryButton><DriverCallLink number={load.driverMobile} />{!deliveredView && canMarkLoadDelivered(load) && <PrimaryButton onClick={() => setTransition(load)} className="min-h-10 px-3">Delivery</PrimaryButton>}</div></td>
       </tr>)}</tbody></table></div>}
       {!loading && !error && total > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3"><span className="text-xs text-slate-500">Page {page} of {pages}</span><div className="flex gap-2"><SecondaryButton disabled={page <= 1} onClick={() => setPage((value) => value - 1)}><ChevronLeft className="w-4 h-4" /> Previous</SecondaryButton><SecondaryButton disabled={page >= pages} onClick={() => setPage((value) => value + 1)}>Next <ChevronRight className="w-4 h-4" /></SecondaryButton></div></div>}
     </div>

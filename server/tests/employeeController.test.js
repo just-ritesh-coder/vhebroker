@@ -26,6 +26,14 @@ test('duplicate username/email is rejected', async (t) => {
   assert.equal(res.result().status, 409);
 });
 
+test('Employee email cannot collide with an existing Admin email', async (t) => {
+  t.mock.method(Admin, 'findOne', (query) => selected(query.email ? { _id: 'admin-1', email: 'used@example.test' } : null));
+  t.mock.method(Employee, 'findOne', () => selected(null));
+  const res = response();
+  await createEmployee({ body: { name: 'New Employee', username: 'new.employee', email: 'USED@example.test', password: 'plain-password1' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 409);
+});
+
 test('admin update is allow-listed and password reset hashes replacement password', async (t) => {
   t.mock.method(Admin, 'findOne', () => selected(null));
   t.mock.method(Employee, 'findOne', () => selected(null));

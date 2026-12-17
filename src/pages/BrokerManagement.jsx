@@ -592,7 +592,7 @@ export default function BrokerManagement() {
       )}
 
       {/* ── Overview Stats ── */}
-      <div className="grid grid-cols-3 gap-2 desktop:gap-4 mb-5">
+      <div className="grid grid-cols-1 min-[640px]:grid-cols-2 desktop:grid-cols-3 gap-2 desktop:gap-4 mb-5">
         <StatCard
           title="Total Brokers"
           value={stats?.totalBrokers ?? '—'}
@@ -1166,10 +1166,10 @@ function BrokerCard({
           </div>
           <div className="min-w-0 flex-1">
             <div className="mobile-wrap flex items-center justify-between gap-2">
-              <h3 className="mobile-untruncate text-sm font-bold text-slate-800 truncate">{b.company_name}</h3>
+              <h3 className="mobile-untruncate break-words text-sm font-bold text-slate-800 [overflow-wrap:anywhere]">{b.company_name}</h3>
               <StatusBadge status={isArchivedView ? 'inactive' : b.status} />
             </div>
-            <p className="text-xs text-slate-500 mt-0.5 truncate">{b.contact_person}</p>
+            <p className="mt-0.5 break-words text-xs text-slate-500 [overflow-wrap:anywhere]">{b.contact_person}</p>
           </div>
         </div>
 
@@ -1183,7 +1183,7 @@ function BrokerCard({
             <span className="font-medium text-slate-700">{b.city ? `${b.city}, ${b.state || ''}` : '—'}</span>
           </div>
           {b.gst_number && (
-            <div className="col-span-2 text-slate-600 truncate" title={b.gst_number}>
+            <div className="col-span-2 break-all text-slate-600" title={b.gst_number}>
               GSTIN: <span className="font-mono font-medium text-slate-700">{b.gst_number}</span>
             </div>
           )}
@@ -1196,7 +1196,7 @@ function BrokerCard({
           <div className="flex flex-wrap gap-1.5">
             {routeCapabilities.slice(0, 3).map(({ route, label }, index) => (
               <span key={`${route.from}-${route.to}-${label}-${index}`} className="inline-flex max-w-full items-center rounded-full bg-navy-50 px-2 py-1 text-[11px] font-medium text-navy-800">
-                <span className="truncate">{label}</span>
+                <span className="break-words whitespace-normal [overflow-wrap:anywhere]">{label}</span>
               </span>
             ))}
             {routeCapabilities.length > 3 && <span className="text-[11px] text-slate-500">+{routeCapabilities.length - 3} more</span>}
