@@ -1,13 +1,14 @@
 const express = require('express');
 const { authenticateAny, requireAdmin } = require('../middleware/auth');
 const {
-  getParties, getPartyStats, getPartyById, createParty, updateParty, updatePartyStatus, updateProposalAutomation, getPartyEmailLogs, sendPartyProposal, permanentlyDeleteParty,
+  getParties, getPartyStats, getPartyById, createParty, updateParty, updatePartyStatus, updateProposalAutomation, getPartyEmailLogs, sendPartyProposal, permanentlyDeleteParty, checkPartyDuplicates,
 } = require('../controllers/partyController');
 
 const router = express.Router();
 router.use(authenticateAny);
 router.get('/stats/summary', getPartyStats);
 router.get('/', getParties);
+router.post('/check-duplicate', checkPartyDuplicates);
 router.post('/', createParty);
 router.get('/:id', getPartyById);
 router.get('/:id/email-logs', getPartyEmailLogs);

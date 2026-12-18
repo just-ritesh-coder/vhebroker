@@ -1,14 +1,23 @@
 {
   "name": "transport-broker-desktop",
-  "version": "1.1.10",
+  "version": "1.1.11",
   "description": "Veer Hanuman Express — Transport Broker Management System",
   "main": "electron/main.js",
   "author": "Veer Hanuman Express",
   "private": true,
+  "engines": {
+    "node": ">=22.12.0 <23.0.0 || >=24.0.0 <25.0.0"
+  },
   "scripts": {
-    "dev": "concurrently \"npm run dev:vite\" \"npm run dev:electron\"",
-    "dev:vite": "vite",
-    "dev:electron": "wait-on http://localhost:5173 && node electron/launch-dev.js",
+    "dev": "node scripts/devMode.mjs preview && concurrently --kill-others --names web,electron --prefix-colors green,magenta \"npm run dev:vite\" \"npm run dev:electron\"",
+    "dev:web": "node scripts/devMode.mjs web-preview && npm run dev:vite",
+    "dev:local": "node scripts/devMode.mjs local && concurrently --kill-others --names server,web,electron --prefix-colors blue,green,magenta \"npm run dev:server\" \"npm run dev:vite:local\" \"npm run dev:electron:local\"",
+    "dev:local:web": "node scripts/devMode.mjs local-web && concurrently --kill-others --names server,web --prefix-colors blue,green \"npm run dev:server\" \"npm run dev:vite:local\"",
+    "dev:server": "cross-env NODE_ENV=development VHE_LOCAL_DEV=true PORT=5000 CORS_ORIGIN=http://localhost:5173,http://127.0.0.1:5173 npm --prefix server run dev",
+    "dev:vite": "cross-env VITE_API_BASE_URL=https://vhebroker.onrender.com/api/v1 vite",
+    "dev:vite:local": "cross-env VITE_API_BASE_URL=http://localhost:5000/api/v1 vite",
+    "dev:electron": "wait-on --timeout 60000 http://localhost:5173 && node electron/launch-dev.js",
+    "dev:electron:local": "wait-on --timeout 60000 http-get://localhost:5000/api/v1/health http://localhost:5173 && node electron/launch-dev.js",
     "test": "node --test",
     "build": "vite build",
     "android:build": "vite build --outDir dist-android",
@@ -42,12 +51,17 @@
     "autoprefixer": "10.4.16",
     "concurrently": "^9.1.2",
     "cross-env": "^7.0.3",
-    "electron": "^33.2.1",
+    "electron": "^42.11.17",
     "electron-builder": "^25.1.8",
     "postcss": "^8.4.49",
     "tailwindcss": "3.4.1",
     "vite": "^6.0.5",
     "wait-on": "^8.0.1"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "7.8.6"
+    }
   },
   "build": {
     "appId": "com.jhaprojects.vhebroker",
@@ -63,6 +77,7 @@
     "files": [
       "dist/**/*",
       "electron/**/*",
+      "!electron/**/*.test.*",
       "package.json",
       "!node_modules/@capacitor/*/android/**/*",
       "!server/**/*",

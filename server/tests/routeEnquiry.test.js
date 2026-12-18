@@ -158,6 +158,17 @@ test('route-wise capacity returns the matched route capability and a strong matc
   ]);
 });
 
+test('Route Enquiry returns Container Details for display without requiring it in the search', async (t) => {
+  const broker = {
+    _id: 'container-details', companyName: 'Container Broker', status: 'active', isArchived: false,
+    routes: [{ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', capacity: '15-20', capacityUnit: 'MT', containerDetails: '32 Feet Single Axle' }],
+  };
+  t.mock.method(Broker, 'find', () => ({ select() { return this; }, sort() { return this; }, async lean() { return [broker]; } }));
+  const response = await enquire({ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', minCapacity: '18', capacityUnit: 'MT' });
+  assert.equal(response.body.data.results[0].matchingCapabilities[0].containerDetails, '32 Feet Single Axle');
+  assert.equal(response.body.data.results[0].matchingCapabilities[0].capacityStatus, 'compatible');
+});
+
 test('city plus state matches the same city, but different explicit states do not match', async (t) => {
   const records = [
     { _id: 'same-state', status: 'active', isArchived: false, routes: [{ from: 'Bhiwandi', to: 'Chennai, Tamil Nadu' }] },

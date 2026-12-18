@@ -50,7 +50,7 @@ const login = async (req, res, next) => {
       employee.lastLoginAt = new Date();
       await employee.save();
       const token = jwt.sign({ id: employee._id, accountType: 'employee', tokenVersion: employee.tokenVersion || 0 }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '8h' });
-      const user = { id: employee._id, name: employee.name, username: employee.username, email: employee.email || '', accountType: 'employee', lastLoginAt: employee.lastLoginAt };
+      const user = { id: employee._id, name: employee.name, username: employee.username, email: employee.email || '', accountType: 'employee', canManageBrokers: employee.canManageBrokers === true, lastLoginAt: employee.lastLoginAt };
       return res.status(200).json({ success: true, token, user, employee: user });
     }
 

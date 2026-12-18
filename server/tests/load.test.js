@@ -1,13 +1,28 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Load } = require('../models');
-const { validateBody, listQuery, getLoad, addLoadRemark, markDelivered, updateStatus, parseDeliveryDateTime } = require('../controllers/loadController');
+const { Load, Party, Broker } = require('../models');
+const { validateBody, listQuery, listLoads, getLoad, addLoadRemark, markDelivered, updateStatus, parseDeliveryDateTime, parseIndiaDate, parseDeliveryDate, createLoad, updateLoad } = require('../controllers/loadController');
 const loadRoutes = require('../routes/loadRoutes');
 const { authenticateAny } = require('../middleware/auth');
 
 const valid = { lrNumber: 'LR-1001', from: 'Bhiwandi', to: 'Lucknow', packageQuantity: 10, weight: 2.5, weightUnit: 'MT' };
 
 test('accepts a valid load payload', () => assert.deepEqual(validateBody(valid), {}));
+test('Load schema defines optional trimmed string memoNumber with no uniqueness requirement', () => {
+  const path = Load.schema.path('memoNumber');
+  assert.equal(path.instance, 'String');
+  assert.equal(path.isRequired, undefined);
+  assert.equal(path.options.trim, true);
+  assert.equal(path.options.default, '');
+  assert.equal(new Load(valid).memoNumber, '');
+});
+test('memoNumber is optional and accepts arbitrary custom notation', () => {
+  for (const memoNumber of ['MEMO-001', 'VHE/26-27/145', '1458', 'BWD-CHN-22', 'A/55/2026']) {
+    assert.deepEqual(validateBody({ ...valid, memoNumber }), {});
+  }
+  assert.deepEqual(validateBody(valid), {});
+  assert.ok(validateBody({ ...valid, memoNumber: 145 }).memoNumber);
+});
 test('requires LR number and route', () => {
   const errors = validateBody({});
   assert.ok(errors.lrNumber); assert.ok(errors.from); assert.ok(errors.to);
@@ -36,12 +51,330 @@ test('allows manual consignor and consignee names', () => {
   assert.deepEqual(validateBody({ ...valid, consignor: { name: 'Sender' }, consignee: { name: 'Receiver' } }), {});
 });
 
+test('Load create trims and persists custom memoNumber, and accepts a missing memoNumber', async (t) => {
+  t.mock.method(Load, 'exists', async () => false);
+  let persisted;
+  t.mock.method(Load, 'create', async (data) => { persisted = data; return { ...data, _id: loadId }; });
+  const req = { body: { ...valid, memoNumber: '  VHE/26-27/145  ' }, identity: { id: loadId, accountType: 'admin' } };
+  const res = response();
+  await createLoad(req, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.equal(persisted.memoNumber, 'VHE/26-27/145');
+
+  const withoutMemo = response();
+  await createLoad({ body: valid, identity: { id: loadId, accountType: 'admin' } }, withoutMemo, (error) => { throw error; });
+  assert.equal(withoutMemo.result().status, 201);
+  assert.equal('memoNumber' in persisted, false);
+});
+
+test('date-only Load input is stored internally without a client-supplied time', async (t) => {
+  let persisted;
+  t.mock.method(Load, 'exists', async () => false);
+  t.mock.method(Load, 'create', async (data) => { persisted = data; return data; });
+  const req = { body: { ...valid, loadDate: '2026-12-14' }, identity: { id: loadId, accountType: 'admin' } };
+  const res = response();
+  await createLoad(req, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.equal(persisted.status, 'loaded');
+  assert.equal(persisted.loadedAt.toISOString(), '2026-12-13T18:30:00.000Z');
+  assert.equal('loadDate' in persisted, false);
+});
+
+test('Load Date input validates the calendar and is stored at the India date boundary', () => {
+  assert.equal(parseIndiaDate('2026-12-14').toISOString(), '2026-12-13T18:30:00.000Z');
+  assert.equal(parseIndiaDate('2026-02-30'), null);
+  assert.equal(validateBody({ ...valid, loadDate: '2026-02-30' }).loadDate, 'Must be a valid date');
+});
+
+function mockPartyScan(t, parties) {
+  t.mock.method(Party, 'find', () => ({ select: () => ({ lean: async () => parties }) }));
+}
+
+test('verified new Party draft creates a standard Party and stores its real reference and snapshot on Load', async (t) => {
+  mockPartyScan(t, []);
+  t.mock.method(Load, 'exists', async () => false);
+  let createdPartyInput; let loadInput;
+  const partyId = '507f1f77bcf86cd799439012';
+  t.mock.method(Party, 'create', async (input) => { createdPartyInput = input; return { _id: partyId, companyName: input.companyName.trim() }; });
+  t.mock.method(Load, 'create', async (input) => { loadInput = input; return input; });
+  const req = { body: { ...valid, consignor: {}, consignorNewParty: { companyName: ' New Sender ', email: ' SENDER@EXAMPLE.COM ', gstin: '', _id: 'attacker', status: 'inactive', createdBy: 'attacker' } }, identity: { id: loadId, accountType: 'employee' } };
+  const res = response();
+  await createLoad(req, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.equal(createdPartyInput.companyName, ' New Sender ');
+  assert.equal(createdPartyInput.email, ' SENDER@EXAMPLE.COM ');
+  assert.equal(createdPartyInput.gstin, '');
+  assert.equal('_id' in createdPartyInput, false);
+  assert.equal('status' in createdPartyInput, false);
+  assert.deepEqual(loadInput.consignor, { party: partyId, name: 'New Sender' });
+  assert.deepEqual(res.result().body.partyResolutions, { consignor: 'created' });
+});
+
+test('save-time strong match reuses the existing Party without changing it', async (t) => {
+  const existing = { _id: '507f1f77bcf86cd799439013', companyName: 'Existing Co', mobile: '9876543210', gstin: 'GSTIN1' };
+  mockPartyScan(t, [existing]);
+  t.mock.method(Load, 'exists', async () => false);
+  t.mock.method(Party, 'findById', () => ({ select: () => ({ lean: async () => ({ _id: existing._id, companyName: existing.companyName }) }) }));
+  t.mock.method(Party, 'create', async () => assert.fail('Must reuse, not create'));
+  let loadInput;
+  t.mock.method(Load, 'create', async (input) => { loadInput = input; return input; });
+  const req = { body: { ...valid, consignor: {}, consignorNewParty: { companyName: 'Different Draft Name', email: 'new@example.com', mobile: '9876543210', gstin: 'GSTIN1' } }, identity: { id: loadId, accountType: 'employee' } };
+  const res = response();
+  await createLoad(req, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.deepEqual(loadInput.consignor, { party: existing._id, name: existing.companyName });
+  assert.deepEqual(res.result().body.partyResolutions, { consignor: 'reused' });
+});
+
+test('same strong-identity new draft in both roles creates once and links both snapshots', async (t) => {
+  const parties = [];
+  mockPartyScan(t, parties);
+  t.mock.method(Load, 'exists', async () => false);
+  let creations = 0; let loadInput;
+  const partyId = '507f1f77bcf86cd799439016';
+  t.mock.method(Party, 'create', async (input) => { creations += 1; const party = { _id: partyId, ...input, companyName: input.companyName.trim() }; parties.push(party); return party; });
+  t.mock.method(Party, 'findById', () => ({ select: () => ({ lean: async () => ({ _id: partyId, companyName: 'Same Business' }) }) }));
+  t.mock.method(Load, 'create', async (input) => { loadInput = input; return input; });
+  const draft = { companyName: 'Same Business', email: 'same@example.com', gstin: 'GSTIN-SAME' };
+  const req = { body: { ...valid, consignor: {}, consignee: {}, consignorNewParty: draft, consigneeNewParty: { ...draft, email: 'alternate@example.com' } }, identity: { id: loadId, accountType: 'employee' } };
+  const res = response();
+  await createLoad(req, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.equal(creations, 1);
+  assert.equal(String(loadInput.consignor.party), partyId);
+  assert.equal(String(loadInput.consignee.party), partyId);
+  assert.deepEqual(res.result().body.partyResolutions, { consignor: 'created', consignee: 'reused' });
+});
+
+test('name-only duplicate blocks new Party creation', async (t) => {
+  mockPartyScan(t, [{ _id: '507f1f77bcf86cd799439014', companyName: 'Existing Co', mobile: '', gstin: '' }]);
+  t.mock.method(Load, 'exists', async () => false);
+  t.mock.method(Party, 'create', async () => assert.fail('Name-only match must block creation'));
+  t.mock.method(Load, 'create', async () => assert.fail('Name-only match must block Load creation'));
+  const req = { body: { ...valid, consignor: {}, consignorNewParty: { companyName: ' existing co ', email: 'new@example.com' } }, identity: { id: loadId, accountType: 'employee' } };
+  const res = response();
+  await createLoad(req, res, (error) => { throw error; });
+  assert.equal(res.result().status, 409);
+  assert.equal(res.result().body.error.details.code, 'PARTY_DUPLICATE_CONFLICT');
+  assert.equal(res.result().body.error.details.role, 'consignor');
+});
+
+test('Load persistence failure rolls back only Parties created by this request', async (t) => {
+  mockPartyScan(t, []);
+  t.mock.method(Load, 'exists', async () => false);
+  const createdId = '507f1f77bcf86cd799439015';
+  t.mock.method(Party, 'create', async (input) => ({ _id: createdId, companyName: input.companyName }));
+  let deleted;
+  t.mock.method(Party, 'deleteOne', async (filter) => { deleted = filter; });
+  const loadFailure = new Error('load write failed');
+  t.mock.method(Load, 'create', async () => { throw loadFailure; });
+  const req = { body: { ...valid, consignor: {}, consignorNewParty: { companyName: 'New Sender', email: 'sender@example.com' } }, identity: { id: loadId, accountType: 'employee' } };
+  const res = response();
+  let forwarded;
+  await createLoad(req, res, (error) => { forwarded = error; });
+  assert.equal(forwarded, loadFailure);
+  assert.deepEqual(deleted, { _id: createdId });
+});
+
+test('custom Broker snapshots save on Load without creating or modifying a Broker record', async (t) => {
+  t.mock.method(Load, 'exists', async () => false);
+  t.mock.method(Broker, 'create', async () => assert.fail('Custom Broker must not create a master record'));
+  t.mock.method(Broker.prototype, 'save', async () => assert.fail('Custom Broker must not save a master record'));
+  let persisted;
+  t.mock.method(Load, 'create', async (data) => { persisted = data; return data; });
+  const req = { body: { ...valid, customBroker: { name: '  Shree Balaji Transport ', mobile: '98765-43210', companyName: '  Balaji Logistics ' , _id: 'fake', status: 'inactive', routes: [{ from: 'x', to: 'y' }] } }, identity: { id: loadId, accountType: 'employee' } };
+  const res = response();
+  await createLoad(req, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.deepEqual(persisted.brokerSnapshot, { broker: null, name: 'Shree Balaji Transport', companyName: 'Balaji Logistics', mobile: '98765-43210' });
+  assert.equal(persisted.broker, null);
+  assert.equal('routes' in persisted.brokerSnapshot, false);
+});
+
+test('custom Broker accepts name alone and rejects missing name or contradictory existing reference', async (t) => {
+  assert.deepEqual(validateBody({ ...valid, customBroker: { name: 'Broker Name', mobile: '' } }), {});
+  assert.ok(validateBody({ ...valid, customBroker: { name: '  ' } }).customBrokerName);
+  assert.ok(validateBody({ ...valid, broker: '507f1f77bcf86cd799439011', customBroker: { name: 'Broker Name' } }).customBroker);
+  t.mock.method(Load, 'exists', async () => false);
+  t.mock.method(Broker, 'create', async () => assert.fail('Do not create a Broker master record'));
+  let persisted;
+  t.mock.method(Load, 'create', async (data) => { persisted = data; return data; });
+  const res = response();
+  await createLoad({ body: { ...valid, customBroker: { name: 'Only Name', mobile: '' } }, identity: { id: loadId, accountType: 'employee' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.equal(persisted.brokerSnapshot.name, 'Only Name');
+  assert.equal(persisted.brokerSnapshot.mobile, '');
+  assert.equal(persisted.brokerSnapshot.broker, null);
+});
+
+test('existing Broker IDs continue to produce authoritative snapshots from Broker records', async (t) => {
+  const brokerId = '507f1f77bcf86cd799439017';
+  t.mock.method(Load, 'exists', async () => false);
+  t.mock.method(Broker, 'findById', () => ({ select: () => ({ lean: async () => ({ _id: brokerId, name: 'Saved Broker', companyName: 'Saved Company', mobile: '9876543210' }) }) }));
+  t.mock.method(Broker, 'create', async () => assert.fail('Existing Broker selection must not create a record'));
+  let persisted;
+  t.mock.method(Load, 'create', async (data) => { persisted = data; return data; });
+  const res = response();
+  await createLoad({ body: { ...valid, broker: brokerId, brokerSnapshot: { name: 'Spoofed Broker', mobile: '111' }, brokerName: 'Spoofed' }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.equal(String(persisted.broker), brokerId);
+  assert.deepEqual(persisted.brokerSnapshot, { broker: brokerId, name: 'Saved Broker', companyName: 'Saved Company', mobile: '9876543210' });
+});
+
+test('New Party creation and Custom Broker snapshot work together without Broker master writes', async (t) => {
+  mockPartyScan(t, []);
+  t.mock.method(Load, 'exists', async () => false);
+  const partyId = '507f1f77bcf86cd799439018';
+  t.mock.method(Party, 'create', async (input) => ({ _id: partyId, companyName: input.companyName.trim() }));
+  t.mock.method(Broker, 'create', async () => assert.fail('Custom Broker must stay snapshot-only'));
+  let persisted;
+  t.mock.method(Load, 'create', async (data) => { persisted = data; return data; });
+  const req = { body: { ...valid, consignor: {}, consignorNewParty: { companyName: 'New Sender', email: 'sender@example.com' }, customBroker: { name: 'Local Carrier', mobile: '' } }, identity: { id: loadId, accountType: 'employee' } };
+  const res = response();
+  await createLoad(req, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.equal(String(persisted.consignor.party), partyId);
+  assert.equal(persisted.broker, null);
+  assert.equal(persisted.brokerSnapshot.name, 'Local Carrier');
+});
+
+test('general Load edit preserves a custom Broker snapshot without a master reference', async (t) => {
+  const current = { _id: loadId, status: 'pending_loading', history: [], consignor: {}, consignee: {} };
+  t.mock.method(Load, 'findById', async () => current);
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  t.mock.method(Broker, 'create', async () => assert.fail('Editing a custom snapshot must not create a Broker'));
+  const req = { params: { id: loadId }, body: { customBroker: { name: 'Shree Balaji Transport', mobile: '' } }, identity: { id: loadId, accountType: 'admin' } };
+  const res = response();
+  await updateLoad(req, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(changes.broker, null);
+  assert.deepEqual(changes.brokerSnapshot, { broker: null, name: 'Shree Balaji Transport', companyName: '', mobile: '' });
+});
+
+test('existing Load changes Broker from custom or none to authoritative Existing Broker snapshot', async (t) => {
+  const brokerId = '507f1f77bcf86cd799439019';
+  t.mock.method(Load, 'findById', async () => ({ _id: loadId, status: 'loaded', history: [] }));
+  t.mock.method(Broker, 'findById', () => ({ select: () => ({ lean: async () => ({ _id: brokerId, name: 'Authoritative Broker', companyName: 'Verified Company', mobile: '9876543210' }) }) }));
+  t.mock.method(Broker, 'create', async () => assert.fail('Broker change must not create a Broker'));
+  t.mock.method(Broker.prototype, 'save', async () => assert.fail('Broker change must not save a Broker'));
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return update; });
+  const res = response();
+  await updateLoad({ params: { id: loadId }, body: { broker: brokerId, brokerSnapshot: { name: 'Spoof', mobile: '111' } }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(String(changes.broker), brokerId);
+  assert.deepEqual(changes.brokerSnapshot, { broker: brokerId, name: 'Authoritative Broker', companyName: 'Verified Company', mobile: '9876543210' });
+  assert.equal(changes.history.at(-1).event, 'edited');
+});
+
+test('unrelated edit preserves dangling Broker, Consignor, and Consignee references with snapshots', async (t) => {
+  const brokerId = '507f1f77bcf86cd799439015';
+  const consignorId = '507f1f77bcf86cd799439016';
+  const consigneeId = '507f1f77bcf86cd799439017';
+  const current = {
+    _id: loadId, lrNumber: 'LR-DANGLING', status: 'loaded', history: [],
+    broker: brokerId,
+    brokerSnapshot: { broker: brokerId, name: 'Snapshot Broker', companyName: 'Snapshot Logistics', mobile: '9876543210' },
+    consignor: { party: consignorId, name: 'Snapshot Sender' },
+    consignee: { party: consigneeId, name: 'Snapshot Receiver' },
+  };
+  t.mock.method(Load, 'findById', async () => current);
+  t.mock.method(Load, 'exists', async () => false);
+  t.mock.method(Party, 'findById', () => ({ select: () => ({ lean: async () => null }) }));
+  t.mock.method(Broker, 'findById', () => ({ select: () => ({ lean: async () => null }) }));
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  const req = {
+    params: { id: loadId },
+    body: {
+      lrNumber: 'LR-DANGLING', from: 'Origin Updated', to: 'Destination',
+      broker: brokerId, brokerSnapshot: { name: 'Spoofed Broker' },
+      consignor: { party: consignorId, name: 'Spoofed Sender' },
+      consignee: { party: consigneeId, name: 'Spoofed Receiver' },
+    },
+    identity: { id: loadId, accountType: 'admin' },
+  };
+  const res = response();
+  await updateLoad(req, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(changes.from, 'Origin Updated');
+  assert.equal(String(changes.broker), brokerId);
+  assert.deepEqual(changes.brokerSnapshot, current.brokerSnapshot);
+  assert.deepEqual(changes.consignor, current.consignor);
+  assert.deepEqual(changes.consignee, current.consignee);
+});
+
+test('existing Load can remove Custom or Existing Broker with an explicit No Broker update', async (t) => {
+  t.mock.method(Load, 'findById', async () => ({ _id: loadId, status: 'pending_loading', history: [] }));
+  t.mock.method(Broker, 'create', async () => assert.fail('Removing a Broker must not write a Broker'));
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return update; });
+  const res = response();
+  await updateLoad({ params: { id: loadId }, body: { broker: null }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(changes.broker, null);
+  assert.deepEqual(changes.brokerSnapshot, { broker: null, name: '', companyName: '', mobile: '' });
+});
+
+test('failure after two new Party drafts rolls back both request-created records', async (t) => {
+  const parties = [];
+  mockPartyScan(t, parties);
+  t.mock.method(Load, 'exists', async () => false);
+  let nextId = 20; const deleted = [];
+  t.mock.method(Party, 'create', async (input) => { const party = { _id: `507f1f77bcf86cd7994390${nextId++}`, ...input }; parties.push(party); return party; });
+  t.mock.method(Party, 'deleteOne', async (filter) => { deleted.push(filter._id); });
+  t.mock.method(Load, 'create', async () => { throw new Error('load write failed'); });
+  const req = { body: { ...valid, consignor: {}, consignee: {}, consignorNewParty: { companyName: 'Sender', email: 'sender@example.com' }, consigneeNewParty: { companyName: 'Receiver', email: 'receiver@example.com' } }, identity: { id: loadId, accountType: 'employee' } };
+  const res = response();
+  await createLoad(req, res, () => {});
+  assert.deepEqual(deleted, ['507f1f77bcf86cd799439021', '507f1f77bcf86cd799439020']);
+});
+
+test('existing Admin Load update flow accepts and trims memoNumber', async (t) => {
+  t.mock.method(Load, 'exists', async () => false);
+  t.mock.method(Load, 'findById', async () => ({ status: 'pending_loading', history: [] }));
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...update, _id: loadId }; });
+  const req = { params: { id: loadId }, body: { memoNumber: '  BWD-CHN-22 ' }, identity: { id: loadId, accountType: 'admin' } };
+  const res = response();
+  await updateLoad(req, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(changes.memoNumber, 'BWD-CHN-22');
+});
+
+test('general Admin Load edit cannot overwrite system-managed operational timestamps', async (t) => {
+  const originalLoadedAt = new Date('2026-12-01T04:30:00.000Z');
+  const originalUnloadedAt = new Date('2026-12-02T04:30:00.000Z');
+  const current = { _id: loadId, status: 'completed', loadedAt: originalLoadedAt, unloadedAt: originalUnloadedAt, history: [] };
+  t.mock.method(Load, 'exists', async () => false);
+  t.mock.method(Load, 'findById', async () => current);
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  const res = response();
+  const req = { params: { id: loadId }, body: { ...valid, loadedAt: '2000-01-01T00:00:00Z', unloadedAt: '2000-01-02T00:00:00Z' }, identity: { id: loadId, accountType: 'admin' } };
+  await updateLoad(req, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal('loadedAt' in changes, false);
+  assert.equal('unloadedAt' in changes, false);
+  assert.equal(res.result().body.data.loadedAt, originalLoadedAt);
+  assert.equal(res.result().body.data.unloadedAt, originalUnloadedAt);
+});
+
 test('E-Way expiry list filter combines with normal Load search filters', () => {
   const now = new Date('2026-12-13T04:00:00.000Z');
   const query = listQuery({ query: { q: 'LR-10', ewayStatus: 'expiresToday' } }, now);
   assert.ok(query.$or);
   assert.deepEqual(query.ewayBillExpiresAt, { $gte: now, $lt: new Date('2026-12-13T18:30:00.000Z') });
   assert.deepEqual(query.ewayBillNumber, { $exists: true, $nin: ['', null] });
+});
+
+test('general Load search includes memoNumber', () => {
+  const query = listQuery({ query: { q: 'VHE/26-27/145' } });
+  assert.ok(query.$or.some((condition) => condition.memoNumber?.test('VHE/26-27/145')));
+  const brokerQuery = listQuery({ query: { q: 'Shree Balaji Transport' } });
+  assert.ok(brokerQuery.$or.some((condition) => condition['brokerSnapshot.name']?.test('Shree Balaji Transport')));
+  assert.ok(brokerQuery.$or.some((condition) => condition['brokerSnapshot.companyName']?.test('Shree Balaji Transport')));
 });
 
 const loadId = '507f1f77bcf86cd799439011';
@@ -67,19 +400,20 @@ function mockTransition(t, { status = 'in_transit', accountType = 'admin', updat
 
 for (const accountType of ['admin', 'employee']) test(`${accountType} can mark an in-transit Load delivered`, async (t) => {
   const setup = mockTransition(t, { accountType });
-  setup.req.body = { deliveryDate: '2026-12-14', deliveryTime: '11:00' };
+  setup.req.body = { deliveryDate: '2026-12-20', deliveryTime: '00:01', unloadedAt: '2000-01-01T00:00:00Z' };
   const res = response();
   await markDelivered(setup.req, res, (error) => { throw error; });
   const result = res.result();
   assert.equal(result.status, 200);
   assert.equal(result.body.data.status, 'completed');
-  assert.equal(result.body.data.unloadedAt.toISOString(), '2026-12-14T05:30:00.000Z');
+  const recordedDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(result.body.data.unloadedAt);
+  assert.equal(recordedDate, '2026-12-20');
   const event = result.body.data.history.at(-1);
   assert.equal(event.event, 'completed');
   assert.equal(event.newStatus, 'completed');
   assert.equal(event.user, `${accountType}-1`);
   assert.equal(event.accountType, accountType);
-  assert.equal(event.at.toISOString(), '2026-12-14T05:30:00.000Z');
+  assert.equal(event.at, result.body.data.unloadedAt);
   assert.deepEqual(result.body.data.consignor, snapshots.consignor);
   assert.deepEqual(result.body.data.consignee, snapshots.consignee);
   assert.deepEqual(result.body.data.brokerSnapshot, snapshots.brokerSnapshot);
@@ -94,16 +428,23 @@ test('delivery accepts normalized India-offset timestamps and rejects timezone-a
   assert.equal(parseDeliveryDateTime({ deliveryDate: '2026-12-14', deliveryTime: '25:00' }), null);
 });
 
-test('delivery rejects malformed timestamps and delivery earlier than loadedAt', async (t) => {
+test('Delivery Date uses server time and ignores client-supplied operational time fields', () => {
+  const now = new Date('2026-12-14T05:30:45.000Z');
+  assert.equal(parseDeliveryDate({ deliveryDate: '2026-12-14', deliveryTime: '23:59' }, now).toISOString(), '2026-12-14T05:30:45.000Z');
+  assert.equal(parseDeliveryDate({ unloadedAt: '2000-01-01T00:00:00Z' }, now).toISOString(), now.toISOString());
+  assert.equal(parseDeliveryDate({ deliveryDate: '2026-02-30' }, now), null);
+});
+
+test('delivery rejects malformed dates and dates earlier than loadedAt', async (t) => {
   const invalid = mockTransition(t);
-  invalid.req.body = { unloadedAt: 'not-a-date' };
+  invalid.req.body = { deliveryDate: '2026-02-30' };
   const invalidRes = response();
   await markDelivered(invalid.req, invalidRes, (error) => { throw error; });
   assert.equal(invalidRes.result().status, 400);
   assert.equal(invalid.persisted(), undefined);
 
   const early = mockTransition(t);
-  early.req.body = { unloadedAt: '2026-12-14T09:29:00+05:30' };
+  early.req.body = { deliveryDate: '2026-12-13' };
   const earlyRes = response();
   await markDelivered(early.req, earlyRes, (error) => { throw error; });
   assert.equal(earlyRes.result().status, 400);
@@ -124,7 +465,7 @@ test('completed Loads cannot be delivered twice and original delivery time is no
 
 test('stale concurrent delivery transition returns conflict and writes no second history event', async (t) => {
   const setup = mockTransition(t, { updateResult: null });
-  setup.req.body = { deliveryDate: '2026-12-14', deliveryTime: '11:00' };
+  setup.req.body = { deliveryDate: '2026-12-20', deliveryTime: '11:00' };
   const res = response();
   await markDelivered(setup.req, res, (error) => { throw error; });
   assert.equal(res.result().status, 409);
@@ -294,6 +635,39 @@ test('GET Load details returns an empty remarks list for historical records with
   await getLoad({ params: { id: loadId } }, res, (error) => { throw error; });
   assert.deepEqual(res.result().body.data.remarks, []);
   assert.deepEqual(res.result().body.data.history, [{ event: 'created' }]);
+});
+
+test('Load details API returns dangling references and historical snapshots without populate', async (t) => {
+  const historical = {
+    _id: loadId, lrNumber: 'LR-DANGLING', status: 'completed',
+    broker: '507f1f77bcf86cd799439099',
+    brokerSnapshot: { broker: '507f1f77bcf86cd799439099', name: 'Broker Snapshot', companyName: 'Snapshot Logistics' },
+    consignor: { party: '507f1f77bcf86cd799439098', name: 'Sender Snapshot' },
+    consignee: { party: '507f1f77bcf86cd799439097', name: 'Receiver Snapshot' },
+    remarks: [], history: [{ event: 'completed', at: new Date('2026-12-14T05:30:00.000Z') }],
+  };
+  const query = { lean: async () => historical };
+  t.mock.method(Load, 'findById', () => query);
+  const res = response();
+  await getLoad({ params: { id: loadId } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(res.result().body.data.brokerSnapshot.name, 'Broker Snapshot');
+  assert.equal(res.result().body.data.consignor.name, 'Sender Snapshot');
+  assert.equal(res.result().body.data.consignee.name, 'Receiver Snapshot');
+  assert.equal(res.result().body.data.history.length, 1);
+});
+
+test('Load register list returns dangling references with snapshots intact', async (t) => {
+  const historical = { _id: loadId, broker: 'missing-broker', brokerSnapshot: { name: 'Snapshot Broker' }, consignor: { party: 'missing-party', name: 'Snapshot Sender' }, consignee: { party: 'missing-party-2', name: 'Snapshot Receiver' } };
+  const query = { sort() { return this; }, skip() { return this; }, limit() { return this; }, lean: async () => [historical] };
+  t.mock.method(Load, 'find', () => query);
+  t.mock.method(Load, 'countDocuments', async () => 1);
+  const res = response();
+  await listLoads({ query: {} }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(res.result().body.data.results[0].brokerSnapshot.name, 'Snapshot Broker');
+  assert.equal(res.result().body.data.results[0].consignor.name, 'Snapshot Sender');
+  assert.equal(res.result().body.data.results[0].consignee.name, 'Snapshot Receiver');
 });
 
 test('remark route requires shared authentication and does not relax Employee edit restrictions', () => {

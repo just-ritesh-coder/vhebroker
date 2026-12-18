@@ -12,7 +12,7 @@ const {
   permanentlyDeleteBroker,
 } = require('../controllers/brokerController');
 const { getBrokerVehicles } = require('../controllers/vehicleController');
-const { authenticateAny, requireAdmin } = require('../middleware/auth');
+const { authenticateAny, requireAdmin, requireBrokerManagement } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -31,8 +31,8 @@ router.post('/', createBroker);
 router.get('/:id', getBrokerById);
 router.get('/:id/vehicles', getBrokerVehicles);
 router.delete('/:id/permanent', requireAdmin, permanentlyDeleteBroker);
-router.put('/:id', requireAdmin, updateBroker);
-router.patch('/:id/status', requireAdmin, updateBrokerStatus);
+router.put('/:id', requireBrokerManagement, updateBroker);
+router.patch('/:id/status', requireBrokerManagement, updateBrokerStatus);
 router.delete('/:id', requireAdmin, archiveBroker);
 router.post('/:id/restore', requireAdmin, restoreBroker);
 

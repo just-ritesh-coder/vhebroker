@@ -20,6 +20,7 @@ export default function CityAutocomplete({
   extraPlaces = [],
   minChars = 0,
   debounceMs = 0,
+  disabled = false,
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(-1);
@@ -122,6 +123,7 @@ export default function CityAutocomplete({
           ref={inputRef}
           id={id}
           type="text"
+          disabled={disabled}
           value={value || ''}
           placeholder={placeholder}
           autoComplete="off"
@@ -131,6 +133,7 @@ export default function CityAutocomplete({
           aria-controls={`${id}-suggestions`}
           onFocus={() => setIsOpen(true)}
           onChange={(e) => {
+            setSearchValue(e.target.value);
             if (onChange) onChange(e.target.value);
             setIsOpen(true);
             setHighlightIndex(-1);
@@ -144,6 +147,7 @@ export default function CityAutocomplete({
           <button
             type="button"
             title="Clear"
+            disabled={disabled}
             onClick={() => {
               if (onChange) onChange('');
               inputRef.current?.focus();

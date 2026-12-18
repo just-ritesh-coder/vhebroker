@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canMarkLoadDelivered, indiaDateTimeDefaults, loadRegisterStatus, loadStatusLabel, loadStatusPresentation } from './loadWorkflow.mjs';
+import { canMarkLoadDelivered, indiaDateDefault, loadRegisterStatus, loadStatusLabel, loadStatusPresentation } from './loadWorkflow.mjs';
 import { getEwayBillState } from './ewayBill.mjs';
 
-test('delivery date and time defaults use Asia/Kolkata across UTC date boundaries', () => {
-  assert.deepEqual(indiaDateTimeDefaults(new Date('2026-12-13T19:00:00.000Z')), { date: '2026-12-14', time: '00:30' });
+test('delivery date defaults use Asia/Kolkata across UTC date boundaries', () => {
+  assert.equal(indiaDateDefault(new Date('2026-12-13T19:00:00.000Z')), '2026-12-14');
 });
 
 test('only in-transit loads can be marked delivered', () => {

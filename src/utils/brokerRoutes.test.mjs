@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   brokerRoutesForForm, createBrokerRoute, removeBrokerRoute, routeCapabilityLabel,
   serializeBrokerRoutes, validateBrokerRoutes,
@@ -7,7 +8,7 @@ import {
 
 test('route rows hold From, To, Vehicle Type, flexible Capacity, and Unit', () => {
   assert.deepEqual(createBrokerRoute('new-1'), {
-    _rowId: 'new-1', from: '', to: '', vehicleType: '', customVehicleType: '', capacity: '', capacityUnit: '',
+    _rowId: 'new-1', from: '', to: '', vehicleType: '', customVehicleType: '', capacity: '', capacityUnit: '', containerDetails: '',
   });
 });
 
@@ -41,6 +42,35 @@ test('flexible capacities and all supported units remain text values', () => {
   assert.deepEqual(serialized.map((route) => route.capacityUnit || ''), ['MT', 'Ton', 'KG', '', '']);
   assert.deepEqual(validateBrokerRoutes(routes), {});
   assert.equal(routeCapabilityLabel(serialized[0]), 'Container • 15-20 MT');
+});
+
+test('Container Details is unrestricted text, round-trips during edit, and is omitted for other types', () => {
+  const text = 'Custom 36 FT / Double Axle HC, Refrigerated';
+  const form = brokerRoutesForForm([
+    { from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', containerDetails: text },
+    { from: 'Delhi', to: 'Jaipur', vehicleType: 'Open Body', containerDetails: 'stale' },
+  ]);
+  assert.equal(form[0].containerDetails, text);
+  assert.equal(form[1].containerDetails, '');
+  const saved = serializeBrokerRoutes(form);
+  assert.equal(saved[0].containerDetails, text);
+  assert.equal('containerDetails' in saved[1], false);
+  assert.equal(validateBrokerRoutes([{ ...form[0], containerDetails: 'x'.repeat(201) }])['route-saved-0-containerDetails'], 'Container details must be 200 characters or fewer');
+  assert.deepEqual(validateBrokerRoutes([{ ...form[0], containerDetails: '' }]), {});
+  assert.deepEqual(validateBrokerRoutes([{ ...form[0], containerDetails: '32 Feet Single Axle' }]), {});
+  assert.equal(routeCapabilityLabel({ vehicleType: 'Container', capacity: '15', capacityUnit: 'MT', containerDetails: text }), `Container • 15 MT • ${text}`);
+  assert.equal(routeCapabilityLabel({ vehicleType: 'Container' }), 'Container');
+  assert.equal(routeCapabilityLabel({ vehicleType: 'Open Body', containerDetails: 'stale' }), 'Open Body');
+});
+
+test('Broker form exposes Container Details only as conditional free text and clears it on type changes', () => {
+  const source = readFileSync(new URL('../pages/BrokerManagement.jsx', import.meta.url), 'utf8');
+  assert.match(source, /route\.vehicleType === 'Container' && <FormInput[^>]*label="Container Details" type="text"/);
+  assert.match(source, /field === 'vehicleType' && value !== 'Container'.*containerDetails: ''/);
+  assert.match(source, /field === 'vehicleType' && value === 'Container'.*containerDetails: ''/);
+  assert.match(source, /CityAutocomplete id=\{`\$\{capabilityId\}-\$\{rowId\}-from`\}/);
+  assert.match(source, /route\.vehicleType === 'Other' && <FormInput[^>]*label="Custom Vehicle Type"/);
+  assert.doesNotMatch(source, /label="Container Details"[^\n]*<FormSelect/);
 });
 
 test('edit mapping preserves route-wise values and tolerates legacy From/To routes', () => {

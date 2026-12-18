@@ -101,9 +101,9 @@ VehicleSchema.index({ broker: 1, availabilityStatus: 1 });
 /**
  * Pre-save hook: automatically calculate and set availabilityStatus
  */
-VehicleSchema.pre('save', function (next) {
+function validateAndSetAvailabilityStatus() {
   if (this.availableQuantity !== undefined && this.totalQuantity !== undefined && this.availableQuantity > this.totalQuantity) {
-    return next(new Error('Available quantity cannot exceed total quantity'));
+    throw new Error('Available quantity cannot exceed total quantity');
   }
 
   if (this.availableQuantity !== undefined && this.totalQuantity !== undefined) {
@@ -114,15 +114,15 @@ VehicleSchema.pre('save', function (next) {
     });
   }
 
-  next();
-});
+}
+VehicleSchema.pre('save', validateAndSetAvailabilityStatus);
 
 /**
  * Pre-findOneAndUpdate hook: update availabilityStatus if quantities or isActive are modified
  */
-VehicleSchema.pre('findOneAndUpdate', async function (next) {
+async function updateAvailabilityStatusBeforeFindOneAndUpdate() {
   const update = this.getUpdate();
-  if (!update) return next();
+  if (!update) return;
 
   const fields = update.$set ? { ...update, ...update.$set } : update;
 
@@ -144,7 +144,7 @@ VehicleSchema.pre('findOneAndUpdate', async function (next) {
         fields.isActive !== undefined ? fields.isActive : docToUpdate.isActive;
 
       if (availableQuantity !== undefined && totalQuantity !== undefined && availableQuantity > totalQuantity) {
-        return next(new Error('Available quantity cannot exceed total quantity'));
+        throw new Error('Available quantity cannot exceed total quantity');
       }
 
       const status = availableQuantity !== undefined && totalQuantity !== undefined
@@ -159,7 +159,7 @@ VehicleSchema.pre('findOneAndUpdate', async function (next) {
     }
   }
 
-  next();
-});
+}
+VehicleSchema.pre('findOneAndUpdate', updateAvailabilityStatusBeforeFindOneAndUpdate);
 
 module.exports = mongoose.model('Vehicle', VehicleSchema);

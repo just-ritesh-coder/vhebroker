@@ -11,7 +11,7 @@ const {
   toggleVehicleActive,
   deleteVehicle,
 } = require('../controllers/vehicleController');
-const { authenticateAny, requireAdmin } = require('../middleware/auth');
+const { authenticateAny, requireAdmin, requireBrokerManagement } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -20,7 +20,7 @@ router.use(authenticateAny);
 
 // List & Create
 router.get('/', getVehicles);
-router.post('/', requireAdmin, createVehicle);
+router.post('/', requireBrokerManagement, createVehicle);
 
 // Fleet breakdown stats (must be defined before /:id)
 router.get('/stats', getVehicleStats);

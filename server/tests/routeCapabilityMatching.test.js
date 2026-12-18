@@ -37,6 +37,15 @@ test('requested vehicle type filters route-wise capability exactly and supports 
   assert.equal(matchBrokerToRouteEnquiry(record, query()).matchingCapabilities.length, 2);
 });
 
+test('Container details are exposed as descriptive metadata and do not affect vehicle or capacity matching', () => {
+  const record = broker([{ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', capacity: '15-20', capacityUnit: 'MT', containerDetails: '32 FT / 15 MT / SXL' }]);
+  const match = matchBrokerToRouteEnquiry(record, query({ vehicleType: 'Container', minCapacity: 18, capacityUnit: 'MT' }));
+  assert.ok(match);
+  assert.equal(match.matchingCapabilities[0].containerDetails, '32 FT / 15 MT / SXL');
+  assert.equal(match.matchingCapabilities[0].capacityStatus, 'compatible');
+  assert.ok(matchBrokerToRouteEnquiry(broker([{ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', capacity: '15-20', capacityUnit: 'MT' }]), query({ vehicleType: 'Container', minCapacity: 18 })));
+});
+
 test('capacity parser recognizes only deterministic formats', () => {
   assert.deepEqual(parseCapacity('15-20'), { kind: 'range', low: 15, high: 20 });
   assert.deepEqual(parseCapacity('Up to 25'), { kind: 'max', high: 25 });

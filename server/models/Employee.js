@@ -20,6 +20,7 @@ const EmployeeSchema = new mongoose.Schema(
     mobile: { type: String, trim: true, default: '' },
     passwordHash: { type: String, required: [true, 'Password hash is required'], select: false },
     status: { type: String, enum: ['active', 'inactive'], default: 'active', index: true },
+    canManageBrokers: { type: Boolean, default: false, index: true },
     lastLoginAt: { type: Date, default: null },
     tokenVersion: { type: Number, default: 0, min: 0 },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin', default: null },

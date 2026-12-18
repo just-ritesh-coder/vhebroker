@@ -17,6 +17,7 @@ const RouteSchema = new mongoose.Schema(
     vehicleType: { type: String, trim: true, maxlength: 100 },
     capacity: { type: String, trim: true, maxlength: 50 },
     capacityUnit: { type: String, enum: ['MT', 'KG', 'Ton'] },
+    containerDetails: { type: String, trim: true, maxlength: 200 },
   },
   { _id: false }
 );

@@ -28,6 +28,7 @@ export default function Modal({ isOpen, onClose, title, size = 'md', children })
     md: 'max-w-lg',
     lg: 'max-w-2xl',
     xl: 'max-w-4xl',
+    wide: 'max-w-6xl',
   };
 
   function handleKeyDown(event) {

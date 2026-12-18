@@ -4,6 +4,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { autoUpdater } = require('electron-updater');
+const { classifyNavigation, packagedAppUrl } = require('./navigationPolicy');
 
 let mainWindow = null;
 
@@ -38,19 +39,30 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
   win.setMenuBarVisibility(false);
 
-  // External links (e.g. WhatsApp Web, email) open in system default browser
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('http:') || url.startsWith('https:') || url.startsWith('mailto:')) {
-      shell.openExternal(url);
-      return { action: 'deny' };
+  const appFilePath = path.resolve(__dirname, '../dist/index.html');
+  const routeNavigation = (url) => classifyNavigation(url, { isPackaged: app.isPackaged, appFilePath });
+
+  // Keep the privileged renderer on the local app while sending web links outside Electron.
+  win.webContents.on('will-navigate', (event, url) => {
+    const destination = routeNavigation(url);
+    if (destination === 'app') return;
+    event.preventDefault();
+    if (destination === 'external') {
+      shell.openExternal(url).catch((error) => logUpdater(`Could not open external link: ${error?.message || error}`));
     }
-    return { action: 'allow' };
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (routeNavigation(url) === 'external') {
+      shell.openExternal(url).catch((error) => logUpdater(`Could not open external link: ${error?.message || error}`));
+    }
+    return { action: 'deny' };
   });
 
   if (!app.isPackaged && process.env.NODE_ENV === 'development') {

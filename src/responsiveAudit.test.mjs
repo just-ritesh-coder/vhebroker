@@ -7,7 +7,12 @@ const dashboard = read('./pages/Dashboard.jsx');
 const brokers = read('./pages/BrokerManagement.jsx');
 const routeSearch = read('./pages/RouteSearch.jsx');
 const employees = read('./pages/EmployeeManagement.jsx');
+const admins = read('./pages/AdminManagement.jsx');
+const parties = read('./pages/PartyManagement.jsx');
 const app = read('./App.jsx');
+const shell = read('./layouts/AppLayout.jsx');
+const header = read('./layouts/Header.jsx');
+const sidebar = read('./layouts/Sidebar.jsx');
 const loads = read('./pages/LoadManagementWorkflow.jsx');
 const loadForm = read('./components/LoadEntryForm.jsx');
 const quoteDashboard = read('./quote/pages/Dashboard.jsx');
@@ -62,8 +67,9 @@ test('Load register, entry form, details and delivery actions have mobile-safe l
   assert.match(loads, /flex flex-wrap gap-2/);
   assert.match(loads, /grid grid-cols-1 sm:grid-cols-2 gap-x-5/);
   assert.match(loads, /min-w-0 max-w-full resize-y/);
-  assert.match(loadForm, /grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3/);
-  assert.match(loadForm, /flex justify-end gap-2/);
+  assert.match(loadForm, /grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3/);
+  assert.match(loadForm, /grid-cols-\[minmax\(0,1fr\)_5\.5rem\]/);
+  assert.match(loadForm, /load-form-footer sticky bottom-0/);
 });
 
 test('Settings, modals and autocomplete stay within mobile widths and safe areas', () => {
@@ -80,4 +86,28 @@ test('Employee management remains admin-gated and desktop sidebar navigation rem
   assert.match(app, /accountType === 'admin' && <Route path="\/settings\/employees"/);
   assert.match(mobileStyles, /@media \(max-width: 1099\.98px\)/);
   assert.match(mobileStyles, /\.app-main,\s*\.modal-body \{[\s\S]*?overflow-wrap: anywhere;/);
+});
+
+test('Mobile shell keeps navigation, account actions, and drawer controls reachable with touch-sized targets', () => {
+  assert.match(header, /mobile-header desktop:hidden/);
+  assert.match(header, /aria-label=\{sidebarOpen \? 'Close navigation' : 'Open navigation'\}/);
+  assert.match(header, /aria-label="Sign out"/);
+  assert.match(sidebar, /aria-label="Switch section"/);
+  assert.match(sidebar, /aria-label=\{quoteMode \? 'VHE-Q navigation' : 'Main navigation'\}/);
+  assert.match(sidebar, /aria-label="Sign out"/);
+  assert.match(shell, /app-main w-full min-w-0 flex-1 min-h-0 overflow-y-auto/);
+  assert.match(mobileStyles, /\.mobile-sidebar button,\s*\.mobile-sidebar a \{\s*min-height: 3rem;/);
+  assert.match(mobileStyles, /\.mobile-sidebar button \{\s*min-width: 3rem;/);
+});
+
+test('Party and account tables switch to mobile-safe layouts with reachable actions', () => {
+  assert.match(parties, /hidden overflow-x-auto desktop:block/);
+  assert.match(parties, /grid gap-3 p-3 desktop:hidden/);
+  assert.match(parties, /flex min-w-0 flex-wrap gap-2 border-t/);
+  assert.match(parties, /break-words text-lg font-bold/);
+  assert.match(admins, /hidden md:block overflow-x-auto/);
+  assert.match(admins, /md:hidden/);
+  assert.match(admins, /flex flex-wrap gap-2/);
+  assert.match(loads, /load-detail-actions flex flex-wrap gap-2/);
+  assert.match(loads, /role="group" aria-label="Load Broker mode" className="grid grid-cols-3 gap-2"/);
 });

@@ -2,7 +2,7 @@ export const ROUTE_VEHICLE_TYPES = ['Full Body', 'Container', 'Open Body', 'Trai
 export const ROUTE_CAPACITY_UNITS = ['MT', 'KG', 'Ton'];
 
 export function createBrokerRoute(rowId) {
-  return { _rowId: rowId, from: '', to: '', vehicleType: '', customVehicleType: '', capacity: '', capacityUnit: '' };
+  return { _rowId: rowId, from: '', to: '', vehicleType: '', customVehicleType: '', capacity: '', capacityUnit: '', containerDetails: '' };
 }
 
 export function removeBrokerRoute(routes, rowId) {
@@ -28,6 +28,7 @@ export function brokerRoutesForForm(routes = []) {
       legacyOther: isOther,
       capacity: typeof route?.capacity === 'string' ? route.capacity : route?.capacity == null ? '' : String(route.capacity),
       capacityUnit: typeof route?.capacityUnit === 'string' ? route.capacityUnit : '',
+      containerDetails: storedType.toLowerCase() === 'container' && typeof route?.containerDetails === 'string' ? route.containerDetails : '',
     };
   });
 }
@@ -38,9 +39,11 @@ export function serializeBrokerRoutes(routes = []) {
     const vehicleType = actualVehicleType(route);
     const capacity = typeof route.capacity === 'string' ? route.capacity.trim() : '';
     const capacityUnit = route.capacityUnit?.trim() || '';
+    const containerDetails = vehicleType.toLowerCase() === 'container' && typeof route.containerDetails === 'string' ? route.containerDetails.trim() : '';
     if (vehicleType) result.vehicleType = vehicleType;
     if (capacity) result.capacity = capacity;
     if (capacityUnit) result.capacityUnit = capacityUnit;
+    if (vehicleType.toLowerCase() === 'container') result.containerDetails = containerDetails;
     return result;
   });
 }
@@ -69,11 +72,14 @@ export function validateBrokerRoutes(routes = []) {
     if (route.capacity && route.capacity.trim().length > 50) {
       errors[`route-${rowId}-capacity`] = 'Capacity must be 50 characters or fewer';
     }
+    if (route.vehicleType?.toLowerCase() === 'container' && typeof route.containerDetails === 'string' && route.containerDetails.trim().length > 200) {
+      errors[`route-${rowId}-containerDetails`] = 'Container details must be 200 characters or fewer';
+    }
     if (route.capacityUnit && !ROUTE_CAPACITY_UNITS.includes(route.capacityUnit)) {
       errors[`route-${rowId}-capacityUnit`] = 'Select MT, KG, or Ton';
     }
 
-    const key = [from.toLowerCase(), to.toLowerCase(), vehicleType.toLowerCase(), (route.capacity || '').trim(), route.capacityUnit || ''].join('|');
+    const key = [from.toLowerCase(), to.toLowerCase(), vehicleType.toLowerCase(), (route.capacity || '').trim(), route.capacityUnit || '', vehicleType.toLowerCase() === 'container' ? (route.containerDetails || '').trim().toLowerCase() : ''].join('|');
     if (seen.has(key)) errors[`route-${rowId}-from`] = 'This exact route capability is already added';
     seen.add(key);
   }
@@ -85,5 +91,6 @@ export function routeCapabilityLabel(route) {
   if (route?.vehicleType) parts.push(route.vehicleType);
   if (route?.capacity) parts.push(`${route.capacity}${route.capacityUnit ? ` ${route.capacityUnit}` : ''}`);
   else if (route?.capacityUnit) parts.push(route.capacityUnit);
+  if (route?.vehicleType?.toLowerCase() === 'container' && typeof route.containerDetails === 'string' && route.containerDetails.trim()) parts.push(route.containerDetails.trim());
   return parts.join(' • ');
 }

@@ -91,6 +91,28 @@ export function AuthProvider({ children }) {
     };
   }, [user]);
 
+  // Refresh server-owned permissions when an Employee returns to the app so a
+  // revoked Broker Management grant is reflected in the controls promptly.
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    const refreshPermissions = async () => {
+      try {
+        const response = await api.getMe();
+        if (active) setUser(response?.user || (response?.admin ? { ...response.admin, accountType: 'admin' } : null));
+      } catch {
+        // Normal request authorization remains server-enforced if refresh is offline.
+      }
+    };
+    window.addEventListener('focus', refreshPermissions);
+    const stopResume = isAndroid ? watchAndroidApp('resume', refreshPermissions) : () => {};
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refreshPermissions);
+      stopResume();
+    };
+  }, [user?.accountType]);
+
   const login = useCallback(async (identifier, password, accountType = 'admin') => {
     const res = await api.login(identifier, password, accountType);
     if (res?.user || res?.admin) {

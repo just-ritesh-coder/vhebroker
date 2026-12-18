@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Building2, Eye, Mail, MapPin, Pencil, Phone, Plus, Power, Search, Trash2, UserRound } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
@@ -6,10 +6,12 @@ import EmptyState from '../components/EmptyState';
 import Modal from '../components/Modal';
 import StatusBadge from '../components/StatusBadge';
 import { FormInput, FormSelect, FormTextarea } from '../components/FormFields';
+import CityAutocomplete from '../components/CityAutocomplete';
 import { DangerButton, PrimaryButton, SecondaryButton } from '../components/Buttons';
 import { ToastContext } from '../layouts/AppLayout';
 import { partyService } from '../services/partyService';
 import { useAuth } from '../context/AuthContext';
+import { formatAutomationDate } from '../utils/partyAutomationDate.mjs';
 
 const EMPTY_PARTY = {
   companyName: '', contactPerson: '', email: '', mobile: '', gstin: '', address: '', city: '', state: '', notes: '', status: 'active',
@@ -31,10 +33,6 @@ function formatDate(value) {
   return value ? new Date(value).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 }
 
-function formatAutomationDate(value) {
-  return value ? new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : 'Not scheduled';
-}
-
 function PartyForm({ value, onChange, errors, canConfigure = true }) {
   const set = (key, next) => onChange({ ...value, [key]: next });
   const automation = automationDefaults(value.proposalAutomation);
@@ -48,7 +46,7 @@ function PartyForm({ value, onChange, errors, canConfigure = true }) {
       <FormInput id="party-gstin" label="GSTIN" value={value.gstin} onChange={(e) => set('gstin', e.target.value.toUpperCase())} />
       <FormSelect id="party-status" label="Status" value={value.status} onChange={(e) => set('status', e.target.value)} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} />
       <FormInput id="party-address" label="Address" value={value.address} onChange={(e) => set('address', e.target.value)} className="sm:col-span-2" />
-      <FormInput id="party-city" label="City" value={value.city} onChange={(e) => set('city', e.target.value)} />
+      <CityAutocomplete id="party-city" label="City" value={value.city || ''} onChange={(city) => set('city', city)} />
       <FormInput id="party-state" label="State" value={value.state} onChange={(e) => set('state', e.target.value)} />
       <FormTextarea id="party-notes" label="Notes" rows={3} value={value.notes} onChange={(e) => set('notes', e.target.value)} className="sm:col-span-2" />
       {canConfigure && <fieldset className="sm:col-span-2 border-t border-slate-100 pt-4">
@@ -138,9 +136,11 @@ export default function PartyManagement() {
   const [sendingNow, setSendingNow] = useState(false);
   const [confirmingSend, setConfirmingSend] = useState(null);
   const [permanentDeleteTarget, setPermanentDeleteTarget] = useState(null);
+  const [permanentDeleteStep, setPermanentDeleteStep] = useState(1);
   const [permanentDeleteConfirmation, setPermanentDeleteConfirmation] = useState('');
   const [permanentDeleteError, setPermanentDeleteError] = useState('');
   const [permanentDeleteLoading, setPermanentDeleteLoading] = useState(false);
+  const permanentDeleteInFlight = useRef(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   const [searchParams] = useSearchParams();
@@ -208,20 +208,39 @@ export default function PartyManagement() {
   }
 
   function requestPermanentDelete(party) {
+    if (!isAdmin) return;
     setPermanentDeleteTarget(party);
+    setPermanentDeleteStep(1);
     setPermanentDeleteConfirmation('');
     setPermanentDeleteError('');
   }
 
+  function closePermanentDelete() {
+    if (permanentDeleteLoading || permanentDeleteInFlight.current) return;
+    setPermanentDeleteTarget(null);
+    setPermanentDeleteStep(1);
+    setPermanentDeleteConfirmation('');
+    setPermanentDeleteError('');
+  }
+
+  function continuePermanentDelete() {
+    if (!isAdmin || !permanentDeleteTarget || permanentDeleteLoading || permanentDeleteInFlight.current) return;
+    setPermanentDeleteConfirmation('');
+    setPermanentDeleteError('');
+    setPermanentDeleteStep(2);
+  }
+
   async function confirmPermanentDelete() {
     const party = permanentDeleteTarget;
-    if (!party || !isAdmin || permanentDeleteConfirmation !== 'DELETE' || permanentDeleteLoading) return;
+    if (!party || !isAdmin || permanentDeleteStep !== 2 || permanentDeleteConfirmation !== 'DELETE' || permanentDeleteLoading || permanentDeleteInFlight.current) return;
     const partyId = party._id || party.id;
+    permanentDeleteInFlight.current = true;
     setPermanentDeleteLoading(true);
     setPermanentDeleteError('');
     try {
-      await partyService.permanentlyDelete(partyId);
+      await partyService.permanentlyDelete(partyId, { force: true });
       setPermanentDeleteTarget(null);
+      setPermanentDeleteStep(1);
       setPermanentDeleteConfirmation('');
       if ((viewing?._id || viewing?.id) === partyId) setViewing(null);
       setTotal((count) => Math.max(0, count - 1));
@@ -236,7 +255,7 @@ export default function PartyManagement() {
       } else {
         setPermanentDeleteError(err.data?.error?.message || err.message || 'Failed to permanently delete Party.');
       }
-    } finally { setPermanentDeleteLoading(false); }
+    } finally { permanentDeleteInFlight.current = false; setPermanentDeleteLoading(false); }
   }
 
   async function automationAction(action) {
@@ -294,7 +313,7 @@ export default function PartyManagement() {
         {loading ? <p role="status" className="p-10 text-center text-sm text-slate-500">Loading parties…</p> : parties.length === 0 ? <EmptyState icon={<Building2 className="w-7 h-7" />} title="No parties found" description="Add a company or prospect to start your outreach list." action={<SecondaryButton onClick={openAdd}>Add Party</SecondaryButton>} /> : (
           <>
             <div className="hidden overflow-x-auto desktop:block">
-              <table className="w-full text-sm"><thead className="bg-slate-50 text-slate-500 text-xs uppercase"><tr><th className="text-left px-4 py-3">Company</th><th className="text-left px-4 py-3">Contact</th><th className="text-left px-4 py-3">Email</th><th className="text-left px-4 py-3">Status</th><th className="text-left px-4 py-3">Automation</th><th className="text-left px-4 py-3">Last Sent</th><th className="text-left px-4 py-3">Next Send</th><th className="text-right px-4 py-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{parties.map((party) => { const automation = automationDefaults(party.proposalAutomation); const partyEmail = party.email?.trim(); return <tr key={party._id} className="hover:bg-slate-50"><td className="px-4 py-3 font-semibold text-slate-800">{party.companyName}</td><td className="px-4 py-3 text-slate-600">{party.contactPerson || '—'}</td><td className="px-4 py-3 text-slate-600">{party.email || '—'}</td><td className="px-4 py-3"><StatusBadge status={party.status} /></td><td className="px-4 py-3"><span className={`text-xs font-semibold ${automation.enabled ? 'text-emerald-700' : automation.pausedAt ? 'text-amber-700' : 'text-slate-400'}`}>{automation.enabled ? 'ON' : automation.pausedAt ? 'Paused' : 'OFF'}</span></td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{formatAutomationDate(automation.lastSentAt)}</td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{automation.enabled ? formatAutomationDate(automation.nextSendAt) : '—'}</td><td className="px-4 py-3"><div className="flex justify-end gap-1"><button aria-label={`View ${party.companyName}`} title="View Party" className="icon-btn" onClick={() => openView(party)}><Eye className="w-4 h-4" /></button><button aria-label={`Send Proposal to ${party.companyName}`} title={partyEmail ? 'Send Proposal' : 'Email address required'} className="icon-btn" disabled={!partyEmail || sendingNow} onClick={() => requestSend(party)}><Mail className="w-4 h-4" /></button>{!isEmployee && <><button aria-label={`Edit ${party.companyName}`} title="Edit Party" className="icon-btn" onClick={() => openEdit(party)}><Pencil className="w-4 h-4" /></button><button aria-label={`${party.status === 'active' ? 'Deactivate' : 'Activate'} ${party.companyName}`} title={party.status === 'active' ? 'Deactivate Party' : 'Activate Party'} className="icon-btn" onClick={() => toggleStatus(party)}><Power className="w-4 h-4" /></button>{isAdmin && <button aria-label={`Permanently delete ${party.companyName}`} title="Permanently Delete" className="icon-btn text-red-600 hover:bg-red-50" onClick={() => requestPermanentDelete(party)}><Trash2 className="w-4 h-4" /></button>}</>}</div></td></tr>; })}</tbody></table>
+              <table className="w-full text-sm"><thead className="bg-slate-50 text-slate-500 text-xs uppercase"><tr><th className="text-left px-4 py-3">Company</th><th className="text-left px-4 py-3">Contact</th><th className="text-left px-4 py-3">Email</th><th className="text-left px-4 py-3">Status</th><th className="text-left px-4 py-3">Automation</th><th className="text-left px-4 py-3">Last Sent</th><th className="text-left px-4 py-3">Next Send</th><th className="text-right px-4 py-3">Actions</th></tr></thead><tbody className="divide-y divide-slate-100">{parties.map((party) => { const automation = automationDefaults(party.proposalAutomation); const partyEmail = party.email?.trim(); return <tr key={party._id} className="hover:bg-slate-50"><td className="px-4 py-3 font-semibold text-slate-800">{party.companyName}</td><td className="px-4 py-3 text-slate-600">{party.contactPerson || '—'}</td><td className="px-4 py-3 text-slate-600">{party.email || '—'}</td><td className="px-4 py-3"><StatusBadge status={party.status} /></td><td className="px-4 py-3"><span className={`text-xs font-semibold ${automation.enabled ? 'text-emerald-700' : automation.pausedAt ? 'text-amber-700' : 'text-slate-400'}`}>{automation.enabled ? 'ON' : automation.pausedAt ? 'Paused' : 'OFF'}</span></td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{formatAutomationDate(automation.lastSentAt)}</td><td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">{automation.enabled ? formatAutomationDate(automation.nextSendAt) : '\u2014'}</td><td className="px-4 py-3"><div className="flex justify-end gap-1"><button aria-label={`View ${party.companyName}`} title="View Party" className="icon-btn" onClick={() => openView(party)}><Eye className="w-4 h-4" /></button><button aria-label={`Send Proposal to ${party.companyName}`} title={partyEmail ? 'Send Proposal' : 'Email address required'} className="icon-btn" disabled={!partyEmail || sendingNow} onClick={() => requestSend(party)}><Mail className="w-4 h-4" /></button>{!isEmployee && <><button aria-label={`Edit ${party.companyName}`} title="Edit Party" className="icon-btn" onClick={() => openEdit(party)}><Pencil className="w-4 h-4" /></button><button aria-label={`${party.status === 'active' ? 'Deactivate' : 'Activate'} ${party.companyName}`} title={party.status === 'active' ? 'Deactivate Party' : 'Activate Party'} className="icon-btn" onClick={() => toggleStatus(party)}><Power className="w-4 h-4" /></button>{isAdmin && <button aria-label={`Permanently delete ${party.companyName}`} title="Permanently Delete" className="icon-btn text-red-600 hover:bg-red-50" onClick={() => requestPermanentDelete(party)}><Trash2 className="w-4 h-4" /></button>}</>}</div></td></tr>; })}</tbody></table>
             </div>
             <div className="grid gap-3 p-3 desktop:hidden">
               {parties.map((party) => <PartyCard key={party._id} party={party} isEmployee={isEmployee} isAdmin={isAdmin} sendingNow={sendingNow} onView={openView} onSend={requestSend} onEdit={openEdit} onToggleStatus={toggleStatus} onPermanentDelete={requestPermanentDelete} />)}
@@ -349,19 +368,27 @@ export default function PartyManagement() {
           );
         })()}
       </Modal>
-      <Modal isOpen={Boolean(permanentDeleteTarget)} onClose={() => { if (!permanentDeleteLoading) setPermanentDeleteTarget(null); }} title="Permanently Delete Party" size="sm">
-        {permanentDeleteTarget && <div className="p-6 space-y-4">
+      <Modal isOpen={isAdmin && Boolean(permanentDeleteTarget) && permanentDeleteStep === 1} onClose={closePermanentDelete} title="Permanently Delete Party?" size="sm">
+        {isAdmin && permanentDeleteTarget && permanentDeleteStep === 1 && <div className="p-6 space-y-4">
           <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-            <p className="break-words [overflow-wrap:anywhere]">This action permanently deletes <strong>{permanentDeleteTarget.companyName}</strong> and cannot be undone.</p>
-              <p className="mt-2">If historical records are linked, deletion will be blocked. Deactivate the Party to retain its history.</p>
+            <p className="break-words [overflow-wrap:anywhere]">The Party master record will be permanently removed. This action cannot be undone.</p>
+            <p className="mt-2">Historical Loads, proposal email history, and stored historical snapshots will remain where available.</p>
           </div>
+          <div className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700"><p><strong>Company:</strong> {permanentDeleteTarget.companyName || '—'}</p>{permanentDeleteTarget.contactPerson && <p><strong>Contact:</strong> {permanentDeleteTarget.contactPerson}</p>}</div>
+          <div className="flex flex-wrap justify-end gap-2"><SecondaryButton disabled={permanentDeleteLoading} onClick={closePermanentDelete}>Cancel</SecondaryButton><DangerButton disabled={permanentDeleteLoading} onClick={continuePermanentDelete}>Continue</DangerButton></div>
+        </div>}
+      </Modal>
+
+      <Modal isOpen={isAdmin && Boolean(permanentDeleteTarget) && permanentDeleteStep === 2} onClose={closePermanentDelete} title="Verify Permanent Deletion" size="sm">
+        {isAdmin && permanentDeleteTarget && permanentDeleteStep === 2 && <div className="p-6 space-y-4">
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><p>You are deleting this Party master record. Historical Loads and proposal email history will remain.</p><p className="mt-2"><strong>{permanentDeleteTarget.companyName || '—'}</strong>{permanentDeleteTarget.contactPerson ? ` · ${permanentDeleteTarget.contactPerson}` : ''}</p></div>
           {permanentDeleteError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{permanentDeleteError}</p>}
           <label className="block text-sm font-medium text-slate-700">Type DELETE to confirm
             <input aria-label="Type DELETE to confirm Party deletion" value={permanentDeleteConfirmation} onChange={(event) => setPermanentDeleteConfirmation(event.target.value)} className="form-input mt-1" autoComplete="off" />
           </label>
           <div className="flex flex-wrap justify-end gap-2">
-            <SecondaryButton disabled={permanentDeleteLoading} onClick={() => setPermanentDeleteTarget(null)}>Cancel</SecondaryButton>
-            <DangerButton disabled={permanentDeleteLoading || permanentDeleteConfirmation !== 'DELETE'} onClick={confirmPermanentDelete}>{permanentDeleteLoading ? 'Deleting…' : 'Permanently Delete'}</DangerButton>
+            <SecondaryButton disabled={permanentDeleteLoading} onClick={closePermanentDelete}>Cancel</SecondaryButton>
+            <DangerButton disabled={permanentDeleteLoading || permanentDeleteConfirmation !== 'DELETE'} onClick={confirmPermanentDelete}>Permanently Delete</DangerButton>
           </div>
         </div>}
       </Modal>

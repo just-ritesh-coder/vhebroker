@@ -32,7 +32,7 @@ test('mobile cards retain View, Send Proposal and current Admin/Employee action 
   assert.match(page, /disabled=\{!partyEmail \|\| sendingNow\}/);
   assert.match(page, /!isEmployee && <>[\s\S]*onEdit\(party\)[\s\S]*onToggleStatus\(party\)/);
   assert.match(page, /isAdmin && <DangerButton[^>]*onClick=\{\(\) => onPermanentDelete\(party\)\}/);
-  assert.match(page, /!isAdmin \|\| permanentDeleteConfirmation !== 'DELETE'/);
+  assert.match(page, /!isAdmin \|\| permanentDeleteStep !== 2 \|\| permanentDeleteConfirmation !== 'DELETE'/);
   assert.match(page, /isAdmin && <DangerButton[^>]*onClick=\{\(\) => requestPermanentDelete\(viewing\)\}/);
 });
 
@@ -60,7 +60,7 @@ test('Party forms and profile use narrow-screen columns and safe long-text wrapp
   assert.match(page, /grid grid-cols-1 gap-3 mt-3 text-sm sm:grid-cols-2/);
   assert.match(page, /max-w-7xl mx-auto/);
   assert.match(page, /flex flex-wrap justify-between gap-2/);
-  assert.match(page, /break-words \[overflow-wrap:anywhere\].*permanently deletes/s);
+  assert.match(page, /break-words \[overflow-wrap:anywhere\].*master record will be permanently removed/s);
   assert.match(page, /flex flex-wrap justify-end gap-2/);
   assert.match(styles, /\.modal-overlay\s*\{\s*padding:\s*0;/);
   assert.match(styles, /\.modal-panel\s*\{\s*height:\s*100%;/);
@@ -70,7 +70,7 @@ test('Party proposal activity, automation indicators, and Change #7 dependency d
   assert.match(page, /Proposal Email Activity/);
   assert.match(page, /Proposal Email Automation/);
   assert.match(page, /Permanently Delete Party/);
-  assert.match(page, /If historical records are linked, deletion will be blocked/);
+  assert.match(page, /Historical Loads, proposal email history, and stored historical snapshots will remain/);
   assert.match(page, /Linked records: \$\{summary\}/);
 });
 

@@ -96,9 +96,9 @@ export const brokerService = {
     return res.data;
   },
 
-  /** Permanently delete an unused broker; the server blocks linked records. */
-  async permanentlyDelete(id) {
-    const res = await request(`/brokers/${id}/permanent`, { method: 'DELETE' });
+  /** Permanently delete a broker; force explicitly opts into approved Vehicle cleanup. */
+  async permanentlyDelete(id, { force = false } = {}) {
+    const res = await request(`/brokers/${id}/permanent${force ? '?force=true' : ''}`, { method: 'DELETE' });
     return res.data;
   },
 

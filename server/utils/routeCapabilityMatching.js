@@ -54,7 +54,7 @@ function capacityStatus(capacity, unit, requested, requestedUnit) {
 }
 
 function hasRouteCapability(route) {
-  return route?.vehicleType !== undefined || route?.capacity !== undefined || route?.capacityUnit !== undefined;
+  return route?.vehicleType !== undefined || route?.capacity !== undefined || route?.capacityUnit !== undefined || route?.containerDetails !== undefined;
 }
 
 function buildCandidates(broker, matchedRoutes) {
@@ -64,6 +64,7 @@ function buildCandidates(broker, matchedRoutes) {
       vehicleType: route.vehicleType || null,
       capacity: route.capacity ?? null,
       capacityUnit: route.capacityUnit || null,
+      containerDetails: typeof route.containerDetails === 'string' && route.vehicleType?.toLowerCase() === 'container' ? route.containerDetails.trim() || null : null,
     })) };
   }
 
@@ -136,8 +137,8 @@ function matchBrokerToRouteEnquiry(broker, query) {
   return {
     matchedRoute: matchingRoutes[0],
     matchedRoutes,
-    matchingCapabilities: relevant.map(({ vehicleType, capacity, capacityUnit, vehicleStatus: capabilityVehicleStatus, capacityStatus: capabilityCapacityStatus }) => ({
-      vehicleType, capacity, capacityUnit, source,
+    matchingCapabilities: relevant.map(({ vehicleType, capacity, capacityUnit, containerDetails, vehicleStatus: capabilityVehicleStatus, capacityStatus: capabilityCapacityStatus }) => ({
+      vehicleType, capacity, capacityUnit, ...(containerDetails ? { containerDetails } : {}), source,
       vehicleStatus: capabilityVehicleStatus,
       capacityStatus: capabilityCapacityStatus,
     })),

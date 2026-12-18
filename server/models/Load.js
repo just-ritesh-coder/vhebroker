@@ -32,6 +32,7 @@ const LoadRemarkSchema = new mongoose.Schema({
 
 const LoadSchema = new mongoose.Schema({
   lrNumber: { type: String, required: true, trim: true },
+  memoNumber: { type: String, trim: true, default: '' },
   from: { type: String, required: true, trim: true },
   to: { type: String, required: true, trim: true },
   packageQuantity: { type: Number, min: 0, default: null },

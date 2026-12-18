@@ -32,6 +32,15 @@ body {
     width: 100%;
   }
 
+  .mobile-sidebar button,
+  .mobile-sidebar a {
+    min-height: 3rem;
+  }
+
+  .mobile-sidebar button {
+    min-width: 3rem;
+  }
+
   .app-shell.mobile-drawer-open .app-main {
     overflow-y: hidden;
   }

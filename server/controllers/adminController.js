@@ -115,7 +115,7 @@ async function updateAdmin(req, res, next) {
     if (usernameCollision.admin) return res.status(409).json({ success: false, error: { message: 'Admin username already exists', statusCode: 409 } });
     if (usernameCollision.employee) return res.status(409).json({ success: false, error: { message: 'Admin username conflicts with an Employee username', statusCode: 409 } });
     if (hasEmail) return res.status(409).json({ success: false, error: { message: 'Admin email already exists', statusCode: 409 } });
-    const admin = await Admin.findByIdAndUpdate(req.params.id, value, { new: true, runValidators: true });
+    const admin = await Admin.findByIdAndUpdate(req.params.id, value, { returnDocument: 'after', runValidators: true });
     if (!admin) return res.status(404).json({ success: false, error: { message: 'Admin not found', statusCode: 404 } });
     return res.json({ success: true, message: 'Admin account updated successfully', data: publicAdmin(admin) });
   } catch (error) {
@@ -135,7 +135,7 @@ async function setAdminStatus(req, res, next) {
       const activeCount = await Admin.countDocuments({ isActive: true });
       if (activeCount <= 1) return res.status(409).json({ success: false, error: { message: 'At least one active Admin account must remain', statusCode: 409 } });
     }
-    const admin = await Admin.findByIdAndUpdate(req.params.id, { isActive: req.body.isActive, $inc: { tokenVersion: 1 } }, { new: true, runValidators: true });
+    const admin = await Admin.findByIdAndUpdate(req.params.id, { isActive: req.body.isActive, $inc: { tokenVersion: 1 } }, { returnDocument: 'after', runValidators: true });
     if (!admin) return res.status(404).json({ success: false, error: { message: 'Admin not found', statusCode: 404 } });
     return res.json({ success: true, message: `Admin ${req.body.isActive ? 'activated' : 'deactivated'} successfully`, data: publicAdmin(admin) });
   } catch (error) { return next(error); }
@@ -147,7 +147,7 @@ async function resetAdminPassword(req, res, next) {
     if (String(req.params.id) === String(req.admin._id)) return res.status(409).json({ success: false, error: { message: 'Use Admin Management to change your own password', statusCode: 409 } });
     const password = req.body?.password;
     if (typeof password !== 'string' || password.length < PASSWORD_MIN || password.length > PASSWORD_MAX) return sendValidation(res, { password: 'Password must be 4-128 characters' });
-    const admin = await Admin.findByIdAndUpdate(req.params.id, { passwordHash: await bcrypt.hash(password, 12), $inc: { tokenVersion: 1 } }, { new: true, runValidators: true });
+    const admin = await Admin.findByIdAndUpdate(req.params.id, { passwordHash: await bcrypt.hash(password, 12), $inc: { tokenVersion: 1 } }, { returnDocument: 'after', runValidators: true });
     if (!admin) return res.status(404).json({ success: false, error: { message: 'Admin not found', statusCode: 404 } });
     return res.json({ success: true, message: 'Admin password reset; existing sessions were revoked', data: publicAdmin(admin) });
   } catch (error) { return next(error); }

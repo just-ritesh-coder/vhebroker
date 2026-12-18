@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const { Party, ProposalEmailLog, Load } = require('../models');
 const { nextSendAtForAutomation } = require('../utils/proposalSchedule');
 const { sendProposalEmail, sanitizeEmailError, validEmail } = require('../services/proposalEmailService');
+const partyDuplicateUtils = import('../../shared/partyDuplicate.mjs');
 
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -78,6 +79,44 @@ async function getParties(req, res, next) {
   } catch (error) { return next(error); }
 }
 
+function validatePartyDuplicateInput(body = {}) {
+  const errors = {};
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { errors: { body: 'Request body must be an object' } };
+  for (const field of ['companyName', 'mobile', 'gstin']) {
+    if (body[field] !== undefined && body[field] !== null && typeof body[field] !== 'string') errors[field] = 'Must be text';
+  }
+  const input = {
+    companyName: typeof body.companyName === 'string' ? body.companyName.trim() : '',
+    mobile: typeof body.mobile === 'string' ? body.mobile.trim() : '',
+    gstin: typeof body.gstin === 'string' ? body.gstin.trim() : '',
+  };
+  if (!input.gstin && !input.mobile && !input.companyName) {
+    errors.identity = 'Enter a company name, mobile number or GSTIN to check';
+  }
+  return { errors, input };
+}
+
+async function findPartyDuplicates(input, duplicateUtils = null) {
+  // No normalized identity columns/indexes exist yet. Compare a narrow projection in memory;
+  // this keeps legacy records compatible and avoids any mass data rewrite or unsafe regex.
+  const parties = await Party.find({}).select('_id companyName contactPerson mobile gstin city').lean();
+  const { matchPartyDuplicates } = duplicateUtils || await partyDuplicateUtils;
+  return matchPartyDuplicates(input, parties);
+}
+
+async function checkPartyDuplicates(req, res, next) {
+  try {
+    const { errors, input } = validatePartyDuplicateInput(req.body);
+    if (Object.keys(errors).length) return res.status(400).json({ success: false, error: { message: 'Validation failed', statusCode: 400, details: errors } });
+    const duplicateUtils = await partyDuplicateUtils;
+    if (!duplicateUtils.normalizeGstin(input.gstin) && !duplicateUtils.normalizePartyMobile(input.mobile) && !duplicateUtils.normalizePartyName(input.companyName)) {
+      return res.status(400).json({ success: false, error: { message: 'Validation failed', statusCode: 400, details: { identity: 'Enter a company name, mobile number or GSTIN to check' } } });
+    }
+    const data = await findPartyDuplicates(input, duplicateUtils);
+    return res.json({ success: true, data });
+  } catch (error) { return next(error); }
+}
+
 async function getPartyStats(req, res, next) {
   try {
     const [totalParties, activeAutomations, proposalEmailsSent, failedEmails] = await Promise.all([
@@ -116,7 +155,7 @@ async function updateParty(req, res, next) {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) return invalidId(res);
     const errors = validatePartyInput(req.body);
     if (validationResponse(res, errors)) return;
-    const party = await Party.findByIdAndUpdate(req.params.id, partyPayload(req.body), { new: true, runValidators: true });
+    const party = await Party.findByIdAndUpdate(req.params.id, partyPayload(req.body), { returnDocument: 'after', runValidators: true });
     if (!party) return res.status(404).json({ success: false, error: { message: 'Party not found', statusCode: 404 } });
     return res.json({ success: true, message: 'Party updated successfully', data: party });
   } catch (error) { return next(error); }
@@ -129,7 +168,7 @@ async function updatePartyStatus(req, res, next) {
     if (!['active', 'inactive'].includes(status)) {
       return res.status(400).json({ success: false, error: { message: 'Status must be active or inactive', statusCode: 400 } });
     }
-    const party = await Party.findByIdAndUpdate(req.params.id, { status }, { new: true, runValidators: true });
+    const party = await Party.findByIdAndUpdate(req.params.id, { status }, { returnDocument: 'after', runValidators: true });
     if (!party) return res.status(404).json({ success: false, error: { message: 'Party not found', statusCode: 404 } });
     return res.json({ success: true, message: `Party ${status === 'active' ? 'activated' : 'deactivated'} successfully`, data: party });
   } catch (error) { return next(error); }
@@ -202,13 +241,13 @@ async function sendPartyProposal(req, res, next) {
     try {
       const info = await sendProposalEmail({ party });
       let log = null;
-      try { log = await ProposalEmailLog.create({ party: party._id, recipientEmail: party.email, trigger: 'manual', timestamp: new Date(), status: 'sent', provider: info?.provider || '', providerMessageId: String(info?.messageId || '').slice(0, 300) }); } catch (logError) { console.error('[Party Email] Sent email log write failed:', logError.message); }
+      try { log = await ProposalEmailLog.create({ party: party._id, partyNameSnapshot: party.companyName, recipientEmail: party.email, trigger: 'manual', timestamp: new Date(), status: 'sent', provider: info?.provider || '', providerMessageId: String(info?.messageId || '').slice(0, 300) }); } catch (logError) { console.error('[Party Email] Sent email log write failed:', logError.message); }
       await Party.findByIdAndUpdate(party._id, { $set: { 'proposalAutomation.lastSentAt': new Date(), 'proposalAutomation.lastResult': 'success', 'proposalAutomation.lastError': '' } });
       return res.json({ success: true, message: 'Proposal email sent successfully', data: { log } });
     } catch (error) {
       const failureReason = sanitizeEmailError(error);
       const failedProvider = ['brevo', 'smtp'].includes(String(process.env.EMAIL_PROVIDER || 'smtp').trim().toLowerCase()) ? String(process.env.EMAIL_PROVIDER || 'smtp').trim().toLowerCase() : '';
-      try { await ProposalEmailLog.create({ party: party._id, recipientEmail: party.email, trigger: 'manual', timestamp: new Date(), status: 'failed', provider: failedProvider, failureReason }); } catch (logError) { console.error('[Party Email] Failed email log write failed:', logError.message); }
+      try { await ProposalEmailLog.create({ party: party._id, partyNameSnapshot: party.companyName, recipientEmail: party.email, trigger: 'manual', timestamp: new Date(), status: 'failed', provider: failedProvider, failureReason }); } catch (logError) { console.error('[Party Email] Failed email log write failed:', logError.message); }
       await Party.findByIdAndUpdate(party._id, { $set: { 'proposalAutomation.lastResult': 'failure', 'proposalAutomation.lastError': failureReason } });
       return res.status(502).json({ success: false, error: { message: 'Proposal email could not be sent', statusCode: 502, details: { reason: failureReason } } });
     }
@@ -221,23 +260,26 @@ async function permanentlyDeleteParty(req, res, next) {
     const party = await Party.findById(req.params.id);
     if (!party) return res.status(404).json({ success: false, error: { message: 'Party not found', statusCode: 404 } });
 
-    const [loads, proposalEmailLogs] = await Promise.all([
-      Load.countDocuments({ $or: [{ 'consignor.party': party._id }, { 'consignee.party': party._id }] }),
-      ProposalEmailLog.countDocuments({ party: party._id }),
-    ]);
-    const dependencies = [
-      ...(loads ? [{ type: 'Loads / LRs', count: loads }] : []),
-      ...(proposalEmailLogs ? [{ type: 'Proposal email history', count: proposalEmailLogs }] : []),
-    ];
-    if (dependencies.length) {
-      return res.status(409).json({
-        success: false,
-        error: {
-          message: 'Cannot permanently delete this Party because linked business history exists. Deactivate it instead.',
-          statusCode: 409,
-          details: { dependencies },
-        },
-      });
+    const force = req.query?.force === 'true';
+    if (!force) {
+      const [loads, proposalEmailLogs] = await Promise.all([
+        Load.countDocuments({ $or: [{ 'consignor.party': party._id }, { 'consignee.party': party._id }] }),
+        ProposalEmailLog.countDocuments({ party: party._id }),
+      ]);
+      const dependencies = [
+        ...(loads ? [{ type: 'Loads / LRs', count: loads }] : []),
+        ...(proposalEmailLogs ? [{ type: 'Proposal email history', count: proposalEmailLogs }] : []),
+      ];
+      if (dependencies.length) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            message: 'Cannot permanently delete this Party because linked business history exists. Deactivate it instead.',
+            statusCode: 409,
+            details: { dependencies },
+          },
+        });
+      }
     }
 
     const deleted = await Party.findOneAndDelete({ _id: party._id });
@@ -246,4 +288,4 @@ async function permanentlyDeleteParty(req, res, next) {
   } catch (error) { return next(error); }
 }
 
-module.exports = { getParties, getPartyStats, getPartyById, createParty, updateParty, updatePartyStatus, updateProposalAutomation, getPartyEmailLogs, sendPartyProposal, permanentlyDeleteParty };
+module.exports = { getParties, getPartyStats, getPartyById, createParty, updateParty, updatePartyStatus, updateProposalAutomation, getPartyEmailLogs, sendPartyProposal, permanentlyDeleteParty, checkPartyDuplicates, findPartyDuplicates, validatePartyDuplicateInput, validatePartyInput, partyPayload };

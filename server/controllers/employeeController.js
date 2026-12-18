@@ -17,6 +17,7 @@ function publicEmployee(employee) {
     email: source.email || '',
     mobile: source.mobile || '',
     status: source.status,
+    canManageBrokers: source.canManageBrokers === true,
     createdAt: source.createdAt,
     updatedAt: source.updatedAt,
     lastLoginAt: source.lastLoginAt,
@@ -96,7 +97,8 @@ async function createEmployee(req, res, next) {
     if (!req.body?.password) errors.password = 'Initial password is required';
     if (Object.keys(errors).length) return sendValidation(res, errors);
     if (await ensureUnique(value)) return res.status(409).json({ success: false, error: { message: 'Username or email already exists', statusCode: 409 } });
-    const employee = await Employee.create({ ...value, passwordHash: await bcrypt.hash(req.body.password, 12), status: req.body.status === 'inactive' ? 'inactive' : 'active', createdBy: req.admin?._id || null });
+    if (req.body.canManageBrokers !== undefined && typeof req.body.canManageBrokers !== 'boolean') return sendValidation(res, { canManageBrokers: 'Broker Management permission must be a boolean' });
+    const employee = await Employee.create({ ...value, canManageBrokers: req.body.canManageBrokers === true, passwordHash: await bcrypt.hash(req.body.password, 12), status: req.body.status === 'inactive' ? 'inactive' : 'active', createdBy: req.admin?._id || null });
     return res.status(201).json({ success: true, message: 'Employee created successfully', data: publicEmployee(employee) });
   } catch (error) { return next(error); }
 }
@@ -108,12 +110,16 @@ async function updateEmployee(req, res, next) {
     if (Object.keys(errors).length) return sendValidation(res, errors);
     if (await ensureUnique(value, req.params.id)) return res.status(409).json({ success: false, error: { message: 'Username or email already exists', statusCode: 409 } });
     const update = { ...value };
+    if (req.body.canManageBrokers !== undefined) {
+      if (typeof req.body.canManageBrokers !== 'boolean') return sendValidation(res, { canManageBrokers: 'Broker Management permission must be a boolean' });
+      update.canManageBrokers = req.body.canManageBrokers;
+    }
     if (req.body.status !== undefined) {
       if (!['active', 'inactive'].includes(req.body.status)) return sendValidation(res, { status: 'Status must be active or inactive' });
       update.status = req.body.status;
       update.$inc = { tokenVersion: 1 };
     }
-    const employee = await Employee.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true });
+    const employee = await Employee.findByIdAndUpdate(req.params.id, update, { returnDocument: 'after', runValidators: true });
     if (!employee) return res.status(404).json({ success: false, error: { message: 'Employee not found', statusCode: 404 } });
     return res.json({ success: true, message: 'Employee updated successfully', data: publicEmployee(employee) });
   } catch (error) { return next(error); }
@@ -123,7 +129,7 @@ async function updateEmployeeStatus(req, res, next) {
   try {
     if (!validId(res, req.params.id)) return;
     if (!['active', 'inactive'].includes(req.body?.status)) return sendValidation(res, { status: 'Status must be active or inactive' });
-    const employee = await Employee.findByIdAndUpdate(req.params.id, { status: req.body.status, $inc: { tokenVersion: 1 } }, { new: true, runValidators: true });
+    const employee = await Employee.findByIdAndUpdate(req.params.id, { status: req.body.status, $inc: { tokenVersion: 1 } }, { returnDocument: 'after', runValidators: true });
     if (!employee) return res.status(404).json({ success: false, error: { message: 'Employee not found', statusCode: 404 } });
     return res.json({ success: true, message: `Employee ${req.body.status === 'active' ? 'activated' : 'deactivated'} successfully`, data: publicEmployee(employee) });
   } catch (error) { return next(error); }
@@ -134,7 +140,7 @@ async function resetEmployeePassword(req, res, next) {
     if (!validId(res, req.params.id)) return;
     const password = String(req.body?.password || '');
     if (!PASSWORD_RE.test(password)) return sendValidation(res, { password: 'Password must be 8-128 characters and contain a letter and number' });
-    const employee = await Employee.findByIdAndUpdate(req.params.id, { passwordHash: await bcrypt.hash(password, 12), $inc: { tokenVersion: 1 } }, { new: true, runValidators: true });
+    const employee = await Employee.findByIdAndUpdate(req.params.id, { passwordHash: await bcrypt.hash(password, 12), $inc: { tokenVersion: 1 } }, { returnDocument: 'after', runValidators: true });
     if (!employee) return res.status(404).json({ success: false, error: { message: 'Employee not found', statusCode: 404 } });
     return res.json({ success: true, message: 'Employee password reset successfully', data: publicEmployee(employee) });
   } catch (error) { return next(error); }

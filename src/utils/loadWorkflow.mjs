@@ -7,14 +7,11 @@ const LOAD_STATUS_PRESENTATION = Object.freeze({
   completed: { label: 'Delivered', badgeClass: 'border border-emerald-200 bg-emerald-50 text-emerald-700', rowClass: 'bg-emerald-50/30' },
 });
 
-export function indiaDateTimeDefaults(now = new Date()) {
+export function indiaDateDefault(now = new Date()) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
     timeZone: INDIA, year: 'numeric', month: '2-digit', day: '2-digit',
   }).formatToParts(now).map(({ type, value }) => [type, value]));
-  const timeParts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
-    timeZone: INDIA, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(now).map(({ type, value }) => [type, value]));
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${timeParts.hour}:${timeParts.minute}` };
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 export function canMarkLoadDelivered(load) {

@@ -90,7 +90,7 @@ router.post('/settings', requireAdmin, handle(async (req, res) => {
   const settings = await Settings.findOneAndUpdate(
     { key: 'default_settings' },
     { defaultTerms, authorizedSignatory },
-    { upsert: true, new: true, runValidators: true }
+    { upsert: true, returnDocument: 'after', runValidators: true }
   );
   res.json(settings);
 }));

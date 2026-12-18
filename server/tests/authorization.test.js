@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { requireAdmin, requireBusinessAccess } = require('../middleware/auth');
+const { requireAdmin, requireBusinessAccess, requireBrokerManagement } = require('../middleware/auth');
 const brokerRoutes = require('../routes/brokerRoutes');
+const vehicleRoutes = require('../routes/vehicleRoutes');
 const partyRoutes = require('../routes/partyRoutes');
 const quoteRoutes = require('../routes/quoteRoutes');
 const loadRoutes = require('../routes/loadRoutes');
@@ -29,14 +30,35 @@ test('business authorization allows admins and employees, while admin authorizat
   assert.equal(nextCalled, true);
 });
 
+test('Broker Management authorization grants Admin and explicitly enabled Employees only', () => {
+  let allowed = false;
+  requireBrokerManagement({ admin: { _id: 'admin-1' } }, response(), () => { allowed = true; });
+  assert.equal(allowed, true);
+  allowed = false;
+  requireBrokerManagement({ employee: { _id: 'employee-1', status: 'active', canManageBrokers: true } }, response(), () => { allowed = true; });
+  assert.equal(allowed, true);
+  for (const employee of [
+    { _id: 'employee-1', status: 'active', canManageBrokers: false },
+    { _id: 'employee-1', status: 'active' },
+    { _id: 'employee-1', status: 'inactive', canManageBrokers: true },
+  ]) {
+    const res = response();
+    requireBrokerManagement({ employee }, res, () => assert.fail('Employee without active grant was allowed'));
+    assert.equal(res.result().status, 403);
+  }
+});
+
 function routeMiddlewareNames(router, path, method) {
   const layer = router.stack.find((entry) => entry.route?.path === path && entry.route.methods[method]);
   return layer?.route?.stack?.map((entry) => entry.name) || [];
 }
 
 test('mutating business routes retain server-side admin enforcement', () => {
-  assert.ok(routeMiddlewareNames(brokerRoutes, '/:id', 'put').includes('requireAdmin'));
-  assert.ok(routeMiddlewareNames(brokerRoutes, '/:id/status', 'patch').includes('requireAdmin'));
+  assert.ok(routeMiddlewareNames(brokerRoutes, '/:id', 'put').includes('requireBrokerManagement'));
+  assert.ok(routeMiddlewareNames(brokerRoutes, '/:id/status', 'patch').includes('requireBrokerManagement'));
+  assert.ok(routeMiddlewareNames(vehicleRoutes, '/', 'post').includes('requireBrokerManagement'));
+  assert.ok(routeMiddlewareNames(vehicleRoutes, '/:id', 'put').includes('requireAdmin'));
+  assert.ok(routeMiddlewareNames(vehicleRoutes, '/:id', 'delete').includes('requireAdmin'));
   assert.ok(routeMiddlewareNames(partyRoutes, '/:id', 'put').includes('requireAdmin'));
   assert.ok(routeMiddlewareNames(partyRoutes, '/:id', 'delete').includes('requireAdmin'));
   assert.ok(routeMiddlewareNames(brokerRoutes, '/:id/permanent', 'delete').includes('requireAdmin'));

@@ -1,12 +1,20 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
+// The root local-dev commands may run without a copied server/.env file. Supply
+// a predictable, local-only signing key in that mode; production still requires
+// an explicitly configured JWT_SECRET.
+if (process.env.VHE_LOCAL_DEV === 'true' && !String(process.env.JWT_SECRET || '').trim()) {
+  process.env.JWT_SECRET = 'local-development-only-replace-this-secret-123456';
+  console.warn('[Development] JWT_SECRET is unset; using the built-in local-only development key.');
+}
+
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
 
-const { connectDB, closeDB } = require('./config/db');
+const { connectDB, closeDB, getDBStatus } = require('./config/db');
 const { connectQuoteDB, closeQuoteDB } = require('./config/quoteDb');
 require('./models'); // Register Mongoose models
 const rateLimit = require('express-rate-limit');
@@ -39,6 +47,18 @@ if (isProduction) {
   }
 }
 
+if (process.env.VHE_LOCAL_DEV === 'true') {
+  for (const key of ['MONGODB_URI', 'VHEQ_MONGODB_URI']) {
+    const uri = String(process.env[key] || '').trim();
+    if (!uri) continue;
+    let hostname = '';
+    try { hostname = new URL(uri).hostname.toLowerCase(); } catch (_) { /* mongoose reports malformed URIs */ }
+    if (!['localhost', '127.0.0.1', '::1'].includes(hostname)) {
+      startupErrors.push(`${key} must point to localhost during root-script local development. Use a local development database; remote MongoDB connections are blocked.`);
+    }
+  }
+}
+
 if (startupErrors.length > 0) {
   console.error('[FATAL] Server startup validation failed:');
   startupErrors.forEach((err) => console.error(`  - ${err}`));
@@ -47,6 +67,30 @@ if (startupErrors.length > 0) {
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+
+const logDevelopmentRuntime = () => {
+  if (process.env.VHE_LOCAL_DEV !== 'true') return;
+
+  const projectRoot = path.resolve(__dirname, '..');
+  const mongoUri = String(process.env.MONGODB_URI || '').trim();
+  let database = 'unconfigured/offline';
+  if (mongoUri) {
+    try {
+      const host = new URL(mongoUri).hostname.toLowerCase();
+      const isLocal = ['localhost', '127.0.0.1', '::1'].includes(host);
+      database = `${isLocal ? 'local' : 'non-local'} (${getDBStatus()})`;
+    } catch (_) {
+      database = 'invalid configuration';
+    }
+  }
+
+  console.log(`[VHE Development] Worktree: ${projectRoot}`);
+  console.log(`[VHE Development] Backend Source: ${__dirname}`);
+  console.log(`[VHE Development] Frontend Source: ${projectRoot}`);
+  console.log(`[VHE Development] Backend URL: http://localhost:${PORT}`);
+  console.log('[VHE Development] Frontend URL: http://localhost:5173');
+  console.log(`[VHE Development] Database: ${database}`);
+};
 
 // Enable reverse proxy trust (1 hop) for Render / cloud deployments so rate limiters inspect real client IP
 app.set('trust proxy', 1);
@@ -162,6 +206,8 @@ const startServer = async () => {
   await connectQuoteDB();
 
   server = app.listen(PORT, () => {
+    logDevelopmentRuntime();
+    console.log(`[TBMS Server] Environment: ${process.env.NODE_ENV || 'development'}`);
     console.log(`[TBMS Server] Backend server running on port ${PORT}`);
     console.log(`[TBMS Server] Health check available at: http://localhost:${PORT}/api/v1/health`);
 
@@ -189,6 +235,13 @@ const startServer = async () => {
 
       if (pingTimer.unref) pingTimer.unref();
     }
+  });
+  server.on('error', (err) => {
+    const message = err.code === 'EADDRINUSE'
+      ? `Port ${PORT} is already in use. Stop the process using this port or configure the local services consistently before retrying.`
+      : `Backend failed to listen on port ${PORT}: ${err.message}`;
+    console.error(`[FATAL] ${message}`);
+    process.exitCode = 1;
   });
   return server;
 };

@@ -15,7 +15,12 @@ export function getLoadDocumentSections(load, now = new Date()) {
   ewayRows.push(['Validity', expiry.state === 'not_added' ? 'Not Added' : expiry.label]);
   if (load.ewayBillExpiresAt) ewayRows.push(['Expiry Date', formatIndiaDate(load.ewayBillExpiresAt)]);
 
+  const operationalDates = [
+    ...(load.loadedAt ? [['Load Date', formatIndiaDate(load.loadedAt, { dateStyle: 'medium' })]] : []),
+    ...(load.unloadedAt ? [['Delivery Date', formatIndiaDate(load.unloadedAt, { dateStyle: 'medium' })]] : []),
+  ];
   return [
+    { title: 'Load Reference', rows: [['LR Number', value(load.lrNumber)], ['Memo Number', value(load.memoNumber)]] },
     { title: 'Route', rows: [['From', value(load.from)], ['To', value(load.to)]] },
     { title: 'Goods', rows: [['Package Quantity', load.packageQuantity == null ? '—' : `${load.packageQuantity} packages`], ['Weight', load.weight == null ? '—' : `${load.weight} ${value(load.weightUnit)}`]] },
     { title: 'Consignor', rows: [['Name', value(load.consignor?.name)], ['Loading Point', value(load.loadingPoint)]] },
@@ -23,7 +28,7 @@ export function getLoadDocumentSections(load, now = new Date()) {
     { title: 'Vehicle', rows: [['Vehicle Number', value(load.vehicleNumber)], ['Driver Mobile', value(load.driverMobile)]] },
     { title: 'Broker', rows: [['Broker Name', value(broker.name)], ['Company Name', value(broker.companyName)], ['Contact', value(broker.mobile)]] },
     { title: 'E-Way Bill', rows: ewayRows },
-    { title: 'Operational Timing', rows: [['Loaded At', formatIndiaDate(load.loadedAt, { dateStyle: 'medium', timeStyle: 'short' })], ['Unloaded At', formatIndiaDate(load.unloadedAt, { dateStyle: 'medium', timeStyle: 'short' })]] },
+    ...(operationalDates.length ? [{ title: 'Operational Dates', rows: operationalDates }] : []),
     { title: 'Status', rows: [['Current Status', STATUS_LABELS[load.status] || value(load.status)]] },
     { title: 'System', rows: [['Generated', formatIndiaDate(now, { dateStyle: 'medium', timeStyle: 'short' })]] },
   ];

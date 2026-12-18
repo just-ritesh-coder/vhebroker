@@ -1,10 +1,11 @@
 const mongoose = require('mongoose');
-const { Broker, Vehicle, Load } = require('../models');
+const { Broker, Vehicle, Load, EmployeeBrokerUpdateQuota } = require('../models');
 const { validateBrokerInput } = require('../validators/brokerValidator');
 const {
   computeBrokersVehicleSummary,
   formatBrokerResponse,
 } = require('../utils/brokerSummary');
+const { runEmployeeBrokerUpdate, getEmployeeBrokerUpdatesRemaining } = require('../services/employeeBrokerUpdates');
 
 /**
  * Escapes special characters for safe regular expression queries
@@ -13,11 +14,11 @@ const escapeRegex = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function preserveRouteCapabilities(routes, existingRoutes = []) {
   return routes.flatMap((route) => {
-    if (route.vehicleType !== undefined || route.capacity !== undefined || route.capacityUnit !== undefined) return [route];
+    if (route.vehicleType !== undefined || route.capacity !== undefined || route.capacityUnit !== undefined || route.containerDetails !== undefined) return [route];
     const matching = existingRoutes.filter((existing) =>
       existing.from?.trim().toLowerCase() === route.from.toLowerCase() &&
       existing.to?.trim().toLowerCase() === route.to.toLowerCase() &&
-      (existing.vehicleType !== undefined || existing.capacity !== undefined || existing.capacityUnit !== undefined)
+      (existing.vehicleType !== undefined || existing.capacity !== undefined || existing.capacityUnit !== undefined || existing.containerDetails !== undefined)
     );
     if (!matching.length) return [route];
     // Older clients only send From/To. Keep every existing route capability
@@ -27,6 +28,7 @@ function preserveRouteCapabilities(routes, existingRoutes = []) {
       ...(existing.vehicleType !== undefined ? { vehicleType: existing.vehicleType } : {}),
       ...(existing.capacity !== undefined ? { capacity: existing.capacity } : {}),
       ...(existing.capacityUnit !== undefined ? { capacityUnit: existing.capacityUnit } : {}),
+      ...(existing.containerDetails !== undefined ? { containerDetails: existing.containerDetails } : {}),
     }));
   });
 }
@@ -140,6 +142,16 @@ const getBrokers = async (req, res, next) => {
     const formattedBrokers = brokers.map((broker) =>
       formatBrokerResponse(broker, summaryMap[String(broker._id)])
     );
+    if (req.employee?.canManageBrokers === true && formattedBrokers.length) {
+      const quotas = await EmployeeBrokerUpdateQuota.find({
+        employee: req.employee._id,
+        broker: { $in: formattedBrokers.map((broker) => broker.id || broker._id) },
+      }).lean();
+      const quotaMap = new Map(quotas.map((quota) => [String(quota.broker), quota.used]));
+      formattedBrokers.forEach((broker) => {
+        broker.employeeUpdatesRemaining = 3 - Math.min(3, quotaMap.get(String(broker.id || broker._id)) || 0);
+      });
+    }
 
     return res.status(200).json({
       success: true,
@@ -289,12 +301,16 @@ const getBrokerById = async (req, res, next) => {
       [String(broker._id)]: broker.status,
     });
 
+    const employeeUpdatesRemaining = req.employee?.canManageBrokers === true
+      ? await getEmployeeBrokerUpdatesRemaining(req.employee._id, broker._id)
+      : undefined;
     return res.status(200).json({
       success: true,
       data: {
         broker: formatBrokerResponse(broker),
         vehicles,
         summary: summaryMap[String(broker._id)],
+        ...(employeeUpdatesRemaining !== undefined ? { employeeUpdatesRemaining } : {}),
       },
     });
   } catch (err) {
@@ -408,6 +424,10 @@ const updateBroker = async (req, res, next) => {
       });
     }
 
+    if (req.employee && req.body?.status !== undefined) {
+      return res.status(403).json({ success: false, error: { message: 'Employees must use the Broker status action to activate or deactivate a Broker.', statusCode: 403 } });
+    }
+
     const broker = await Broker.findById(id);
     if (!broker) {
       return res.status(404).json({
@@ -516,53 +536,49 @@ const updateBroker = async (req, res, next) => {
       }
     }
 
-    // Reconcile vehicle routes if broker routes were modified
     let affectedVehicles = [];
-    if (sanitized.routes !== undefined) {
-      const newRouteKeys = new Set(
-        sanitized.routes.map(
-          (r) => `${r.from.trim().toLowerCase()}->${r.to.trim().toLowerCase()}`
-        )
-      );
-
-      const specificVehicles = await Vehicle.find({
-        broker: broker._id,
-        servesAllRoutes: false,
-      });
-
-      for (const veh of specificVehicles) {
-        if (!Array.isArray(veh.routes) || veh.routes.length === 0) continue;
-        const initialCount = veh.routes.length;
-        const remainingRoutes = veh.routes.filter((r) =>
-          newRouteKeys.has(`${r.from.trim().toLowerCase()}->${r.to.trim().toLowerCase()}`)
-        );
-
-        if (remainingRoutes.length !== initialCount) {
-          veh.routes = remainingRoutes;
-          await veh.save();
-
-          affectedVehicles.push({
-            vehicleId: veh._id,
-            vehicleType: veh.vehicleType,
-            remainingRoutesCount: remainingRoutes.length,
-            orphaned: remainingRoutes.length === 0,
-            message:
-              remainingRoutes.length === 0
-                ? `Vehicle ${veh._id} (${veh.vehicleType}) has no remaining routes and is flagged for review.`
-                : `Vehicle ${veh._id} routes updated due to removed broker corridor.`,
-          });
+    const { result: updatedBroker, updatesRemaining } = await runEmployeeBrokerUpdate({
+      employeeId: req.employee?._id,
+      brokerId: broker._id,
+      brokerNameSnapshot: broker.companyName || broker.name || '',
+      action: 'broker_edit',
+      mutate: async (session) => {
+        affectedVehicles = [];
+        if (sanitized.routes !== undefined) {
+          const newRouteKeys = new Set(sanitized.routes.map((r) => `${r.from.trim().toLowerCase()}->${r.to.trim().toLowerCase()}`));
+          let vehicleQuery = Vehicle.find({ broker: broker._id, servesAllRoutes: false });
+          if (session) vehicleQuery = vehicleQuery.session(session);
+          const specificVehicles = await vehicleQuery;
+          for (const veh of specificVehicles) {
+            if (!Array.isArray(veh.routes) || veh.routes.length === 0) continue;
+            const initialCount = veh.routes.length;
+            const remainingRoutes = veh.routes.filter((r) => newRouteKeys.has(`${r.from.trim().toLowerCase()}->${r.to.trim().toLowerCase()}`));
+            if (remainingRoutes.length !== initialCount) {
+              veh.routes = remainingRoutes;
+              await veh.save(session ? { session } : undefined);
+              affectedVehicles.push({
+                vehicleId: veh._id,
+                vehicleType: veh.vehicleType,
+                remainingRoutesCount: remainingRoutes.length,
+                orphaned: remainingRoutes.length === 0,
+                message: remainingRoutes.length === 0
+                  ? `Vehicle ${veh._id} (${veh.vehicleType}) has no remaining routes and is flagged for review.`
+                  : `Vehicle ${veh._id} routes updated due to removed broker corridor.`,
+              });
+            }
+          }
         }
-      }
-    }
-
-    // Apply updates
-    Object.assign(broker, sanitized);
-    await broker.save();
+        Object.assign(broker, sanitized);
+        await broker.save(session ? { session } : undefined);
+        return broker;
+      },
+    });
 
     const responsePayload = {
       success: true,
       message: 'Broker updated successfully',
-      data: formatBrokerResponse(broker),
+      data: formatBrokerResponse(updatedBroker),
+      ...(updatesRemaining !== null ? { updatesRemaining } : {}),
     };
 
     if (affectedVehicles.length > 0) {
@@ -625,13 +641,23 @@ const updateBrokerStatus = async (req, res, next) => {
       });
     }
 
-    broker.status = String(status).toLowerCase();
-    await broker.save();
+    const { result: updatedBroker, updatesRemaining } = await runEmployeeBrokerUpdate({
+      employeeId: req.employee?._id,
+      brokerId: broker._id,
+      brokerNameSnapshot: broker.companyName || broker.name || '',
+      action: String(status).toLowerCase() === 'active' ? 'activate' : 'deactivate',
+      mutate: async (session) => {
+        broker.status = String(status).toLowerCase();
+        await broker.save(session ? { session } : undefined);
+        return broker;
+      },
+    });
 
     return res.status(200).json({
       success: true,
-      message: `Broker status updated to ${broker.status}`,
-      data: formatBrokerResponse(broker),
+      message: `Broker status updated to ${updatedBroker.status}`,
+      data: formatBrokerResponse(updatedBroker),
+      ...(updatesRemaining !== null ? { updatesRemaining } : {}),
     });
   } catch (err) {
     next(err);
@@ -773,8 +799,9 @@ const restoreBroker = async (req, res, next) => {
 
 /**
  * DELETE /api/v1/brokers/:id/permanent
- * Permanently remove an unused Broker only. Historical records are never
- * cascaded or rewritten; linked records require the existing archive workflow.
+ * Permanently remove a Broker. Linked business history is retained. An
+ * explicit force=true request also removes only Vehicle configuration owned
+ * by this Broker.
  */
 const permanentlyDeleteBroker = async (req, res, next) => {
   try {
@@ -786,29 +813,51 @@ const permanentlyDeleteBroker = async (req, res, next) => {
     const broker = await Broker.findById(id);
     if (!broker) return res.status(404).json({ success: false, error: { message: 'Broker not found', statusCode: 404 } });
 
-    // Count a Load once even if both its live and snapshot Broker references exist.
-    const [vehicles, loads] = await Promise.all([
-      Vehicle.countDocuments({ broker: broker._id }),
-      Load.countDocuments({ $or: [{ broker: broker._id }, { 'brokerSnapshot.broker': broker._id }] }),
-    ]);
-    const dependencies = [
-      ...(loads ? [{ type: 'Loads / LRs', count: loads }] : []),
-      ...(vehicles ? [{ type: 'Vehicle capability records', count: vehicles }] : []),
-    ];
-    if (dependencies.length) {
-      return res.status(409).json({
-        success: false,
-        error: {
-          message: 'Cannot permanently delete this Broker because linked business records exist. Archive it instead.',
-          statusCode: 409,
-          details: { dependencies },
-        },
-      });
+    const force = req.query?.force === 'true';
+    if (!force) {
+      // Count a Load once even if both its live and snapshot Broker references exist.
+      const [vehicles, loads] = await Promise.all([
+        Vehicle.countDocuments({ broker: broker._id }),
+        Load.countDocuments({ $or: [{ broker: broker._id }, { 'brokerSnapshot.broker': broker._id }] }),
+      ]);
+      const dependencies = [
+        ...(loads ? [{ type: 'Loads / LRs', count: loads }] : []),
+        ...(vehicles ? [{ type: 'Vehicle capability records', count: vehicles }] : []),
+      ];
+      if (dependencies.length) {
+        return res.status(409).json({
+          success: false,
+          error: {
+            message: 'Cannot permanently delete this Broker because linked business records exist. Archive it instead.',
+            statusCode: 409,
+            details: { dependencies },
+          },
+        });
+      }
+    } else {
+      // Vehicle docs are Broker-owned operational configuration. Delete only
+      // records with this Broker ID; Loads and their stored references remain.
+      await Vehicle.deleteMany({ broker: broker._id });
     }
 
-    // The final delete is atomic for the Broker document. Dependency checks are
-    // server-side and run immediately before it; no related records are changed.
-    const deleted = await Broker.findOneAndDelete({ _id: broker._id });
+    // These writes are intentionally sequential: this project has no existing
+    // transaction abstraction. If the Broker write fails after Vehicle cleanup,
+    // the Broker remains retryable and the error explains the partial cleanup.
+    let deleted;
+    try {
+      deleted = await Broker.findOneAndDelete({ _id: broker._id });
+    } catch (deleteError) {
+      if (force) {
+        return res.status(500).json({
+          success: false,
+          error: {
+            message: 'Broker deletion failed after its Vehicle capability records were removed. The Broker remains; retry permanent deletion.',
+            statusCode: 500,
+          },
+        });
+      }
+      throw deleteError;
+    }
     if (!deleted) return res.status(404).json({ success: false, error: { message: 'Broker not found', statusCode: 404 } });
     return res.status(200).json({ success: true, message: 'Broker permanently deleted' });
   } catch (err) {

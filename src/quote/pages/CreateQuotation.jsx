@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { useForm, useFieldArray } from 'react-hook-form';
+import { useForm, useFieldArray, Controller } from 'react-hook-form';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { ArrowLeft, Save, Printer, Plus, Trash2 } from 'lucide-react';
 import axios, { getApiUrl } from '../quoteApi';
 import PDFTemplate from '../components/PDFTemplate';
+import CityAutocomplete from '../../components/CityAutocomplete';
 import { exportQuotationPdf } from '../exportPdf';
 import { useAuth } from '../../context/AuthContext';
 
@@ -322,10 +323,10 @@ export default function CreateQuotation() {
                         <tr key={field.id}>
                           <td>{index + 1}</td>
                           <td>
-                            <input className="form-input" placeholder="From" {...register(`rates.${index}.routeFrom`)} />
+                            <Controller control={control} name={`rates.${index}.routeFrom`} render={({ field }) => <CityAutocomplete id={`quotation-route-from-${index}`} placeholder="From" value={field.value || ''} onChange={field.onChange} disabled={readOnlyExisting} minChars={2} />} />
                           </td>
                           <td>
-                            <input className="form-input" placeholder="To" {...register(`rates.${index}.routeTo`)} />
+                            <Controller control={control} name={`rates.${index}.routeTo`} render={({ field }) => <CityAutocomplete id={`quotation-route-to-${index}`} placeholder="To" value={field.value || ''} onChange={field.onChange} disabled={readOnlyExisting} minChars={2} />} />
                           </td>
                           <td>
                             <textarea className="form-input" rows="2" placeholder="e.g. 3 MT TO 12 MT BAGS..." {...register(`rates.${index}.loadWeight`)} />

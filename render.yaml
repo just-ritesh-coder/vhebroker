@@ -12,6 +12,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: 22.24.0
       - key: PORT
         value: 10000
       - key: JWT_EXPIRES_IN
@@ -37,6 +39,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_VERSION
+        value: 22.24.0
       - key: MONGODB_URI
         sync: false
       - key: PROPOSAL_SCHEDULER_ENABLED

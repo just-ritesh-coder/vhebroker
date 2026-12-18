@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const { Vehicle, Broker } = require('../models');
 const { validateVehicleInput } = require('../validators/vehicleValidator');
 const { computeAvailabilityStatus } = require('../utils/availability');
+const { runEmployeeBrokerUpdate } = require('../services/employeeBrokerUpdates');
 
 /**
  * Escapes regex special characters
@@ -345,14 +346,24 @@ const createVehicle = async (req, res, next) => {
       });
     }
 
-    const vehicle = new Vehicle(sanitized);
-    await vehicle.save();
+    const { result: vehicle, updatesRemaining } = await runEmployeeBrokerUpdate({
+      employeeId: req.employee?._id,
+      brokerId: broker._id,
+      brokerNameSnapshot: broker.companyName || broker.name || '',
+      action: 'vehicle_add',
+      mutate: async (session) => {
+        const vehicle = new Vehicle(sanitized);
+        await vehicle.save(session ? { session } : undefined);
+        return vehicle;
+      },
+    });
     await vehicle.populate('broker', 'name companyName mobile status isArchived routes');
 
     return res.status(201).json({
       success: true,
       message: 'Vehicle created successfully',
       data: formatVehicleResponse(vehicle),
+      ...(updatesRemaining !== null ? { updatesRemaining } : {}),
     });
   } catch (err) {
     next(err);
@@ -589,7 +600,7 @@ const bookVehicle = async (req, res, next) => {
           },
         },
       ],
-      { new: true }
+      { returnDocument: 'after' }
     ).populate('broker', 'name companyName mobile status isArchived routes');
 
     if (!vehicle) {
@@ -704,7 +715,7 @@ const releaseVehicle = async (req, res, next) => {
           },
         },
       ],
-      { new: true }
+      { returnDocument: 'after' }
     ).populate('broker', 'name companyName mobile status isArchived routes');
 
     if (!vehicle) {
@@ -930,6 +941,7 @@ const getVehicleStats = async (req, res, next) => {
 };
 
 module.exports = {
+  formatVehicleResponse,
   getVehicles,
   getVehicleById,
   getVehicleStats,

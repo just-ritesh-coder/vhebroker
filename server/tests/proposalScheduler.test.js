@@ -31,6 +31,7 @@ test('claims one due party, sends once, increments count and schedules next occu
   const dueAt = new Date('2026-12-07T04:30:00.000Z');
   const party = { _id: 'due', email: 'test-recipient@example.com', companyName: 'Test Co', proposalAutomation: { enabled: true, frequency: 'every2Days', sendTime: '10:00', nextSendAt: dueAt, emailsSent: 0, maxEmails: 2, lastAttemptOccurrenceKey: '' } };
   const updates = [];
+  const logs = [];
   const model = {
     find() { return chain([party]); },
     async findOneAndUpdate(query, update) {
@@ -38,8 +39,9 @@ test('claims one due party, sends once, increments count and schedules next occu
       return updates.length === 1 ? party : party;
     },
   };
+  const EmailLogModel = { async create(entry) { logs.push(entry); return entry; } };
   const sendEmail = t.mock.fn(async () => ({ messageId: 'test-message' }));
-  const result = await runProposalScheduler({ now: new Date('2026-12-07T05:00:00.000Z'), PartyModel: model, sendEmail, env: { PROPOSAL_SCHEDULER_ENABLED: 'true', PROPOSAL_EMAIL_DRY_RUN: 'false', PROPOSAL_MAX_PER_RUN: '1' }, logger: { info() {}, error() {} } });
+  const result = await runProposalScheduler({ now: new Date('2026-12-07T05:00:00.000Z'), PartyModel: model, EmailLogModel, sendEmail, env: { PROPOSAL_SCHEDULER_ENABLED: 'true', PROPOSAL_EMAIL_DRY_RUN: 'false', PROPOSAL_MAX_PER_RUN: '1' }, logger: { info() {}, error() {} } });
   assert.equal(result.sent, 1);
   assert.equal(result.failed, 0);
   assert.equal(sendEmail.mock.calls.length, 1);
@@ -47,20 +49,49 @@ test('claims one due party, sends once, increments count and schedules next occu
   assert.equal(updates[0].update.$set['proposalAutomation.lastResult'], 'pending');
   assert.equal(updates[1].update.$inc['proposalAutomation.emailsSent'], 1);
   assert.equal(updates[1].update.$set['proposalAutomation.nextSendAt'].toISOString(), '2026-12-09T04:30:00.000Z');
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].partyNameSnapshot, party.companyName);
+  assert.equal(logs[0].recipientEmail, party.email);
+  assert.equal(logs[0].status, 'sent');
 });
 
 test('records SMTP failure without incrementing emails', async (t) => {
   const dueAt = new Date('2026-12-07T04:30:00.000Z');
   const party = { _id: 'failed', email: 'test-recipient@example.com', companyName: 'Test Co', proposalAutomation: { enabled: true, frequency: 'weekly', sendTime: '10:00', nextSendAt: dueAt, emailsSent: 0, maxEmails: 2, lastAttemptOccurrenceKey: '' } };
   const updates = [];
+  const logs = [];
   const model = { find() { return chain([party]); }, async findOneAndUpdate(query, update) { updates.push(update); return party; } };
-  const result = await runProposalScheduler({ now: new Date('2026-12-07T05:00:00.000Z'), PartyModel: model, sendEmail: async () => { throw Object.assign(new Error('password=secret failed'), { code: 'EAUTH' }); }, env: { PROPOSAL_SCHEDULER_ENABLED: 'true', PROPOSAL_EMAIL_DRY_RUN: 'false' }, logger: { info() {}, error() {} } });
+  const EmailLogModel = { async create(entry) { logs.push(entry); return entry; } };
+  const result = await runProposalScheduler({ now: new Date('2026-12-07T05:00:00.000Z'), PartyModel: model, EmailLogModel, sendEmail: async () => { throw Object.assign(new Error('password=secret failed'), { code: 'EAUTH' }); }, env: { PROPOSAL_SCHEDULER_ENABLED: 'true', PROPOSAL_EMAIL_DRY_RUN: 'false' }, logger: { info() {}, error() {} } });
   assert.equal(result.failed, 1);
   assert.equal(updates.length, 2);
   assert.equal(updates[1].$inc, undefined);
   assert.match(updates[1].$set['proposalAutomation.lastError'], /^EAUTH:/);
   assert.doesNotMatch(updates[1].$set['proposalAutomation.lastError'], /secret/);
   assert.equal(updates[1].$set['proposalAutomation.nextSendAt'].toISOString(), '2026-12-14T04:30:00.000Z');
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].partyNameSnapshot, party.companyName);
+  assert.equal(logs[0].recipientEmail, party.email);
+  assert.equal(logs[0].status, 'failed');
+});
+
+test('scheduled invalid-email failure keeps the available Party-name snapshot in its history log', async () => {
+  const party = { _id: 'invalid', email: 'bad-email', companyName: 'Invalid Recipient Co', proposalAutomation: { enabled: true, nextSendAt: new Date('2026-12-07T04:30:00.000Z'), emailsSent: 0, maxEmails: 1, lastAttemptOccurrenceKey: '' } };
+  const logs = [];
+  const model = { find() { return chain([party]); }, async findOneAndUpdate() { return party; } };
+  const result = await runProposalScheduler({
+    now: new Date('2026-12-07T05:00:00.000Z'),
+    PartyModel: model,
+    EmailLogModel: { async create(entry) { logs.push(entry); return entry; } },
+    sendEmail: async () => assert.fail('invalid addresses must not be sent'),
+    env: { PROPOSAL_SCHEDULER_ENABLED: 'true', PROPOSAL_EMAIL_DRY_RUN: 'false' },
+    logger: { info() {}, error() {} },
+  });
+  assert.equal(result.failed, 1);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].partyNameSnapshot, party.companyName);
+  assert.equal(logs[0].recipientEmail, party.email);
+  assert.equal(logs[0].failureReason, 'INVALID_PARTY_EMAIL');
 });
 
 test('queries only active, enabled and due parties and skips duplicate occurrence', async (t) => {

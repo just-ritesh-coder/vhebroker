@@ -30,6 +30,7 @@ const MOBILE_REGEX = /^[6-9]\d{9}$/;
 const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 const ROUTE_VEHICLE_TYPE_MAX_LENGTH = 100;
 const ROUTE_CAPACITY_MAX_LENGTH = 50;
+const ROUTE_CONTAINER_DETAILS_MAX_LENGTH = 200;
 
 function normalizeCapacityUnit(value) {
   const normalized = value.trim().toLowerCase();
@@ -234,7 +235,7 @@ function validateBrokerInput(body, isUpdate = false) {
 
         const from = normalizeCityName(rawFrom);
         const to = normalizeCityName(rawTo);
-        const capabilityFields = ['vehicleType', 'capacity', 'capacityUnit'];
+        const capabilityFields = ['vehicleType', 'capacity', 'capacityUnit', 'containerDetails'];
         const hasCapability = capabilityFields.some((field) => Object.hasOwn(r, field));
         const route = { from, to };
 
@@ -265,10 +266,18 @@ function validateBrokerInput(body, isUpdate = false) {
             }
             route.capacityUnit = capacityUnit;
           }
+          if (Object.hasOwn(r, 'containerDetails')) {
+            if (typeof r.containerDetails !== 'string' || r.containerDetails.length > ROUTE_CONTAINER_DETAILS_MAX_LENGTH) {
+              errors.routes = `Route at index ${i} container details must be text of at most ${ROUTE_CONTAINER_DETAILS_MAX_LENGTH} characters`;
+              break;
+            }
+            const containerDetails = r.containerDetails.trim();
+            if (route.vehicleType?.toLowerCase() === 'container') route.containerDetails = containerDetails;
+          }
         }
 
         // Same corridor may be served by different vehicle/capacity combinations.
-        const routeKey = `${from.toLowerCase()}→${to.toLowerCase()}|${route.vehicleType?.toLowerCase() || ''}|${route.capacity || ''}|${route.capacityUnit || ''}`;
+        const routeKey = `${from.toLowerCase()}→${to.toLowerCase()}|${route.vehicleType?.toLowerCase() || ''}|${route.capacity || ''}|${route.capacityUnit || ''}|${route.containerDetails?.toLowerCase() || ''}`;
         if (!seenRoutes.has(routeKey)) { seenRoutes.add(routeKey); validRoutes.push(route); }
       }
       if (!errors.routes) {

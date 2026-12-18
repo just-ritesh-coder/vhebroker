@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const ProposalEmailLogSchema = new mongoose.Schema(
   {
     party: { type: mongoose.Schema.Types.ObjectId, ref: 'Party', required: true, index: true },
+    partyNameSnapshot: { type: String, trim: true, default: undefined },
     recipientEmail: { type: String, required: true, trim: true, lowercase: true },
     trigger: { type: String, enum: ['manual', 'scheduled'], required: true, index: true },
     scheduledOccurrence: { type: String, default: null, index: true },

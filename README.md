@@ -10,27 +10,49 @@ The VHE-Q dashboard, customer directory, settings, quotation form and PDF templa
 
 ---
 
-## Development & Local Execution
+## Development Modes
 
-### Running Against Local Backend
-1. Start local MongoDB & backend server:
-   ```bash
-   cd server
-   npm run dev
-   ```
-   (Listens on `http://localhost:5000/api/v1`)
-2. In the project root, start Vite & Electron:
-   ```bash
-   npm run dev
-   ```
-   *Note: In development mode, Vite defaults `VITE_API_BASE_URL` to `http://localhost:5000/api/v1`.*
+Install the frontend and backend dependencies once:
+
+```powershell
+npm install
+npm install --prefix server
+```
+
+### Electron and web preview
+
+- `npm run dev` starts the v1.1.11 Vite frontend and Electron, using the deployed VHE API. It does not start local Express or require local MongoDB.
+- `npm run dev:web` starts a browser-only Vite preview using the deployed VHE API.
+- Preview actions may affect live data. Use this mode for visual/UI verification and avoid business-data changes.
+
+### Full local development
+
+Create ignored local environment files from the safe examples, install/start MongoDB locally, then run `npm run dev:local`:
+
+```powershell
+Copy-Item .env.example .env
+Copy-Item server/.env.example server/.env
+npm run dev:local
+```
+
+The server example targets the local MongoDB database `vhe_tbms_dev`. The local backend blocks non-local BMS and VHE-Q MongoDB URIs and uses a local-only JWT fallback if `JWT_SECRET` is unset. Never deploy the example or fallback key.
+
+### Development command map
+
+- `npm run dev` — Vite + Electron preview using the deployed VHE API.
+- `npm run dev:web` — Vite browser preview using the deployed VHE API.
+- `npm run dev:local` — local Express + Vite + Electron; Electron waits for backend health and frontend readiness.
+- `npm run dev:local:web` — local Express + Vite without Electron.
+- `npm run dev:server` — local Express only.
+
+Preview and local modes use Vite at `http://localhost:5173`. The local backend API is `http://localhost:5000/api/v1` and health is `http://localhost:5000/api/v1/health`. Press Ctrl+C to stop either combined dev session; it stops only child processes started by that session.
 
 ### Building for Production
 - Production builds (`npm run build`) read from `.env.production` and bake the live cloud API endpoint (`https://vhebroker.onrender.com/api/v1`) into the static bundle.
 
 ### Android project setup
 
-- Run `npm ci`, then `npm run android:sync` from the repository root. This builds the shared React app into `dist-android/` and copies it into the Capacitor project. `npm run android:open` opens `android/` in Android Studio. Windows builds still use `dist/` and the existing Electron scripts.
+- For Android development, run `npm run android:sync` from the repository root to build the shared React app into `dist-android/` and copy it into Capacitor, then run `npm run android:open` to open Android Studio. This is the supported bundled-asset workflow; no live-reload device networking is configured. Windows desktop development uses `npm run dev`.
 - Capacitor 8.6.3 requires Node.js 22 or newer. Use JDK 21, Android Studio Otter 2025.2.1 or newer, Android SDK Platform 36 and SDK Build-Tools 35.0.0 or newer. The project includes the Gradle 8.14.3 wrapper and uses Android Gradle Plugin 8.13.0. Set the Android SDK location through Android Studio or `ANDROID_HOME`.
 - The app sets a minimum of Android 8.0 (API 26) and targets API 36. TBMS requires Chrome-based WebView 90 or newer. Android 8 and 9 devices may need an updated Google Chrome installation.
 - Android sends API requests to `https://vhebroker.onrender.com/api/v1` through Capacitor's native HTTPS client. The WebView's `https://localhost` origin serves bundled assets only. Browser preflights from that origin are still rejected by Render.

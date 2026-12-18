@@ -27,6 +27,7 @@ const brokerName = (broker) => broker.brokerName || broker.contactPerson || brok
 const capabilityText = (capability) => [
   capability.vehicleType || 'Vehicle type not recorded',
   capability.capacity ? `${capability.capacity}${capability.capacityUnit ? ` ${capability.capacityUnit}` : ''}` : '',
+  capability.vehicleType?.toLowerCase() === 'container' ? capability.containerDetails : '',
 ].filter(Boolean).join(' • ');
 
 export default function RouteEnquiry() {

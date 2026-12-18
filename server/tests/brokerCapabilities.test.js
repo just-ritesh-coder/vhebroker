@@ -119,6 +119,36 @@ test('route capability fields remain optional, and numeric capacity input is sto
   assert.equal(validateBrokerInput({ routes: [{ from: 'Delhi', to: 'Jaipur', capacity: -2 }] }, true).isValid, false);
 });
 
+test('Container route details accept arbitrary trimmed text, punctuation, or blank values without an enum', () => {
+  const base = { from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container', capacity: '15', capacityUnit: 'MT' };
+  for (const details of ['32 Feet Single Axle', 'Custom 36 FT Double Axle HC', '32 FT / 15 MT / SXL', '']) {
+    const result = validateBrokerInput({ routes: [{ ...base, containerDetails: ` ${details} ` }] }, true);
+    assert.equal(result.isValid, true);
+    assert.equal(result.sanitized.routes[0].containerDetails, details);
+    assert.equal(new Broker({ name: 'Container Broker', companyName: 'Container Broker', mobile: '9123456789', ...result.sanitized }).validateSync(), undefined);
+  }
+  const routePath = Broker.schema.path('routes').schema.path('containerDetails');
+  assert.equal(routePath.instance, 'String');
+  assert.equal(routePath.options.trim, true);
+  assert.equal(routePath.options.enum, undefined);
+});
+
+test('Container details remain optional, historical routes remain valid, and non-Container metadata is ignored', () => {
+  const historical = new Broker({ name: 'Legacy Broker', companyName: 'Legacy Broker', mobile: '9123456789', routes: [{ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container' }] });
+  assert.equal(historical.validateSync(), undefined);
+  const blank = validateBrokerInput({ routes: [{ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container' }] }, true);
+  assert.equal(blank.isValid, true);
+  const stale = validateBrokerInput({ routes: [{ from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Open Body', containerDetails: 'ignored' }] }, true);
+  assert.equal(stale.isValid, true);
+  assert.equal(stale.sanitized.routes[0].containerDetails, undefined);
+});
+
+test('Container Details API validation rejects malformed or excessively long text', () => {
+  const base = { from: 'Bhiwandi', to: 'Chennai', vehicleType: 'Container' };
+  assert.equal(validateBrokerInput({ routes: [{ ...base, containerDetails: { axle: 'single' } }] }, true).isValid, false);
+  assert.equal(validateBrokerInput({ routes: [{ ...base, containerDetails: 'x'.repeat(201) }] }, true).isValid, false);
+});
+
 test('Broker create API accepts and returns route-wise capabilities', async (t) => {
   t.mock.method(Broker, 'findOne', async () => null);
   t.mock.method(Broker, 'create', async (data) => new Broker(data));

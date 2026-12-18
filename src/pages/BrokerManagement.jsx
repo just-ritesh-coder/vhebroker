@@ -66,11 +66,12 @@ function formatApiErrorMessage(err, fallback = 'Validation failed') {
 
 export default function BrokerManagement() {
   const showToast = useContext(ToastContext);
-  const { accountType } = useAuth();
+  const { accountType, user } = useAuth();
   const isEmployee = accountType === 'employee';
   const isAdmin = accountType === 'admin';
+  const canManageBrokers = isAdmin || (isEmployee && user?.canManageBrokers === true);
 
-  // ── Server-side Broker Data State ──
+  // â”€â”€ Server-side Broker Data State â”€â”€
   const [brokers, setBrokers] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
   const [page, setPage] = useState(1);
@@ -81,13 +82,14 @@ export default function BrokerManagement() {
   const refreshBrokers = () => setRefreshVersion(version => version + 1);
   const resultsStart = useRef(null);
   const [submitting, setSubmitting] = useState(false);
+  const permanentDeleteInFlight = useRef(false);
   const [apiError, setApiError] = useState(null);
   const [archivedConflictId, setArchivedConflictId] = useState(null);
 
-  // ── Global Stats State ──
+  // â”€â”€ Global Stats State â”€â”€
   const [stats, setStats] = useState(null);
 
-  // ── Search & Filter States (Debounced 300ms for search) ──
+  // â”€â”€ Search & Filter States (Debounced 300ms for search) â”€â”€
   const [searchParams, setSearchParams] = useSearchParams();
   const profileId = searchParams.get('profile');
   const addRequested = searchParams.get('add') === '1';
@@ -105,12 +107,13 @@ export default function BrokerManagement() {
   const [showFilters, setShowFilters] = useState(false);
   const loading = fetching || search !== debouncedSearch;
 
-  // ── Modals State ──
+  // â”€â”€ Modals State â”€â”€
   const [addModal, setAddModal]               = useState(false);
   const [editModal, setEditModal]             = useState(false);
   const [viewModal, setViewModal]             = useState(false);
   const [archiveModal, setArchiveModal]       = useState(false);
   const [permanentDeleteTarget, setPermanentDeleteTarget] = useState(null);
+  const [permanentDeleteStep, setPermanentDeleteStep] = useState(1);
   const [permanentDeleteConfirmation, setPermanentDeleteConfirmation] = useState('');
   const [permanentDeleteError, setPermanentDeleteError] = useState('');
   const [addVehicleModal, setAddVehicleModal] = useState(false);
@@ -126,7 +129,7 @@ export default function BrokerManagement() {
   const [errors, setErrors]                   = useState({});
   const [vehicleErrors, setVehicleErrors]     = useState({});
 
-  // ── Debounce Search Query 300ms ──
+  // â”€â”€ Debounce Search Query 300ms â”€â”€
   useEffect(() => {
     if (search === debouncedSearch) return;
     const handler = setTimeout(() => {
@@ -136,7 +139,7 @@ export default function BrokerManagement() {
     return () => clearTimeout(handler);
   }, [search, debouncedSearch]);
 
-  // ── Sync Quick Search URL Query Parameter ──
+  // â”€â”€ Sync Quick Search URL Query Parameter â”€â”€
   useEffect(() => {
     const q = searchParams.get('q');
     if (q !== null && q !== search) {
@@ -146,7 +149,7 @@ export default function BrokerManagement() {
     }
   }, [searchParams]);
 
-  // ── Fetch Broker Stats ──
+  // â”€â”€ Fetch Broker Stats â”€â”€
   useEffect(() => {
     let active = true;
     brokerService.stats().then(data => {
@@ -202,7 +205,7 @@ export default function BrokerManagement() {
   ]);
   const pullToRefresh = usePullToRefresh(refreshBrokers, loading || addModal || editModal || viewModal || archiveModal || addVehicleModal);
 
-  // ── Dynamic Options ──
+  // â”€â”€ Dynamic Options â”€â”€
   const cityOptions = useMemo(() => [
     { value: 'All', label: 'All Cities' },
     ...INDIAN_CITIES.map((c) => ({ value: c, label: c })),
@@ -257,7 +260,7 @@ export default function BrokerManagement() {
     setPage(1);
   }
 
-  // ── Form Validation (Client-Side) ──
+  // â”€â”€ Form Validation (Client-Side) â”€â”€
   function validate(f) {
     const e = {};
     if (!f.company_name?.trim()) e.company_name = 'Required';
@@ -276,7 +279,7 @@ export default function BrokerManagement() {
     }
   };
 
-  // ── Open Modals ──
+  // â”€â”€ Open Modals â”€â”€
   const openAdd = useCallback(() => {
     setForm(EMPTY_FORM);
     setErrors({});
@@ -362,7 +365,7 @@ export default function BrokerManagement() {
     setArchiveModal(true);
   }
 
-  // ── Create & Update Handlers ──
+  // â”€â”€ Create & Update Handlers â”€â”€
   async function handleAdd() {
     if (submitting) return;
     const e = validate(form);
@@ -406,7 +409,7 @@ export default function BrokerManagement() {
     setArchivedConflictId(null);
 
     try {
-      await brokerService.update(selected.id || selected._id, brokerPayload({ ...form, routes: serializeBrokerRoutes(form.routes) }, selected.vehicleCapabilities ?? []));
+      await brokerService.update(selected.id || selected._id, brokerPayload({ ...form, routes: serializeBrokerRoutes(form.routes) }, selected.vehicleCapabilities ?? [], accountType));
       setEditModal(false);
       showToast('Broker updated successfully!', 'success');
       refreshBrokers();
@@ -418,12 +421,13 @@ export default function BrokerManagement() {
         setErrors(err.data.error.details);
       }
       setApiError(err.message || 'Failed to update broker');
+      if (err.status === 403) refreshBrokers();
     } finally {
       setSubmitting(false);
     }
   }
 
-  // ── Archive & Restore Handlers ──
+  // â”€â”€ Archive & Restore Handlers â”€â”€
   async function handleArchive() {
     if (!selected) return;
     setSubmitting(true);
@@ -453,20 +457,39 @@ export default function BrokerManagement() {
   }
 
   function requestPermanentDelete(broker) {
+    if (!isAdmin) return;
     setPermanentDeleteTarget(broker);
+    setPermanentDeleteStep(1);
     setPermanentDeleteConfirmation('');
     setPermanentDeleteError('');
   }
 
+  function closePermanentDelete() {
+    if (submitting || permanentDeleteInFlight.current) return;
+    setPermanentDeleteTarget(null);
+    setPermanentDeleteStep(1);
+    setPermanentDeleteConfirmation('');
+    setPermanentDeleteError('');
+  }
+
+  function continuePermanentDelete() {
+    if (!isAdmin || !permanentDeleteTarget || submitting || permanentDeleteInFlight.current) return;
+    setPermanentDeleteConfirmation('');
+    setPermanentDeleteError('');
+    setPermanentDeleteStep(2);
+  }
+
   async function handlePermanentDelete() {
-    if (!permanentDeleteTarget || permanentDeleteConfirmation !== 'DELETE' || submitting) return;
+    if (!isAdmin || !permanentDeleteTarget || permanentDeleteStep !== 2 || permanentDeleteConfirmation !== 'DELETE' || submitting || permanentDeleteInFlight.current) return;
     const id = permanentDeleteTarget.id || permanentDeleteTarget._id;
+    permanentDeleteInFlight.current = true;
     setSubmitting(true);
     setPermanentDeleteError('');
     try {
-      await brokerService.permanentlyDelete(id);
+      await brokerService.permanentlyDelete(id, { force: true });
       if ((selected?.id || selected?._id) === id) closeView();
       setPermanentDeleteTarget(null);
+      setPermanentDeleteStep(1);
       setPermanentDeleteConfirmation('');
       showToast('Broker permanently deleted', 'success');
       refreshBrokers();
@@ -479,11 +502,12 @@ export default function BrokerManagement() {
         setPermanentDeleteError(err.data?.error?.message || err.message || 'Failed to permanently delete Broker.');
       }
     } finally {
+      permanentDeleteInFlight.current = false;
       setSubmitting(false);
     }
   }
 
-  // ── Activate / Deactivate Status ──
+  // â”€â”€ Activate / Deactivate Status â”€â”€
   async function toggleStatus(broker) {
     const nextStatus = broker.status === 'active' ? 'inactive' : 'active';
     try {
@@ -492,10 +516,11 @@ export default function BrokerManagement() {
       refreshBrokers();
     } catch (err) {
       showToast(err.message || 'Failed to update status', 'error');
+      if (err.status === 403) refreshBrokers();
     }
   }
 
-  // ── WhatsApp Contact ──
+  // â”€â”€ WhatsApp Contact â”€â”€
   async function openWhatsApp(broker) {
     const message =
       `Hello ${broker.contact_person || 'Sir'} ji (${broker.company_name}),\n\n` +
@@ -509,7 +534,7 @@ export default function BrokerManagement() {
     }
   }
 
-  // ── Connected Vehicle Management for Broker ──
+  // â”€â”€ Connected Vehicle Management for Broker â”€â”€
   function openAddVehicleForBroker(broker) {
     setSelected(broker);
     setVehicleForm({
@@ -553,6 +578,7 @@ export default function BrokerManagement() {
         setVehicleErrors(err.data.error.details);
       }
       showToast(formatApiErrorMessage(err, 'Failed to save vehicle entry'), 'error');
+      if (err.status === 403) refreshBrokers();
     } finally {
       setSubmitting(false);
     }
@@ -575,7 +601,7 @@ export default function BrokerManagement() {
         }
       />
 
-      {/* ── Online Error Banner with Retry ── */}
+      {/* â”€â”€ Online Error Banner with Retry â”€â”€ */}
       {!loading && error && (
         <div role="alert" className="mobile-wrap mb-5 p-4 bg-red-50 border border-red-200 rounded-xl flex items-center justify-between text-xs text-red-700 shadow-sm">
           <div className="flex items-center gap-2.5">
@@ -591,7 +617,7 @@ export default function BrokerManagement() {
         </div>
       )}
 
-      {/* ── Overview Stats ── */}
+      {/* â”€â”€ Overview Stats â”€â”€ */}
       <div className="grid grid-cols-1 min-[640px]:grid-cols-2 desktop:grid-cols-3 gap-2 desktop:gap-4 mb-5">
         <StatCard
           title="Total Brokers"
@@ -616,7 +642,7 @@ export default function BrokerManagement() {
         />
       </div>
 
-      {/* ── Search & Filter Toolbar ── */}
+      {/* â”€â”€ Search & Filter Toolbar â”€â”€ */}
       <div className="card p-4 mb-5 space-y-3">
         <div className="broker-toolbar flex items-center gap-3">
           <SearchInput
@@ -680,7 +706,7 @@ export default function BrokerManagement() {
           )}
         </div>
 
-        {/* ── Filter Dropdowns (Collapsible) ── */}
+        {/* â”€â”€ Filter Dropdowns (Collapsible) â”€â”€ */}
         {showFilters && (
           <div className="pt-3 border-t border-slate-100 grid grid-cols-2 desktop:grid-cols-4 gap-3">
             <div>
@@ -728,7 +754,7 @@ export default function BrokerManagement() {
           </div>
         )}
 
-        {/* ── Active Filter Badges ── */}
+        {/* â”€â”€ Active Filter Badges â”€â”€ */}
         {activeFilterCount > 0 && (
           <div className="filter-chips flex flex-wrap items-center gap-1.5 pt-1">
             <span className="text-[11px] font-semibold text-slate-400 mr-1">Active filters:</span>
@@ -838,11 +864,12 @@ export default function BrokerManagement() {
                 onWhatsApp={() => openWhatsApp(b)}
                 isEmployee={isEmployee}
                 isAdmin={isAdmin}
+                canManageBrokers={canManageBrokers}
               />
             ))}
           </div>
 
-          {/* ── Server-Side Pagination Controls ── */}
+          {/* â”€â”€ Server-Side Pagination Controls â”€â”€ */}
           {totalPages > 1 && (
             <div className="mobile-wrap flex items-center justify-between pt-4 mt-6 border-t border-slate-200 text-xs">
               <span className="text-slate-500 font-medium">
@@ -876,7 +903,7 @@ export default function BrokerManagement() {
       )}
       </div>
 
-      {/* ── Add Modal ── */}
+      {/* â”€â”€ Add Modal â”€â”€ */}
       <Modal isOpen={addModal} onClose={() => { if (!submitting) setAddModal(false); }} title="Add New Broker" size="lg">
         {apiError && (
           <div className="mx-6 mt-4 p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-start justify-between gap-3">
@@ -905,7 +932,7 @@ export default function BrokerManagement() {
         </div>
       </Modal>
 
-      {/* ── Edit Modal ── */}
+      {/* â”€â”€ Edit Modal â”€â”€ */}
       <Modal isOpen={editModal} onClose={() => { if (!submitting) setEditModal(false); }} title="Edit Broker" size="lg">
         {apiError && (
           <div className="mx-6 mt-4 p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-start justify-between gap-3">
@@ -925,7 +952,7 @@ export default function BrokerManagement() {
             )}
           </div>
         )}
-        <BrokerForm form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} />
+        <BrokerForm form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} canSetStatus={!isEmployee} />
         <div className="modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <SecondaryButton disabled={submitting} onClick={() => setEditModal(false)}>Cancel</SecondaryButton>
           <PrimaryButton disabled={submitting} onClick={handleEdit}>
@@ -934,7 +961,7 @@ export default function BrokerManagement() {
         </div>
       </Modal>
 
-      {/* ── Archive Confirmation Modal ── */}
+      {/* â”€â”€ Archive Confirmation Modal â”€â”€ */}
       <Modal isOpen={archiveModal} onClose={() => { if (!submitting) setArchiveModal(false); }} title="Archive Broker" size="sm">
         {selected && (
           <div className="mobile-pad p-6 space-y-4">
@@ -956,24 +983,29 @@ export default function BrokerManagement() {
         )}
       </Modal>
 
-      <Modal isOpen={Boolean(permanentDeleteTarget)} onClose={() => { if (!submitting) setPermanentDeleteTarget(null); }} title="Permanently Delete Broker" size="sm">
-        {permanentDeleteTarget && <div className="p-6 space-y-4">
+      <Modal isOpen={isAdmin && Boolean(permanentDeleteTarget) && permanentDeleteStep === 1} onClose={closePermanentDelete} title="Permanently Delete Broker?" size="sm">
+        {isAdmin && permanentDeleteTarget && permanentDeleteStep === 1 && <div className="p-6 space-y-4">
           <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-            <p>This action permanently deletes <strong>{permanentDeleteTarget.company_name || permanentDeleteTarget.companyName}</strong> and cannot be undone.</p>
-            <p className="mt-2">If historical records are linked, deletion will be blocked. Archive is the safe, reversible option.</p>
+            <p>The Broker master record will be permanently removed. This action cannot be undone.</p>
+            <p className="mt-2">Historical Loads and other business records will not be deleted. They may continue to show their stored Broker snapshot information.</p>
           </div>
+          <div className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700"><p><strong>Broker:</strong> {permanentDeleteTarget.name || permanentDeleteTarget.broker_name || permanentDeleteTarget.brokerName || '—'}</p><p><strong>Company:</strong> {permanentDeleteTarget.company_name || permanentDeleteTarget.companyName || '—'}</p></div>
+          <div className="flex justify-end gap-2"><SecondaryButton disabled={submitting} onClick={closePermanentDelete}>Cancel</SecondaryButton><DangerButton disabled={submitting} onClick={continuePermanentDelete}>Continue</DangerButton></div>
+        </div>}
+      </Modal>
+
+      <Modal isOpen={isAdmin && Boolean(permanentDeleteTarget) && permanentDeleteStep === 2} onClose={closePermanentDelete} title="Verify Permanent Deletion" size="sm">
+        {isAdmin && permanentDeleteTarget && permanentDeleteStep === 2 && <div className="p-6 space-y-4">
+          <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><p>You are deleting this Broker master record. Historical business records will remain.</p><p className="mt-2"><strong>{permanentDeleteTarget.name || permanentDeleteTarget.broker_name || permanentDeleteTarget.brokerName || '—'}</strong> · {permanentDeleteTarget.company_name || permanentDeleteTarget.companyName || '—'}</p></div>
           {permanentDeleteError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{permanentDeleteError}</p>}
           <label className="block text-sm font-medium text-slate-700">Type DELETE to confirm
             <input aria-label="Type DELETE to confirm Broker deletion" value={permanentDeleteConfirmation} onChange={(event) => setPermanentDeleteConfirmation(event.target.value)} className="form-input mt-1" autoComplete="off" />
           </label>
-          <div className="flex justify-end gap-2">
-            <SecondaryButton disabled={submitting} onClick={() => setPermanentDeleteTarget(null)}>Cancel</SecondaryButton>
-            <DangerButton disabled={submitting || permanentDeleteConfirmation !== 'DELETE'} onClick={handlePermanentDelete}>{submitting ? 'Deleting…' : 'Permanently Delete'}</DangerButton>
-          </div>
+          <div className="flex justify-end gap-2"><SecondaryButton disabled={submitting} onClick={closePermanentDelete}>Cancel</SecondaryButton><DangerButton disabled={submitting || permanentDeleteConfirmation !== 'DELETE'} onClick={handlePermanentDelete}>Permanently Delete</DangerButton></div>
         </div>}
       </Modal>
 
-      {/* ── 360° Broker Profile Modal ── */}
+      {/* â”€â”€ 360° Broker Profile Modal â”€â”€ */}
       <Modal isOpen={viewModal} onClose={closeView} title="Broker Profile — 360° View" size="xl">
         {viewLoading ? (
           <div className="p-16 flex flex-col items-center justify-center">
@@ -1038,19 +1070,24 @@ export default function BrokerManagement() {
             )}
             <div className="mobile-wrap flex items-center justify-between border-b border-slate-100 pb-2">
               <SectionHeading icon={<FileText className="w-4 h-4" />} title={`Vehicle Capabilities (${selectedVehicles.length})`} />
-              {!isEmployee && <button
+              {canManageBrokers && <button
                 onClick={() => openAddVehicleForBroker(selected)}
+                disabled={isEmployee && selected.employeeUpdatesRemaining <= 0}
                 className="flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-navy-600 rounded-lg hover:bg-navy-700 transition-colors shadow-sm"
               >
                 <Plus className="w-3.5 h-3.5" /> Add Capability
               </button>}
             </div>
+            {isEmployee && user?.canManageBrokers === true && <p className="text-xs text-slate-600" role="status">
+              Updates remaining: {selected.employeeUpdatesRemaining ?? '…'}
+              {selected.employeeUpdatesRemaining <= 0 && <span className="ml-2 text-amber-700">You have used all 3 updates for this Broker.</span>}
+            </p>}
             <VehicleRecordsTable vehicles={selectedVehicles} />
           </div>
         ) : null}
         <div className="modal-actions flex justify-between items-center px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <div className="mobile-wrap flex gap-2">
-            {!isEmployee && <button onClick={() => { closeView(); if (selected) openEdit(selected); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 rounded-lg hover:bg-navy-50 hover:text-navy-700 transition-colors border border-slate-200">
+            {canManageBrokers && <button disabled={isEmployee && selected?.employeeUpdatesRemaining <= 0} onClick={() => { closeView(); if (selected) openEdit(selected); }} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 rounded-lg hover:bg-navy-50 hover:text-navy-700 transition-colors border border-slate-200">
               <Pencil className="w-3.5 h-3.5" /> Edit Broker
             </button>}
             {selected && (
@@ -1063,7 +1100,7 @@ export default function BrokerManagement() {
         </div>
       </Modal>
 
-      {/* ── Add Vehicle for Broker Modal ── */}
+      {/* â”€â”€ Add Vehicle for Broker Modal â”€â”€ */}
       <Modal isOpen={addVehicleModal} onClose={() => setAddVehicleModal(false)} title={`Add Vehicle Capability — ${selected?.company_name || selected?.companyName}`} size="lg">
         {selected && (
           <div className="mobile-pad mobile-form p-6 grid grid-cols-2 gap-4">
@@ -1071,6 +1108,7 @@ export default function BrokerManagement() {
               <p className="text-xs text-navy-600 font-medium">Adding vehicle for broker:</p>
               <p className="text-sm text-navy-900 font-bold">{selected.company_name || selected.companyName} ({selected.contact_person || selected.contactPerson || selected.name}) • {selected.mobile}</p>
             </div>
+            {isEmployee && user?.canManageBrokers === true && <p className="col-span-2 text-xs text-slate-600">Updates remaining: {selected.employeeUpdatesRemaining ?? '…'}{selected.employeeUpdatesRemaining <= 0 ? ' — maximum reached for this Broker.' : ''}</p>}
 
             {(vehicleErrors.unknownFields || vehicleErrors.body || vehicleErrors.broker) && (
               <div className="col-span-2 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-xs flex items-center gap-2">
@@ -1107,7 +1145,7 @@ export default function BrokerManagement() {
         )}
         <div className="modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <SecondaryButton onClick={() => setAddVehicleModal(false)} disabled={submitting}>Cancel</SecondaryButton>
-          <PrimaryButton onClick={handleSaveVehicle} disabled={submitting}>
+          <PrimaryButton onClick={handleSaveVehicle} disabled={submitting || (isEmployee && selected?.employeeUpdatesRemaining <= 0)}>
             {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Add Capability'}
           </PrimaryButton>
         </div>
@@ -1116,7 +1154,7 @@ export default function BrokerManagement() {
   );
 }
 
-// ── Smart Broker Card with Action Menu & Contrast Polish ──
+// â”€â”€ Smart Broker Card with Action Menu & Contrast Polish â”€â”€
 const MAX_ROUTES_SHOWN = 3;
 
 function BrokerCard({
@@ -1133,6 +1171,7 @@ function BrokerCard({
   onWhatsApp,
   isEmployee = false,
   isAdmin = false,
+  canManageBrokers = false,
 }) {
   const [showAllRoutes, setShowAllRoutes] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1158,7 +1197,7 @@ function BrokerCard({
 
   return (
     <div className="broker-card card flex flex-col overflow-hidden hover:shadow-lg transition-shadow duration-200">
-      {/* ─ Card Header: Identity ─ */}
+      {/* â”€ Card Header: Identity â”€ */}
       <div className="p-5 pb-3">
         <div className="flex items-start gap-3">
           <div className={`w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0 text-white font-bold text-base ${b.status === 'active' && !isArchivedView ? 'bg-navy-600' : 'bg-slate-400'}`}>
@@ -1190,7 +1229,7 @@ function BrokerCard({
         </div>
       </div>
 
-      {/* ─ Vehicle Capability Summary ─ */}
+      {/* â”€ Vehicle Capability Summary â”€ */}
       <div className="mx-5 border-t border-slate-100 pt-3 pb-3">
         {routeCapabilities.length > 0 ? (
           <div className="flex flex-wrap gap-1.5">
@@ -1218,7 +1257,7 @@ function BrokerCard({
         )}
       </div>
 
-      {/* ─ Supported Routes (from broker.routes) ─ */}
+      {/* â”€ Supported Routes (from broker.routes) â”€ */}
       {Array.isArray(b.routes) && b.routes.length > 0 && (
         <div className="mx-5 border-t border-slate-100 pt-2.5 pb-3">
           <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Routes</p>
@@ -1245,7 +1284,7 @@ function BrokerCard({
         </div>
       )}
 
-      {/* ─ Card Actions: 2 Primaries + "⋯" Menu ─ */}
+      {/* â”€ Card Actions: 2 Primaries + "â‹¯" Menu â”€ */}
       <div className="broker-card-actions mt-auto border-t border-slate-100 px-5 py-3 flex items-center justify-between bg-slate-50/50">
         <div className="mobile-wrap flex items-center gap-2">
           <button
@@ -1264,8 +1303,9 @@ function BrokerCard({
           </button>
         </div>
 
-        {/* ⋯ Overflow Menu */}
-        {!isEmployee && <div className="relative" ref={menuRef}>
+        {/* â‹¯ Overflow Menu */}
+        {isEmployee && canManageBrokers && <span className="mr-2 text-[11px] text-slate-600" role="status">Updates remaining: {b.employeeUpdatesRemaining ?? '…'}{b.employeeUpdatesRemaining <= 0 ? ' · limit reached' : ''}</span>}
+        {canManageBrokers && <div className="relative" ref={menuRef}>
           <button
             onClick={() => setMenuOpen((v) => !v)}
             title="More actions"
@@ -1275,40 +1315,43 @@ function BrokerCard({
             <MoreVertical className="w-4 h-4" />
           </button>
 
-          {menuOpen && !isEmployee && (
+          {menuOpen && canManageBrokers && (
             <div className="absolute right-0 bottom-full mb-1 w-44 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-30 text-xs animate-in fade-in zoom-in-95 duration-100">
               {!isArchivedView ? (
                 <>
                   <button
                     onClick={() => { setMenuOpen(false); onEdit(); }}
+                    disabled={isEmployee && b.employeeUpdatesRemaining <= 0}
                     title="Edit broker details"
-                    className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-700 hover:bg-slate-50 transition-colors"
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <Pencil className="w-3.5 h-3.5 text-slate-400" /> Edit Broker
                   </button>
                   <button
                     onClick={() => { setMenuOpen(false); onAddVehicle(); }}
+                    disabled={isEmployee && b.employeeUpdatesRemaining <= 0}
                     title="Record a vehicle for this broker"
-                    className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-700 hover:bg-slate-50 transition-colors"
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <Plus className="w-3.5 h-3.5 text-slate-400" /> Add Vehicle
                   </button>
                   <button
                     onClick={() => { setMenuOpen(false); onToggleStatus(); }}
+                    disabled={isEmployee && b.employeeUpdatesRemaining <= 0}
                     title={b.status === 'active' ? 'Deactivate broker' : 'Activate broker'}
-                    className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-700 hover:bg-slate-50 transition-colors"
+                    className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     <Power className={`w-3.5 h-3.5 ${b.status === 'active' ? 'text-amber-500' : 'text-emerald-500'}`} />
                     {b.status === 'active' ? 'Deactivate' : 'Activate'}
                   </button>
-                  <div className="my-1 border-t border-slate-100" />
+                  {isAdmin && <><div className="my-1 border-t border-slate-100" />
                   <button
                     onClick={() => { setMenuOpen(false); onArchive(); }}
                     title="Archive broker"
                     className="w-full px-3 py-2 text-left flex items-center gap-2 text-red-600 hover:bg-red-50 transition-colors"
                   >
                     <Archive className="w-3.5 h-3.5 text-red-500" /> Archive Broker
-                  </button>
+                  </button></>}
                   {isAdmin && <button
                     onClick={() => { setMenuOpen(false); onPermanentDelete(); }}
                     title="Permanently delete unused broker"
@@ -1353,13 +1396,17 @@ function FleetMiniStat({ icon, label, value, highlight }) {
   );
 }
 
-// ── Broker Add/Edit Form ──
+// â”€â”€ Broker Add/Edit Form â”€â”€
 function BrokerForm({ form, setField, errors, stateOptions, canSetStatus = true }) {
   const capabilityId = useId();
   const nextRouteRow = useRef(0);
   const routes = Array.isArray(form.routes) ? form.routes : [];
   const changeRoute = (rowId, field, value) => {
-    setField('routes', routes.map((route) => route._rowId === rowId ? { ...route, [field]: value } : route));
+    setField('routes', routes.map((route) => route._rowId === rowId ? {
+      ...route, [field]: value,
+      ...(field === 'vehicleType' && value !== 'Container' ? { containerDetails: '' } : {}),
+      ...(field === 'vehicleType' && value === 'Container' && route.vehicleType !== 'Container' ? { containerDetails: '' } : {}),
+    } : route));
   };
   const handleAddRoute = () => {
     setField('routes', [...routes, createBrokerRoute(`draft-${nextRouteRow.current++}`)]);
@@ -1376,7 +1423,7 @@ function BrokerForm({ form, setField, errors, stateOptions, canSetStatus = true 
       <FormInput id="alt_mobile" label="Alternate Mobile" type="tel" maxLength={10} value={form.alt_mobile || ''} onChange={(e) => setField('alt_mobile', e.target.value)} error={errors.alt_mobile || errors.alternateMobile} placeholder="Optional 10-digit mobile" />
       <FormInput id="gst_number" label="GSTIN" value={form.gst_number || ''} onChange={(e) => setField('gst_number', e.target.value)} error={errors.gst_number || errors.gstin} placeholder="e.g. 07AABCS1429B1ZB" />
       <FormInput id="address" label="Office / Garage Address" value={form.address || ''} onChange={(e) => setField('address', e.target.value)} error={errors.address} placeholder="Street / Area / Transport Nagar" className="col-span-2" />
-      <FormInput id="city" label="City" value={form.city || ''} onChange={(e) => setField('city', e.target.value)} error={errors.city} placeholder="e.g. Delhi" />
+      <CityAutocomplete id="city" label="City" value={form.city || ''} onChange={(value) => setField('city', value)} error={errors.city} placeholder="e.g. Delhi" />
       <FormSelect id="state" label="State" value={form.state || ''} onChange={(e) => setField('state', e.target.value)} options={stateOptions} placeholder="Select state" />
       {canSetStatus && <FormSelect id="status" label="Status" value={form.status} onChange={(e) => setField('status', e.target.value)} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} className="col-span-2" />}
       <FormTextarea id="notes" label="Notes" value={form.notes || ''} onChange={(e) => setField('notes', e.target.value)} placeholder="Specialized routes, vehicle types, fleet size, etc." className="col-span-2" rows={3} />
@@ -1413,6 +1460,9 @@ function BrokerForm({ form, setField, errors, stateOptions, canSetStatus = true 
               {route.vehicleType === 'Other' && <FormInput id={`${capabilityId}-${rowId}-custom-type`} label="Custom Vehicle Type" maxLength={100}
                 placeholder="e.g. Refrigerated Truck" value={route.customVehicleType || ''}
                 error={fieldError('customVehicleType')} onChange={(event) => changeRoute(rowId, 'customVehicleType', event.target.value)} />}
+              {route.vehicleType === 'Container' && <FormInput id={`${capabilityId}-${rowId}-container-details`} label="Container Details" type="text" maxLength={200}
+                placeholder="e.g. 32 Feet Single Axle" value={route.containerDetails || ''}
+                error={fieldError('containerDetails')} onChange={(event) => changeRoute(rowId, 'containerDetails', event.target.value)} />}
               <FormInput id={`${capabilityId}-${rowId}-capacity`} label="Capacity" type="text" maxLength={50}
                 placeholder="e.g. 15-20, Up to 25, Any" value={route.capacity || ''}
                 error={fieldError('capacity')} onChange={(event) => changeRoute(rowId, 'capacity', event.target.value)} />

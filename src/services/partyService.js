@@ -14,6 +14,10 @@ export const partyService = {
     const response = await request(`/parties${query ? `?${query}` : ''}`);
     return response.data;
   },
+  async checkDuplicate(data) {
+    const response = await request('/parties/check-duplicate', { method: 'POST', body: JSON.stringify(data) });
+    return response.data;
+  },
   async getById(id) {
     const response = await request(`/parties/${id}`);
     return response.data;
@@ -26,8 +30,8 @@ export const partyService = {
     const response = await request(`/parties/${id}`, { method: 'PUT', body: JSON.stringify(data) });
     return response.data;
   },
-  async permanentlyDelete(id) {
-    const response = await request(`/parties/${id}/permanent`, { method: 'DELETE' });
+  async permanentlyDelete(id, { force = false } = {}) {
+    const response = await request(`/parties/${id}/permanent${force ? '?force=true' : ''}`, { method: 'DELETE' });
     return response.data;
   },
   async setStatus(id, status) {

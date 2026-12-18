@@ -6,8 +6,11 @@ const present = (item) => item !== undefined && item !== null && String(item).tr
 
 export function buildLoadWhatsAppShare(load) {
   const lines = [`LR: ${present(load.lrNumber) ? load.lrNumber : '—'}`, `Route: ${present(load.from) ? load.from : '—'} → ${present(load.to) ? load.to : '—'}`];
+  if (present(load.memoNumber)) lines.splice(1, 0, `Memo No.: ${String(load.memoNumber).trim()}`);
   if (present(load.packageQuantity)) lines.push(`Packages: ${load.packageQuantity}`);
   if (present(load.weight)) lines.push(`Weight: ${load.weight} ${present(load.weightUnit) ? load.weightUnit : ''}`.trim());
+  if (present(load.consignor?.name)) lines.push(`Consignor: ${String(load.consignor.name).trim()}`);
+  if (present(load.consignee?.name)) lines.push(`Consignee: ${String(load.consignee.name).trim()}`);
   if (present(load.vehicleNumber)) lines.push(`Vehicle: ${load.vehicleNumber}`);
   if (present(load.driverMobile)) lines.push(`Driver Mobile: ${load.driverMobile}`);
   const broker = load.brokerSnapshot || {};
@@ -17,7 +20,7 @@ export function buildLoadWhatsAppShare(load) {
     lines.push(`E-Way Bill: ${load.ewayBillNumber}`);
     if (present(load.ewayBillExpiresAt)) lines.push(`Valid Till: ${formatIndiaDate(load.ewayBillExpiresAt)}`);
   }
-  if (present(load.unloadedAt)) lines.push(`Unloaded At: ${formatIndiaDate(load.unloadedAt, { dateStyle: 'medium', timeStyle: 'short' })}`);
+  if (present(load.unloadedAt)) lines.push(`Delivery Date: ${formatIndiaDate(load.unloadedAt, { dateStyle: 'medium' })}`);
   const message = lines.join('\n');
   let url; let recipient = 'Choose a WhatsApp contact';
   if (present(broker.mobile)) {
