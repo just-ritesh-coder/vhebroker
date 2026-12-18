@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_LOAD_REMARK_LENGTH, createLoadRemarkRequest, newestFirstRemarks, validateLoadRemark } from './loadRemarks.mjs';
+import { MAX_LOAD_REMARK_LENGTH, createLoadRemarkRequest, createLoadRemarkRequestId, newestFirstRemarks, validateLoadRemark } from './loadRemarks.mjs';
 
 test('Load remark validation rejects empty, whitespace-only and over-limit text', () => {
   assert.ok(validateLoadRemark(''));
@@ -9,11 +9,12 @@ test('Load remark validation rejects empty, whitespace-only and over-limit text'
   assert.ok(validateLoadRemark('x'.repeat(MAX_LOAD_REMARK_LENGTH + 1)));
 });
 
-test('Load remark request targets the existing endpoint and sends only trimmed text', () => {
-  const request = createLoadRemarkRequest('load-123', '  Driver reached Pune.  ');
+test('Load remark request targets the existing endpoint and sends trimmed text with a stable idempotency key', () => {
+  const request = createLoadRemarkRequest('load-123', '  Driver reached Pune.  ', 'remark-request-1');
   assert.equal(request.endpoint, '/loads/load-123/remarks');
   assert.equal(request.options.method, 'POST');
-  assert.deepEqual(JSON.parse(request.options.body), { text: 'Driver reached Pune.' });
+  assert.deepEqual(JSON.parse(request.options.body), { text: 'Driver reached Pune.', requestId: 'remark-request-1' });
+  assert.match(createLoadRemarkRequestId(), /^[\w-]{8,100}$/);
 });
 
 test('remarks display newest first without mutating the API response array', () => {

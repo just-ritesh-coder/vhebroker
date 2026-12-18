@@ -10,11 +10,14 @@ export function buildLoadWhatsAppShare(load) {
   if (present(load.packageQuantity)) lines.push(`Packages: ${load.packageQuantity}`);
   if (present(load.weight)) lines.push(`Weight: ${load.weight} ${present(load.weightUnit) ? load.weightUnit : ''}`.trim());
   if (present(load.consignor?.name)) lines.push(`Consignor: ${String(load.consignor.name).trim()}`);
+  if (present(load.consignor?.contactNumber)) lines.push(`Consignor Contact: ${String(load.consignor.contactNumber).trim()}`);
   if (present(load.consignee?.name)) lines.push(`Consignee: ${String(load.consignee.name).trim()}`);
+  if (present(load.consignee?.contactNumber)) lines.push(`Consignee Contact: ${String(load.consignee.contactNumber).trim()}`);
   if (present(load.vehicleNumber)) lines.push(`Vehicle: ${load.vehicleNumber}`);
   if (present(load.driverMobile)) lines.push(`Driver Mobile: ${load.driverMobile}`);
   const broker = load.brokerSnapshot || {};
   if (present(broker.companyName || broker.name)) lines.push(`Broker: ${broker.companyName || broker.name}`);
+  if (present(broker.mobile)) lines.push(`Broker Contact: ${String(broker.mobile).trim()}`);
   lines.push(`Status: ${STATUS[load.status] || (present(load.status) ? load.status : 'Unknown')}`);
   if (present(load.ewayBillNumber)) {
     lines.push(`E-Way Bill: ${load.ewayBillNumber}`);

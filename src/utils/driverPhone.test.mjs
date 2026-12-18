@@ -23,3 +23,10 @@ test('explicit international numbers are accepted only in safe E.164 digit lengt
   assert.equal(driverTelUri('+1234567'), null);
   assert.equal(driverTelUri('+1234567890123456'), null);
 });
+
+test('safe Broker dialer URI uses only a normalized tel target and never performs a call', () => {
+  assert.equal(driverTelUri('9876543210'), 'tel:9876543210');
+  assert.equal(driverTelUri('+91 98765-43210'), 'tel:+919876543210');
+  assert.equal(driverTelUri('98765 43210'), 'tel:9876543210');
+  assert.equal(driverTelUri('Call me at 9876543210'), null);
+});

@@ -25,6 +25,8 @@ const vehicleRoutes = require('./routes/vehicleRoutes');
 const routeRoutes = require('./routes/routeRoutes');
 const quoteRoutes = require('./routes/quoteRoutes');
 const loadRoutes = require('./routes/loadRoutes');
+const lrPartyRoutes = require('./routes/lrPartyRoutes');
+const lrBrokerRoutes = require('./routes/lrBrokerRoutes');
 const partyRoutes = require('./routes/partyRoutes');
 const employeeRoutes = require('./routes/employeeRoutes');
 const adminRoutes = require('./routes/adminRoutes');
@@ -190,6 +192,8 @@ app.use('/api/v1/routes', routeRoutes);
 app.use('/api/v1/vhe-q', quoteRoutes);
 app.use('/api/v1/parties', partyRoutes);
 app.use('/api/v1/loads', loadRoutes);
+app.use('/api/v1/lr-parties', lrPartyRoutes);
+app.use('/api/v1/lr-brokers', lrBrokerRoutes);
 app.use('/api/v1/employees', employeeRoutes);
 app.use('/api/v1/admins', adminRoutes);
 

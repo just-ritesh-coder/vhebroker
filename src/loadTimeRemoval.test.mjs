@@ -65,7 +65,7 @@ test('timestamps remain in schema and transition history, while general updates 
 });
 
 test('Load history and manual remark timestamps remain user-visible activity dates', () => {
-  assert.match(workflow, /indiaDateTime\(item\.at\)/);
+  assert.match(workflow, /indiaDateTime\(item\.occurredAt\)/);
   assert.match(workflow, /indiaDateTime\(remark\.createdAt\)/);
   assert.match(workflow, /Load Updates \/ Remarks/);
 });

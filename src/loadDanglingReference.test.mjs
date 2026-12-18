@@ -35,6 +35,7 @@ test('unrelated Load edits carry historical snapshots and retain dangling refere
   assert.equal(payload.consignor.name, 'Old Sender');
   assert.equal(payload.consignee.party, 'missing-receiver');
   assert.equal(payload.consignee.name, 'Old Receiver');
+  assert.deepEqual(form.lrBroker, { name: 'Old Broker', contactNumber: '9876543210' });
   assert.match(controller, /currentSnapshot\?\.party/);
   assert.match(controller, /currentLoad\?\.broker \|\| currentLoad\?\.brokerSnapshot\?\.broker/);
 });

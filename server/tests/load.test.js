@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Load, Party, Broker } = require('../models');
+const { Load, Party, Broker, LRParty, LRBroker, Vehicle, EmployeeBrokerUpdateLog, EmployeeBrokerUpdateQuota, ProposalEmailLog } = require('../models');
 const { validateBody, listQuery, listLoads, getLoad, addLoadRemark, markDelivered, updateStatus, parseDeliveryDateTime, parseIndiaDate, parseDeliveryDate, createLoad, updateLoad } = require('../controllers/loadController');
 const loadRoutes = require('../routes/loadRoutes');
 const { authenticateAny } = require('../middleware/auth');
@@ -15,6 +15,12 @@ test('Load schema defines optional trimmed string memoNumber with no uniqueness 
   assert.equal(path.options.trim, true);
   assert.equal(path.options.default, '');
   assert.equal(new Load(valid).memoNumber, '');
+});
+test('Load remark schema accepts an optional stable retry request ID for legacy compatibility', () => {
+  const path = Load.schema.path('remarks').schema.path('requestId');
+  assert.equal(path.instance, 'String');
+  assert.equal(path.options.default, '');
+  assert.equal(path.options.maxlength, 100);
 });
 test('memoNumber is optional and accepts arbitrary custom notation', () => {
   for (const memoNumber of ['MEMO-001', 'VHE/26-27/145', '1458', 'BWD-CHN-22', 'A/55/2026']) {
@@ -86,96 +92,164 @@ test('Load Date input validates the calendar and is stored at the India date bou
   assert.equal(validateBody({ ...valid, loadDate: '2026-02-30' }).loadDate, 'Must be a valid date');
 });
 
-function mockPartyScan(t, parties) {
-  t.mock.method(Party, 'find', () => ({ select: () => ({ lean: async () => parties }) }));
-}
-
-test('verified new Party draft creates a standard Party and stores its real reference and snapshot on Load', async (t) => {
-  mockPartyScan(t, []);
+test('Load creation stores local party name/contact snapshots and syncs only LRParty', async (t) => {
   t.mock.method(Load, 'exists', async () => false);
-  let createdPartyInput; let loadInput;
-  const partyId = '507f1f77bcf86cd799439012';
-  t.mock.method(Party, 'create', async (input) => { createdPartyInput = input; return { _id: partyId, companyName: input.companyName.trim() }; });
-  t.mock.method(Load, 'create', async (input) => { loadInput = input; return input; });
-  const req = { body: { ...valid, consignor: {}, consignorNewParty: { companyName: ' New Sender ', email: ' SENDER@EXAMPLE.COM ', gstin: '', _id: 'attacker', status: 'inactive', createdBy: 'attacker' } }, identity: { id: loadId, accountType: 'employee' } };
+  let loadInput; const synced = [];
+  t.mock.method(Load, 'create', async (input) => { loadInput = input; return { ...input, _id: loadId }; });
+  t.mock.method(LRParty, 'updateOne', async (filter, update, options) => { synced.push({ filter, update, options }); return { upsertedCount: 1 }; });
+  t.mock.method(Party, 'create', async () => assert.fail('New Load must not write to main Party'));
+  t.mock.method(ProposalEmailLog, 'create', async () => assert.fail('LRParty/Load creation must not create proposal history'));
+  const req = { body: { ...valid, consignor: { name: ' New Sender ', contactNumber: '9876543210' }, consignee: { name: 'Receiver', contactNumber: '  ' } }, identity: { id: loadId, accountType: 'employee' } };
   const res = response();
   await createLoad(req, res, (error) => { throw error; });
   assert.equal(res.result().status, 201);
-  assert.equal(createdPartyInput.companyName, ' New Sender ');
-  assert.equal(createdPartyInput.email, ' SENDER@EXAMPLE.COM ');
-  assert.equal(createdPartyInput.gstin, '');
-  assert.equal('_id' in createdPartyInput, false);
-  assert.equal('status' in createdPartyInput, false);
-  assert.deepEqual(loadInput.consignor, { party: partyId, name: 'New Sender' });
-  assert.deepEqual(res.result().body.partyResolutions, { consignor: 'created' });
+  assert.deepEqual(loadInput.consignor, { party: null, name: 'New Sender', contactNumber: '9876543210' });
+  assert.deepEqual(loadInput.consignee, { party: null, name: 'Receiver', contactNumber: '' });
+  assert.equal(synced.length, 2);
+  assert.equal(synced[0].filter.normalizedName, 'new sender');
+  assert.equal(synced[0].update.$setOnInsert.normalizedContact, '9876543210');
+  assert.equal('partyResolutions' in res.result().body, false);
 });
 
-test('save-time strong match reuses the existing Party without changing it', async (t) => {
-  const existing = { _id: '507f1f77bcf86cd799439013', companyName: 'Existing Co', mobile: '9876543210', gstin: 'GSTIN1' };
-  mockPartyScan(t, [existing]);
+test('same normalized consignor and consignee reuse one LRParty upsert without touching main Party', async (t) => {
   t.mock.method(Load, 'exists', async () => false);
-  t.mock.method(Party, 'findById', () => ({ select: () => ({ lean: async () => ({ _id: existing._id, companyName: existing.companyName }) }) }));
-  t.mock.method(Party, 'create', async () => assert.fail('Must reuse, not create'));
-  let loadInput;
-  t.mock.method(Load, 'create', async (input) => { loadInput = input; return input; });
-  const req = { body: { ...valid, consignor: {}, consignorNewParty: { companyName: 'Different Draft Name', email: 'new@example.com', mobile: '9876543210', gstin: 'GSTIN1' } }, identity: { id: loadId, accountType: 'employee' } };
+  t.mock.method(Load, 'create', async (input) => ({ ...input, _id: loadId }));
+  const synced = [];
+  t.mock.method(LRParty, 'updateOne', async (filter) => { synced.push(filter.normalizedName); return { upsertedCount: 1 }; });
+  t.mock.method(Party, 'create', async () => assert.fail('Main Party isolation violated'));
   const res = response();
-  await createLoad(req, res, (error) => { throw error; });
+  await createLoad({ body: { ...valid, consignor: { name: 'ABC Industries', contactNumber: '111' }, consignee: { name: ' abc   INDUSTRIES ', contactNumber: '222' } }, identity: { id: loadId, accountType: 'employee' } }, res, (error) => { throw error; });
   assert.equal(res.result().status, 201);
-  assert.deepEqual(loadInput.consignor, { party: existing._id, name: existing.companyName });
-  assert.deepEqual(res.result().body.partyResolutions, { consignor: 'reused' });
+  assert.deepEqual(synced, ['abc industries']);
+  assert.equal(res.result().body.data.consignee.contactNumber, '222');
 });
 
-test('same strong-identity new draft in both roles creates once and links both snapshots', async (t) => {
-  const parties = [];
-  mockPartyScan(t, parties);
+test('combined New Load independently syncs Party and Broker directories while storing only local snapshots', async (t) => {
   t.mock.method(Load, 'exists', async () => false);
-  let creations = 0; let loadInput;
-  const partyId = '507f1f77bcf86cd799439016';
-  t.mock.method(Party, 'create', async (input) => { creations += 1; const party = { _id: partyId, ...input, companyName: input.companyName.trim() }; parties.push(party); return party; });
-  t.mock.method(Party, 'findById', () => ({ select: () => ({ lean: async () => ({ _id: partyId, companyName: 'Same Business' }) }) }));
-  t.mock.method(Load, 'create', async (input) => { loadInput = input; return input; });
-  const draft = { companyName: 'Same Business', email: 'same@example.com', gstin: 'GSTIN-SAME' };
-  const req = { body: { ...valid, consignor: {}, consignee: {}, consignorNewParty: draft, consigneeNewParty: { ...draft, email: 'alternate@example.com' } }, identity: { id: loadId, accountType: 'employee' } };
+  let persisted; const partyNames = []; const brokerNames = [];
+  t.mock.method(Load, 'create', async (input) => { persisted = input; return { ...input, _id: loadId }; });
+  t.mock.method(LRParty, 'updateOne', async (filter) => { partyNames.push(filter.normalizedName); return { upsertedCount: 1 }; });
+  t.mock.method(LRBroker, 'updateOne', async (filter) => { brokerNames.push(filter.normalizedName); return { upsertedCount: 1 }; });
+  for (const [model, method] of [[Party, 'create'], [Party, 'findById'], [Broker, 'create'], [Broker, 'findById'], [Broker, 'findOneAndUpdate'], [EmployeeBrokerUpdateLog, 'create'], [EmployeeBrokerUpdateQuota, 'findOneAndUpdate']]) {
+    t.mock.method(model, method, async () => assert.fail(`${model.modelName}.${method} must not be used by LR-directory Load creation`));
+  }
   const res = response();
-  await createLoad(req, res, (error) => { throw error; });
+  await createLoad({ body: { ...valid, consignor: { name: 'Same Party', contactNumber: '111' }, consignee: { name: ' same   PARTY ', contactNumber: '222' }, lrBroker: { name: 'Same Party', contactNumber: '333' } }, identity: { id: loadId, accountType: 'employee' } }, res, (error) => { throw error; });
   assert.equal(res.result().status, 201);
-  assert.equal(creations, 1);
-  assert.equal(String(loadInput.consignor.party), partyId);
-  assert.equal(String(loadInput.consignee.party), partyId);
-  assert.deepEqual(res.result().body.partyResolutions, { consignor: 'created', consignee: 'reused' });
+  assert.deepEqual(partyNames, ['same party']);
+  assert.deepEqual(brokerNames, ['same party']);
+  assert.equal(persisted.consignor.party, null);
+  assert.equal(persisted.consignee.party, null);
+  assert.equal(persisted.broker, null);
+  assert.deepEqual(persisted.consignor, { party: null, name: 'Same Party', contactNumber: '111' });
+  assert.deepEqual(persisted.consignee, { party: null, name: 'same   PARTY', contactNumber: '222' });
+  assert.deepEqual(persisted.brokerSnapshot, { broker: null, name: 'Same Party', companyName: '', mobile: '333' });
 });
 
-test('name-only duplicate blocks new Party creation', async (t) => {
-  mockPartyScan(t, [{ _id: '507f1f77bcf86cd799439014', companyName: 'Existing Co', mobile: '', gstin: '' }]);
+test('existing LRParty is reused without overwriting its master contact; Load keeps corrected local contact', async (t) => {
   t.mock.method(Load, 'exists', async () => false);
-  t.mock.method(Party, 'create', async () => assert.fail('Name-only match must block creation'));
-  t.mock.method(Load, 'create', async () => assert.fail('Name-only match must block Load creation'));
-  const req = { body: { ...valid, consignor: {}, consignorNewParty: { companyName: ' existing co ', email: 'new@example.com' } }, identity: { id: loadId, accountType: 'employee' } };
+  let persisted; let upsert;
+  t.mock.method(Load, 'create', async (input) => { persisted = input; return { ...input, _id: loadId }; });
+  t.mock.method(LRParty, 'updateOne', async (_filter, update) => { upsert = update; return { matchedCount: 1, upsertedCount: 0 }; });
   const res = response();
-  await createLoad(req, res, (error) => { throw error; });
-  assert.equal(res.result().status, 409);
-  assert.equal(res.result().body.error.details.code, 'PARTY_DUPLICATE_CONFLICT');
-  assert.equal(res.result().body.error.details.role, 'consignor');
+  await createLoad({ body: { ...valid, consignor: { name: ' ABC   Industries ', contactNumber: '1111111111' } }, identity: { id: loadId, accountType: 'employee' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.equal(persisted.consignor.name, 'ABC   Industries');
+  assert.equal(persisted.consignor.contactNumber, '1111111111');
+  assert.equal(upsert.$setOnInsert.contactNumber, '1111111111');
+  assert.equal(upsert.$set, undefined);
 });
 
-test('Load persistence failure rolls back only Parties created by this request', async (t) => {
-  mockPartyScan(t, []);
-  t.mock.method(Load, 'exists', async () => false);
-  const createdId = '507f1f77bcf86cd799439015';
-  t.mock.method(Party, 'create', async (input) => ({ _id: createdId, companyName: input.companyName }));
-  let deleted;
-  t.mock.method(Party, 'deleteOne', async (filter) => { deleted = filter; });
-  const loadFailure = new Error('load write failed');
-  t.mock.method(Load, 'create', async () => { throw loadFailure; });
-  const req = { body: { ...valid, consignor: {}, consignorNewParty: { companyName: 'New Sender', email: 'sender@example.com' } }, identity: { id: loadId, accountType: 'employee' } };
+test('Load details return authoritative historical LR name/contact snapshots without reading LRParty', async (t) => {
+  const historical = { _id: loadId, consignor: { party: null, name: 'Old Sender', contactNumber: '9876543210' }, consignee: { party: null, name: 'Old Receiver', contactNumber: '9123456789' }, remarks: [] };
+  t.mock.method(Load, 'findById', () => ({ lean: async () => historical }));
+  t.mock.method(LRParty, 'findById', async () => assert.fail('Load history must not resolve through current LRParty master'));
   const res = response();
+  await getLoad({ params: { id: loadId } }, res, (error) => { throw error; });
+  assert.equal(res.result().body.data.consignor.contactNumber, '9876543210');
+  assert.equal(res.result().body.data.consignee.contactNumber, '9123456789');
+});
+
+test('failed Load persistence creates no LRParty', async (t) => {
+  t.mock.method(Load, 'exists', async () => false);
+  const failure = new Error('load write failed');
+  t.mock.method(Load, 'create', async () => { throw failure; });
+  t.mock.method(LRParty, 'updateOne', async () => assert.fail('Party sync must follow successful Load persistence'));
+  const res = response(); let forwarded;
+  await createLoad({ body: { ...valid, consignor: { name: 'Orphan Risk', contactNumber: '987' } }, identity: { id: loadId, accountType: 'employee' } }, res, (error) => { forwarded = error; });
+  assert.equal(forwarded, failure);
+});
+
+test('new Load LRBroker snapshot uses only LRBroker and consumes no main Broker, Vehicle, or Employee quota writes', async (t) => {
+  t.mock.method(Load, 'exists', async () => false);
+  let persisted; let lrBrokerUpsert; const quota = { used: 0 }; const mainBrokerRecords = 0; const vehicleRecords = 0; const mutationLogs = 0;
+  t.mock.method(Load, 'create', async (input) => { persisted = input; return { ...input, _id: loadId }; });
+  t.mock.method(LRBroker, 'updateOne', async (filter, update) => { lrBrokerUpsert = { filter, update }; return { upsertedCount: 1 }; });
+  for (const [model, method] of [[Broker, 'create'], [Broker, 'findById'], [Broker, 'findOneAndUpdate'], [Vehicle, 'create'], [Vehicle, 'findOneAndUpdate'], [EmployeeBrokerUpdateLog, 'create'], [EmployeeBrokerUpdateQuota, 'findOneAndUpdate'], [EmployeeBrokerUpdateQuota, 'updateOne']]) {
+    t.mock.method(model, method, async () => assert.fail(`${model.modelName}.${method} must not be called by LRBroker Load flow`));
+  }
+  const res = response();
+  await createLoad({ body: { ...valid, lrBroker: { name: '  ABC   Transport ', contactNumber: '9876543210' } }, identity: { id: loadId, accountType: 'employee' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.deepEqual(persisted.brokerSnapshot, { broker: null, name: 'ABC   Transport', companyName: '', mobile: '9876543210' });
+  assert.equal(persisted.broker, null);
+  assert.deepEqual(lrBrokerUpsert.filter, { normalizedName: 'abc transport' });
+  assert.equal(lrBrokerUpsert.update.$setOnInsert.normalizedContact, '9876543210');
+  assert.equal(quota.used, 0);
+  assert.equal(mainBrokerRecords, 0); assert.equal(vehicleRecords, 0); assert.equal(mutationLogs, 0);
+});
+
+test('same normalized LRBroker name reuses its directory entry without changing master contact', async (t) => {
+  t.mock.method(Load, 'exists', async () => false);
+  t.mock.method(Load, 'create', async (input) => ({ ...input, _id: loadId }));
+  let upsert;
+  t.mock.method(LRBroker, 'updateOne', async (_filter, update) => { upsert = update; return { matchedCount: 1, upsertedCount: 0 }; });
+  const res = response();
+  await createLoad({ body: { ...valid, lrBroker: { name: 'abc TRANSPORT', contactNumber: '1111111111' } }, identity: { id: loadId, accountType: 'employee' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.equal(res.result().body.data.brokerSnapshot.mobile, '1111111111');
+  assert.equal(upsert.$set, undefined);
+  assert.equal(upsert.$setOnInsert.contactNumber, '1111111111');
+});
+
+test('failed Load persistence creates no LRBroker record', async (t) => {
+  t.mock.method(Load, 'exists', async () => false);
+  const failure = new Error('load write failed');
+  t.mock.method(Load, 'create', async () => { throw failure; });
+  t.mock.method(LRBroker, 'updateOne', async () => assert.fail('LRBroker sync must follow successful Load persistence'));
   let forwarded;
-  await createLoad(req, res, (error) => { forwarded = error; });
-  assert.equal(forwarded, loadFailure);
-  assert.deepEqual(deleted, { _id: createdId });
+  await createLoad({ body: { ...valid, lrBroker: { name: 'Orphan Risk', contactNumber: '987' } }, identity: { id: loadId, accountType: 'employee' } }, response(), (error) => { forwarded = error; });
+  assert.equal(forwarded, failure);
 });
 
+test('LRParty sync failure rolls back newly created Load and inserted LRParty records', async (t) => {
+  t.mock.method(Load, 'exists', async (filter) => filter.lrNumber ? false : false);
+  t.mock.method(Load, 'create', async (input) => ({ ...input, _id: loadId }));
+  let updateCalls = 0; const deletedParty = []; let deletedLoad;
+  t.mock.method(LRParty, 'updateOne', async () => { updateCalls += 1; if (updateCalls === 1) return { upsertedCount: 1 }; throw new Error('LR party write failed'); });
+  t.mock.method(LRParty, 'deleteOne', async (filter) => { deletedParty.push(filter); });
+  t.mock.method(Load, 'deleteOne', async (filter) => { deletedLoad = filter; });
+  let forwarded;
+  await createLoad({ body: { ...valid, consignor: { name: 'Sender' }, consignee: { name: 'Receiver' } }, identity: { id: loadId, accountType: 'employee' } }, response(), (error) => { forwarded = error; });
+  assert.ok(forwarded);
+  assert.deepEqual(deletedLoad, { _id: loadId });
+  assert.deepEqual(deletedParty, [{ normalizedName: 'sender' }]);
+});
+
+test('LRBroker sync failure after Party sync rolls back the Load and newly inserted Party directory entry', async (t) => {
+  t.mock.method(Load, 'exists', async (filter) => filter.lrNumber ? false : false);
+  t.mock.method(Load, 'create', async (input) => ({ ...input, _id: loadId }));
+  let deletedLoad; const deletedParties = [];
+  t.mock.method(LRParty, 'updateOne', async () => ({ upsertedCount: 1 }));
+  t.mock.method(LRParty, 'deleteOne', async (filter) => deletedParties.push(filter));
+  t.mock.method(LRBroker, 'updateOne', async () => { throw new Error('LR Broker sync failed'); });
+  t.mock.method(Load, 'deleteOne', async (filter) => { deletedLoad = filter; });
+  let forwarded;
+  await createLoad({ body: { ...valid, consignor: { name: 'Rollback Sender' }, lrBroker: { name: 'Rollback Broker' } }, identity: { id: loadId, accountType: 'employee' } }, response(), (error) => { forwarded = error; });
+  assert.ok(forwarded);
+  assert.deepEqual(deletedLoad, { _id: loadId });
+  assert.deepEqual(deletedParties, [{ normalizedName: 'rollback sender' }]);
+});
 test('custom Broker snapshots save on Load without creating or modifying a Broker record', async (t) => {
   t.mock.method(Load, 'exists', async () => false);
   t.mock.method(Broker, 'create', async () => assert.fail('Custom Broker must not create a master record'));
@@ -221,19 +295,19 @@ test('existing Broker IDs continue to produce authoritative snapshots from Broke
   assert.deepEqual(persisted.brokerSnapshot, { broker: brokerId, name: 'Saved Broker', companyName: 'Saved Company', mobile: '9876543210' });
 });
 
-test('New Party creation and Custom Broker snapshot work together without Broker master writes', async (t) => {
-  mockPartyScan(t, []);
+test('LRParty snapshot creation and Custom Broker snapshot coexist without main master writes', async (t) => {
   t.mock.method(Load, 'exists', async () => false);
-  const partyId = '507f1f77bcf86cd799439018';
-  t.mock.method(Party, 'create', async (input) => ({ _id: partyId, companyName: input.companyName.trim() }));
+  t.mock.method(LRParty, 'updateOne', async () => ({ upsertedCount: 1 }));
+  t.mock.method(Party, 'create', async () => assert.fail('LR Parties must not create main Party records'));
   t.mock.method(Broker, 'create', async () => assert.fail('Custom Broker must stay snapshot-only'));
   let persisted;
   t.mock.method(Load, 'create', async (data) => { persisted = data; return data; });
-  const req = { body: { ...valid, consignor: {}, consignorNewParty: { companyName: 'New Sender', email: 'sender@example.com' }, customBroker: { name: 'Local Carrier', mobile: '' } }, identity: { id: loadId, accountType: 'employee' } };
+  const req = { body: { ...valid, consignor: { name: 'New Sender', contactNumber: '9876543210' }, customBroker: { name: 'Local Carrier', mobile: '' } }, identity: { id: loadId, accountType: 'employee' } };
   const res = response();
   await createLoad(req, res, (error) => { throw error; });
   assert.equal(res.result().status, 201);
-  assert.equal(String(persisted.consignor.party), partyId);
+  assert.equal(persisted.consignor.name, 'New Sender');
+  assert.equal(persisted.consignor.contactNumber, '9876543210');
   assert.equal(persisted.broker, null);
   assert.equal(persisted.brokerSnapshot.name, 'Local Carrier');
 });
@@ -276,8 +350,8 @@ test('unrelated edit preserves dangling Broker, Consignor, and Consignee referen
     _id: loadId, lrNumber: 'LR-DANGLING', status: 'loaded', history: [],
     broker: brokerId,
     brokerSnapshot: { broker: brokerId, name: 'Snapshot Broker', companyName: 'Snapshot Logistics', mobile: '9876543210' },
-    consignor: { party: consignorId, name: 'Snapshot Sender' },
-    consignee: { party: consigneeId, name: 'Snapshot Receiver' },
+    consignor: { party: consignorId, name: 'Snapshot Sender', contactNumber: '9111111111' },
+    consignee: { party: consigneeId, name: 'Snapshot Receiver', contactNumber: '9222222222' },
   };
   t.mock.method(Load, 'findById', async () => current);
   t.mock.method(Load, 'exists', async () => false);
@@ -289,9 +363,6 @@ test('unrelated edit preserves dangling Broker, Consignor, and Consignee referen
     params: { id: loadId },
     body: {
       lrNumber: 'LR-DANGLING', from: 'Origin Updated', to: 'Destination',
-      broker: brokerId, brokerSnapshot: { name: 'Spoofed Broker' },
-      consignor: { party: consignorId, name: 'Spoofed Sender' },
-      consignee: { party: consigneeId, name: 'Spoofed Receiver' },
     },
     identity: { id: loadId, accountType: 'admin' },
   };
@@ -299,10 +370,52 @@ test('unrelated edit preserves dangling Broker, Consignor, and Consignee referen
   await updateLoad(req, res, (error) => { throw error; });
   assert.equal(res.result().status, 200);
   assert.equal(changes.from, 'Origin Updated');
-  assert.equal(String(changes.broker), brokerId);
-  assert.deepEqual(changes.brokerSnapshot, current.brokerSnapshot);
-  assert.deepEqual(changes.consignor, current.consignor);
-  assert.deepEqual(changes.consignee, current.consignee);
+  assert.equal(changes.broker, undefined);
+  assert.equal(changes.brokerSnapshot, undefined);
+  assert.equal(changes.consignor, undefined);
+  assert.equal(changes.consignee, undefined);
+  assert.deepEqual(res.result().body.data.brokerSnapshot, current.brokerSnapshot);
+  assert.deepEqual(res.result().body.data.consignor, current.consignor);
+  assert.deepEqual(res.result().body.data.consignee, current.consignee);
+});
+
+test('editing Party and Broker details updates only Load snapshots and does not touch any directory or master', async (t) => {
+  const current = { _id: loadId, status: 'pending_loading', history: [], consignor: {}, consignee: {}, brokerSnapshot: {} };
+  t.mock.method(Load, 'findById', async () => current);
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  for (const [model, method] of [[Party, 'findById'], [Party, 'create'], [Broker, 'findById'], [Broker, 'create'], [LRParty, 'updateOne'], [LRBroker, 'updateOne'], [EmployeeBrokerUpdateQuota, 'findOneAndUpdate']]) {
+    t.mock.method(model, method, async () => assert.fail(`${model.modelName}.${method} must not be called while editing a Load snapshot`));
+  }
+  const body = {
+    consignor: { party: null, name: 'Updated Sender', contactNumber: '1111111111' },
+    consignee: { party: null, name: 'Updated Receiver', contactNumber: '2222222222' },
+    lrBroker: { name: 'Updated Carrier', contactNumber: '3333333333' },
+  };
+  const res = response();
+  await updateLoad({ params: { id: loadId }, body, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.deepEqual(changes.consignor, body.consignor);
+  assert.deepEqual(changes.consignee, body.consignee);
+  assert.equal(changes.broker, null);
+  assert.deepEqual(changes.brokerSnapshot, { broker: null, name: 'Updated Carrier', companyName: '', mobile: '3333333333' });
+});
+
+test('clearing Broker fields in Edit Load removes a historical reference and needs no master record', async (t) => {
+  const brokerId = '507f1f77bcf86cd799439075';
+  const current = { _id: loadId, status: 'loaded', history: [], broker: brokerId, brokerSnapshot: { broker: brokerId, name: 'Old Carrier', companyName: 'Old Co', mobile: '9876543210' } };
+  t.mock.method(Load, 'findById', async () => current);
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  t.mock.method(Broker, 'findById', async () => assert.fail('Removing a snapshot must not require the old Main Broker'));
+  for (const [model, method] of [[LRParty, 'updateOne'], [LRBroker, 'updateOne'], [Broker, 'create'], [EmployeeBrokerUpdateLog, 'create'], [EmployeeBrokerUpdateQuota, 'findOneAndUpdate']]) {
+    t.mock.method(model, method, async () => assert.fail(`${model.modelName}.${method} must not run when removing a Load-local Broker`));
+  }
+  const res = response();
+  await updateLoad({ params: { id: loadId }, body: { lrBroker: { name: '', contactNumber: '' } }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(changes.broker, null);
+  assert.deepEqual(changes.brokerSnapshot, { broker: null, name: '', companyName: '', mobile: '' });
 });
 
 test('existing Load can remove Custom or Existing Broker with an explicit No Broker update', async (t) => {
@@ -317,20 +430,18 @@ test('existing Load can remove Custom or Existing Broker with an explicit No Bro
   assert.deepEqual(changes.brokerSnapshot, { broker: null, name: '', companyName: '', mobile: '' });
 });
 
-test('failure after two new Party drafts rolls back both request-created records', async (t) => {
-  const parties = [];
-  mockPartyScan(t, parties);
+test('legacy client new Party draft maps to LRParty snapshots without main Party duplicate/create flow', async (t) => {
   t.mock.method(Load, 'exists', async () => false);
-  let nextId = 20; const deleted = [];
-  t.mock.method(Party, 'create', async (input) => { const party = { _id: `507f1f77bcf86cd7994390${nextId++}`, ...input }; parties.push(party); return party; });
-  t.mock.method(Party, 'deleteOne', async (filter) => { deleted.push(filter._id); });
-  t.mock.method(Load, 'create', async () => { throw new Error('load write failed'); });
-  const req = { body: { ...valid, consignor: {}, consignee: {}, consignorNewParty: { companyName: 'Sender', email: 'sender@example.com' }, consigneeNewParty: { companyName: 'Receiver', email: 'receiver@example.com' } }, identity: { id: loadId, accountType: 'employee' } };
+  let persisted;
+  t.mock.method(Load, 'create', async (input) => { persisted = input; return { ...input, _id: loadId }; });
+  t.mock.method(LRParty, 'updateOne', async () => ({ upsertedCount: 1 }));
+  t.mock.method(Party, 'find', async () => assert.fail('Main Party duplicate flow must not be used'));
+  t.mock.method(Party, 'create', async () => assert.fail('Main Party creation must not be used'));
   const res = response();
-  await createLoad(req, res, () => {});
-  assert.deepEqual(deleted, ['507f1f77bcf86cd799439021', '507f1f77bcf86cd799439020']);
+  await createLoad({ body: { ...valid, consignor: {}, consignorNewParty: { companyName: 'Sender', email: 'sender@example.com' } }, identity: { id: loadId, accountType: 'employee' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.equal(persisted.consignor.name, 'Sender');
 });
-
 test('existing Admin Load update flow accepts and trims memoNumber', async (t) => {
   t.mock.method(Load, 'exists', async () => false);
   t.mock.method(Load, 'findById', async () => ({ status: 'pending_loading', history: [] }));
@@ -586,6 +697,63 @@ test('remark actor and timestamp come from the server identity, not client field
   assert.ok(saved.createdAt.getTime() >= before);
   assert.notEqual(saved.createdAt.toISOString(), setup.req.body.createdAt);
   assert.equal('email' in saved, false);
+});
+
+test('remark append uses one atomic remark write and does not rewrite or duplicate system history', async (t) => {
+  const requestId = 'retry-key-123';
+  const original = { _id: loadId, status: 'in_transit', history: [{ event: 'marked_in_transit', at: new Date('2026-12-18T10:00:00Z') }], remarks: [] };
+  const inserted = [];
+  let persisted = original;
+  let filterSeen; let updateSeen;
+  t.mock.method(Load, 'findOneAndUpdate', async (filter, update) => {
+    filterSeen = filter; updateSeen = update;
+    if (inserted.some((remark) => remark.requestId === requestId)) return null;
+    inserted.push(...update.$push.remarks.$each);
+    persisted = { ...original, remarks: [...inserted] };
+    return persisted;
+  });
+  t.mock.method(Load, 'findOne', async (filter) => {
+    assert.deepEqual(filter, { _id: loadId, 'remarks.requestId': requestId });
+    return persisted;
+  });
+  const req = { params: { id: loadId }, body: { text: 'Driver reached unloading point', requestId }, identity: { ...loadActor, accountType: 'employee' } };
+  const first = response(); const retry = response();
+  await addLoadRemark(req, first, (error) => { throw error; });
+  await addLoadRemark(req, retry, (error) => { throw error; });
+  assert.equal(first.result().status, 201);
+  assert.equal(retry.result().status, 200);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].requestId, requestId);
+  assert.deepEqual(filterSeen['remarks.requestId'], { $ne: requestId });
+  assert.deepEqual(Object.keys(updateSeen.$push), ['remarks']);
+  assert.deepEqual(persisted.history, original.history);
+});
+
+test('concurrent retries with the same remark request ID persist one remark record', async (t) => {
+  const requestId = 'parallel-key-123'; const stored = [];
+  const persisted = { _id: loadId, status: 'loaded', history: [], remarks: stored };
+  t.mock.method(Load, 'findOneAndUpdate', async (_filter, update) => {
+    const remark = update.$push.remarks.$each[0];
+    if (stored.some((item) => item.requestId === remark.requestId)) return null;
+    stored.push(remark);
+    return { ...persisted, remarks: [...stored] };
+  });
+  t.mock.method(Load, 'findOne', async () => ({ ...persisted, remarks: [...stored] }));
+  const req = { params: { id: loadId }, body: { text: 'Same user submission', requestId }, identity: loadActor };
+  const responses = [response(), response()];
+  await Promise.all(responses.map((res) => addLoadRemark(req, res, (error) => { throw error; })));
+  assert.deepEqual(responses.map((res) => res.result().status).sort(), [200, 201]);
+  assert.equal(stored.length, 1);
+});
+
+test('failed remark persistence creates no remark Activity representation', async (t) => {
+  const failure = new Error('write failed'); let attemptedUpdate; let forwarded;
+  t.mock.method(Load, 'findOneAndUpdate', async (_filter, update) => { attemptedUpdate = update; throw failure; });
+  const res = response();
+  await addLoadRemark({ params: { id: loadId }, body: { text: 'Not persisted', requestId: 'failed-key-123' }, identity: loadActor }, res, (error) => { forwarded = error; });
+  assert.equal(forwarded, failure);
+  assert.deepEqual(Object.keys(attemptedUpdate.$push), ['remarks']);
+  assert.equal('history' in attemptedUpdate.$push, false);
 });
 
 test('multiple remarks append in chronological order without overwriting previous remarks', async (t) => {

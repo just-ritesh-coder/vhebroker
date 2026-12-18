@@ -15,17 +15,17 @@ function referenceId(value) {
 export function loadToForm(load) {
   const brokerSnapshot = load.brokerSnapshot || {};
   const brokerId = referenceId(load.broker || brokerSnapshot.broker);
-  const hasBrokerSnapshot = [brokerSnapshot.name, brokerSnapshot.companyName, brokerSnapshot.mobile].some((value) => typeof value === 'string' && value.trim());
   return {
     from: load.from || '', to: load.to || '', lrNumber: load.lrNumber || '', memoNumber: load.memoNumber || '',
     packageQuantity: load.packageQuantity ?? '', weight: load.weight ?? '', weightUnit: load.weightUnit || 'KG',
-    consignor: { party: referenceId(load.consignor?.party), name: load.consignor?.name || '' },
+    consignor: { party: referenceId(load.consignor?.party), name: load.consignor?.name || '', contactNumber: load.consignor?.contactNumber || '' },
     loadingPoint: load.loadingPoint || '',
-    consignee: { party: referenceId(load.consignee?.party), name: load.consignee?.name || '' },
+    consignee: { party: referenceId(load.consignee?.party), name: load.consignee?.name || '', contactNumber: load.consignee?.contactNumber || '' },
     unloadingPoint: load.unloadingPoint || '', vehicleNumber: load.vehicleNumber || '',
-    driverMobile: load.driverMobile || '', broker: brokerId, brokerName: brokerSnapshot.companyName || brokerSnapshot.name || '',
-    brokerMode: brokerId ? 'existing' : hasBrokerSnapshot ? 'custom' : 'none',
-    customBroker: brokerId ? { name: '', companyName: '', mobile: '' } : { name: brokerSnapshot.name || '', companyName: brokerSnapshot.companyName || '', mobile: brokerSnapshot.mobile || '' },
+    driverMobile: load.driverMobile || '', broker: brokerId,
+    lrBroker: { name: brokerSnapshot.name || brokerSnapshot.companyName || '', contactNumber: brokerSnapshot.mobile || '' },
+    brokerSnapshotOriginal: { name: brokerSnapshot.name || '', companyName: brokerSnapshot.companyName || '', mobile: brokerSnapshot.mobile || '' },
+    brokerSnapshotChanged: false,
     ewayBillNumber: load.ewayBillNumber || '', ewayBillExpiresAt: inputDate(load.ewayBillExpiresAt),
   };
 }
@@ -41,9 +41,6 @@ export function validateLoadEdit(form, status) {
   if (form.packageQuantity !== '' && (Number.isNaN(Number(form.packageQuantity)) || Number(form.packageQuantity) < 0)) errors.packageQuantity = 'Must be non-negative';
   if (form.weight !== '' && (Number.isNaN(Number(form.weight)) || Number(form.weight) < 0)) errors.weight = 'Must be non-negative';
   if (form.driverMobile && !/^[6-9]\d{9}$/.test(form.driverMobile.replace(/\D/g, ''))) errors.driverMobile = 'Enter a valid 10-digit mobile';
-  if (form.consignor.name.trim() === '' && !form.consignor.party) errors.consignor = 'Enter or select a consignor';
-  if (form.consignee.name.trim() === '' && !form.consignee.party) errors.consignee = 'Enter or select a consignee';
-  if (form.brokerMode === 'custom' && !form.customBroker?.name?.trim()) errors.customBrokerName = 'Broker name is required';
   return errors;
 }
 
@@ -52,14 +49,18 @@ export function buildLoadEditPayload(form) {
     from: form.from.trim(), to: form.to.trim(), lrNumber: form.lrNumber.trim(), memoNumber: (form.memoNumber || '').trim(),
     packageQuantity: form.packageQuantity === '' ? null : Number(form.packageQuantity),
     weight: form.weight === '' ? null : Number(form.weight), weightUnit: form.weightUnit,
-    consignor: { party: form.consignor.party || null, name: form.consignor.name.trim() },
+    consignor: { party: form.consignor.party || null, name: form.consignor.name.trim(), contactNumber: (form.consignor.contactNumber || '').trim() },
     loadingPoint: form.loadingPoint.trim(),
-    consignee: { party: form.consignee.party || null, name: form.consignee.name.trim() },
+    consignee: { party: form.consignee.party || null, name: form.consignee.name.trim(), contactNumber: (form.consignee.contactNumber || '').trim() },
     unloadingPoint: form.unloadingPoint.trim(), vehicleNumber: form.vehicleNumber.trim(),
     driverMobile: form.driverMobile.replace(/\D/g, ''),
-    ...(form.brokerMode === 'custom'
-      ? { customBroker: { name: form.customBroker.name.trim(), companyName: form.customBroker.companyName.trim(), mobile: form.customBroker.mobile.trim() } }
-      : { broker: form.broker || null }),
+    ...(form.brokerSnapshotChanged
+      ? { lrBroker: { name: form.lrBroker.name.trim(), contactNumber: form.lrBroker.contactNumber.trim() } }
+      : form.broker
+        ? { broker: form.broker }
+        : form.brokerSnapshotOriginal?.name || form.brokerSnapshotOriginal?.companyName || form.brokerSnapshotOriginal?.mobile
+          ? { customBroker: { name: form.brokerSnapshotOriginal.name, companyName: form.brokerSnapshotOriginal.companyName, mobile: form.brokerSnapshotOriginal.mobile } }
+          : { broker: null }),
     ewayBillNumber: form.ewayBillNumber.trim(),
     ewayBillExpiresAt: form.ewayBillExpiresAt ? localTimestamp(form.ewayBillExpiresAt, '23:59', true) : null,
   };

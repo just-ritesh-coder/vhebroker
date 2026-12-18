@@ -7,6 +7,8 @@ const Employee = require('./Employee');
 const EmployeeBrokerUpdateLog = require('./EmployeeBrokerUpdateLog');
 const EmployeeBrokerUpdateQuota = require('./EmployeeBrokerUpdateQuota');
 const Load = require('./Load');
+const LRParty = require('./LRParty');
+const LRBroker = require('./LRBroker');
 
 module.exports = {
   Broker,
@@ -18,5 +20,7 @@ module.exports = {
   EmployeeBrokerUpdateLog,
   EmployeeBrokerUpdateQuota,
   Load,
+  LRParty,
+  LRBroker,
 };
 

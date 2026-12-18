@@ -21,7 +21,7 @@ npm install --prefix server
 
 ### Electron and web preview
 
-- `npm run dev` starts the v1.1.11 Vite frontend and Electron, using the deployed VHE API. It does not start local Express or require local MongoDB.
+- `npm run dev` starts the v1.1.12 Vite frontend and Electron, using the deployed VHE API. It does not start local Express or require local MongoDB.
 - `npm run dev:web` starts a browser-only Vite preview using the deployed VHE API.
 - Preview actions may affect live data. Use this mode for visual/UI verification and avoid business-data changes.
 

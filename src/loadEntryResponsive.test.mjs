@@ -13,7 +13,8 @@ test('New and Edit Load share the responsive structured form layout', () => {
   assert.match(form, /grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3/);
   assert.match(form, /grid-cols-\[minmax\(0,1fr\)_5\.5rem\]/);
   assert.match(form, /Vehicle Details/);
-  assert.match(form, /Broker selection mode/);
+  assert.match(form, /<LRBrokerAutocomplete value=\{form\.lrBroker\}/);
+  assert.doesNotMatch(form, /Broker selection mode|Existing Broker|Custom Broker/);
   assert.match(form, /lg:grid-cols-3/);
   assert.match(form, /load-form-footer sticky bottom-0/);
   assert.doesNotMatch(form, /load-entry-(?:load|unload)-time/);

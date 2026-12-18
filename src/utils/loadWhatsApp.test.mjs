@@ -57,12 +57,15 @@ test('dangling Broker and Party references share historical snapshot names and c
   const share = buildLoadWhatsAppShare({
     lrNumber: 'LR-DANGLING', from: 'Origin', to: 'Destination', status: 'completed',
     broker: '507f1f77bcf86cd799439099', brokerSnapshot: { broker: '507f1f77bcf86cd799439099', name: 'Snapshot Broker', companyName: 'Snapshot Logistics', mobile: '9876543210' },
-    consignor: { party: '507f1f77bcf86cd799439098', name: 'Snapshot Sender' },
-    consignee: { party: '507f1f77bcf86cd799439097', name: 'Snapshot Receiver' },
+    consignor: { party: '507f1f77bcf86cd799439098', name: 'Snapshot Sender', contactNumber: '9111111111' },
+    consignee: { party: '507f1f77bcf86cd799439097', name: 'Snapshot Receiver', contactNumber: '9222222222' },
   });
   assert.equal(new URL(share.url).pathname, '/919876543210');
   assert.match(share.message, /Broker: Snapshot Logistics/);
+  assert.match(share.message, /Broker Contact: 9876543210/);
   assert.match(share.message, /Consignor: Snapshot Sender/);
+  assert.match(share.message, /Consignor Contact: 9111111111/);
   assert.match(share.message, /Consignee: Snapshot Receiver/);
+  assert.match(share.message, /Consignee Contact: 9222222222/);
   assert.doesNotMatch(share.message, /undefined|null/);
 });

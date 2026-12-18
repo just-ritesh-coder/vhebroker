@@ -21,7 +21,7 @@ test('Load stats use the same India-time E-Way ranges as list filters', async ()
     assert.deepEqual({ soon: response.body.data.ewayExpiringSoon, today: response.body.data.ewayExpiresToday, expired: response.body.data.ewayExpired }, { soon: 4, today: 2, expired: 3 });
     const expiryFilters = filters.filter((filter) => filter?.ewayBillExpiresAt);
     assert.equal(expiryFilters.length, 3);
-    assert.ok(expiryFilters.every((filter) => filter.ewayBillNumber.$exists && filter.ewayBillNumber.$nin.includes('')));
+    assert.ok(expiryFilters.every((filter) => filter.status.$ne === 'completed' && filter.ewayBillNumber.$exists && filter.ewayBillNumber.$nin.includes('')));
   } finally {
     Load.countDocuments = originalCount;
     Load.aggregate = originalAggregate;

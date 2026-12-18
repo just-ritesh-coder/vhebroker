@@ -116,5 +116,5 @@ test('build, test, Android, and release scripts keep their existing commands', (
   assert.equal(rootPackage.scripts['android:build'], 'vite build --outDir dist-android');
   assert.equal(rootPackage.scripts['android:sync'], 'npm run android:build && cap sync android');
   assert.equal(rootPackage.scripts['android:open'], 'cap open android');
-  assert.equal(rootPackage.version, '1.1.11');
+  assert.equal(rootPackage.version, '1.1.12');
 });

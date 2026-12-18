@@ -8,6 +8,7 @@ const PAGE_META = {
   '/brokers':      { title: 'Broker Management',    crumbs: ['Dashboard', 'Brokers'] },
   '/route-search': { title: 'Route Enquiry',        crumbs: ['Dashboard', 'Route Enquiry'] },
   '/loads':        { title: 'LR / Load Management', crumbs: ['Dashboard', 'LR / Load Management'] },
+  '/parties':      { title: 'Party Management',    crumbs: ['Dashboard', 'Party Management'] },
   '/settings':     { title: 'Settings',             crumbs: ['Dashboard', 'Settings'] },
   '/vhe-q':        { title: 'VHE-Q',                crumbs: ['VHE-Q', 'Quotations'] },
   '/vhe-q/customers': { title: 'Customers',        crumbs: ['VHE-Q', 'Customers'] },

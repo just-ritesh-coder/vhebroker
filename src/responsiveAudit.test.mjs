@@ -52,6 +52,13 @@ test('Employee Management keeps its desktop table and uses cards with wrapping a
   assert.match(app, /accountType === 'admin' && <Route path="\/settings\/employees"/);
 });
 
+test('Party Management sidebar label truncates safely in the responsive navigation', () => {
+  assert.match(read('./layouts/Sidebar.jsx'), /label: 'Party Management'/);
+  assert.match(read('./layouts/Sidebar.jsx'), /min-w-0 flex-1 truncate">\{label\}/);
+  assert.match(read('./layouts/Header.jsx'), /crumbs: \['Dashboard', 'Party Management'\]/);
+  assert.match(read('./pages/PartyManagement.jsx'), /<PageHeader title="Party Management"/);
+});
+
 test('Quotation screens use responsive stacking and isolate intentional table scrolling', () => {
   assert.match(quoteDashboard, /overflowX: 'auto'/);
   assert.match(quoteDashboard, /className="rate-table"/);
@@ -70,6 +77,52 @@ test('Load register, entry form, details and delivery actions have mobile-safe l
   assert.match(loadForm, /grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3/);
   assert.match(loadForm, /grid-cols-\[minmax\(0,1fr\)_5\.5rem\]/);
   assert.match(loadForm, /load-form-footer sticky bottom-0/);
+});
+
+test('Active E-Way cards apply matching filters, show selection, and clear without resetting search', () => {
+  assert.match(loads, /E-Way Expiring Soon.*48h/);
+  assert.match(loads, /E-Way Expires Today/);
+  assert.match(loads, /Expired E-Way Bills/);
+  assert.match(loads, /active=\{ewayFilter === 'expiresToday'\}/);
+  assert.match(loads, /aria-pressed=\{active\}/);
+  assert.match(loads, /ewayStatus: registerView === 'active' \? ewayFilter \|\| undefined : undefined/);
+  assert.match(loads, /onClick=\{\(\) => toggleEwayFilter\(ewayFilter\)\}>Clear E-Way filter/);
+  assert.match(loads, /function toggleEwayFilter\(value\) \{ setPage\(1\); setEwayFilter\(\(current\) => current === value \? '' : value\); \}/);
+  assert.match(loads, /grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5/);
+});
+
+test('LR Management exposes responsive internal Parties tab and flexible saved/custom Party autocomplete', () => {
+  assert.match(loads, /aria-label="LR Management sections"/);
+  assert.match(loads, /aria-selected=\{sectionTab === 'parties'\}/);
+  assert.match(loads, /grid min-w-0 grid-cols-1 gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3/);
+  assert.match(loadForm, /function LRPartyAutocomplete\(/);
+  assert.match(loadForm, /Search saved Parties or type a new name/);
+  assert.match(loadForm, /lrPartyService\.list\(\{ q: term, limit: 8 \}\)/);
+  assert.match(loadForm, /contactNumber: item\.contactNumber/);
+  assert.match(loadForm, /function select\(item\) \{ const name = item\.name \|\| ''; onChange\(\{ party: null, name, contactNumber: item\.contactNumber \|\| '' \}\)/);
+  assert.match(loadForm, /contactNumber: value\.contactNumber/);
+  assert.match(loadForm, /load-entry-consignor/);
+  assert.match(loadForm, /load-entry-consignee/);
+  assert.match(loadForm, /role="listbox"/);
+});
+
+test('LR Management Brokers tab and New/Edit Load LRBroker autocomplete stay isolated and mobile/keyboard usable', () => {
+  assert.match(loads, /aria-selected=\{sectionTab === 'brokers'\}/);
+  assert.match(loads, /LR Brokers/);
+  assert.match(loads, /grid min-w-0 grid-cols-1 gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3/);
+  assert.match(loadForm, /function LRBrokerAutocomplete\(/);
+  assert.match(loadForm, /lrBrokerService\.list\(\{ q: term, limit: 8 \}\)/);
+  assert.match(loadForm, /Search saved Brokers or type a new name/);
+  assert.match(loadForm, /onChange\(\{ name, contactNumber: item\.contactNumber \|\| '' \}\)/);
+  assert.match(loadForm, /event\.key === 'ArrowDown'/);
+  assert.match(loadForm, /event\.key === 'ArrowUp'/);
+  assert.match(loadForm, /event\.key === 'Enter' && activeIndex >= 0/);
+  assert.match(loadForm, /event\.key === 'Escape'/);
+  assert.match(loadForm, /id="load-entry-lr-broker-name"/);
+  assert.match(loadForm, /id="load-entry-lr-broker-contact"/);
+  assert.match(loadForm, /<LRBrokerAutocomplete value=\{form\.lrBroker\}/);
+  assert.doesNotMatch(loadForm, /Existing Broker|Custom Broker|brokerMode|brokerService|PartyPicker/);
+  assert.doesNotMatch(loadForm.slice(loadForm.indexOf('const data = {'), loadForm.indexOf('await loadService.create(data)')), /brokerMode|customBroker|brokerService/);
 });
 
 test('Settings, modals and autocomplete stay within mobile widths and safe areas', () => {
@@ -109,5 +162,7 @@ test('Party and account tables switch to mobile-safe layouts with reachable acti
   assert.match(admins, /md:hidden/);
   assert.match(admins, /flex flex-wrap gap-2/);
   assert.match(loads, /load-detail-actions flex flex-wrap gap-2/);
-  assert.match(loads, /role="group" aria-label="Load Broker mode" className="grid grid-cols-3 gap-2"/);
+  assert.match(loads, /detail\('Broker Name', broker\.name \|\| broker\.companyName \|\| 'No Broker'\)/);
+  assert.match(loads, /detail\('Broker Contact', broker\.mobile\)/);
+  assert.doesNotMatch(loads, /BrokerAssignmentDialog|brokerEditorLoad|onManageBroker|Add Broker|Change Broker/);
 });

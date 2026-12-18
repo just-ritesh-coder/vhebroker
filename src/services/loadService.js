@@ -18,5 +18,5 @@ export const loadService = {
   async update(id, data) { const response = await request(`/loads/${id}`, { method: 'PATCH', body: JSON.stringify(data) }); return response.data; },
   async setStatus(id, status, data = {}) { const response = await request(`/loads/${id}/status`, { method: 'PATCH', body: JSON.stringify({ ...data, status }) }); return response.data; },
   async markDelivered(id, deliveryDate) { const response = await request(`/loads/${id}/delivered`, { method: 'PATCH', body: JSON.stringify({ deliveryDate }) }); return response.data; },
-  async addRemark(id, text) { const { endpoint, options } = createLoadRemarkRequest(id, text); const response = await request(endpoint, options); return response.data; },
+  async addRemark(id, text, requestId) { const { endpoint, options } = createLoadRemarkRequest(id, text, requestId); const response = await request(endpoint, options); return response.data; },
 };

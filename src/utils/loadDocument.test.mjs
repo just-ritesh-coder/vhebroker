@@ -6,8 +6,8 @@ import { getLoadDocumentSections, sanitizeLoadPdfFilename } from './loadDocument
 const now = new Date('2026-12-13T04:00:00.000Z');
 const load = {
   _id: 'private-record-id', lrNumber: 'LR/646:Test', memoNumber: 'VHE/26-27/145', from: 'Bhiwandi & Dock', to: 'Bangalore',
-  packageQuantity: 20, weight: 6250, weightUnit: 'KG', consignor: { name: 'Historical Sender' },
-  consignee: { name: 'Receiver Pvt Ltd' }, loadingPoint: 'Warehouse 1', unloadingPoint: 'Gate 2',
+  packageQuantity: 20, weight: 6250, weightUnit: 'KG', consignor: { name: 'Historical Sender', contactNumber: '9876543210' },
+  consignee: { name: 'Receiver Pvt Ltd', contactNumber: '9123456789' }, loadingPoint: 'Warehouse 1', unloadingPoint: 'Gate 2',
   vehicleNumber: 'KA-10-A-6789', driverMobile: '9876543210', brokerSnapshot: { name: 'Broker Contact', companyName: 'Old Snapshot Co', mobile: '9123456789' },
   ewayBillNumber: 'EWB-123', ewayBillExpiresAt: '2026-12-14T04:00:00.000Z', status: 'in_transit',
   loadedAt: '2026-12-01T04:30:00.000Z', history: [{ password: 'never include' }],
@@ -17,6 +17,8 @@ test('load PDF keeps operational dates without exposing Loaded At or Unloaded At
   const sections = getLoadDocumentSections(load, now);
   const text = sections.flatMap((section) => [section.title, ...section.rows.flat()]).join('\n');
   assert.match(text, /Historical Sender/);
+  assert.match(text, /9876543210/);
+  assert.match(text, /9123456789/);
   assert.match(text, /Old Snapshot Co/);
   assert.match(text, /EWB-123/);
   assert.match(text, /VHE\/26-27\/145/);

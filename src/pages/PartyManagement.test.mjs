@@ -6,6 +6,11 @@ const page = readFileSync(new URL('./PartyManagement.jsx', import.meta.url), 'ut
 const styles = readFileSync(new URL('../mobile.css', import.meta.url), 'utf8');
 const sidebar = readFileSync(new URL('../layouts/Sidebar.jsx', import.meta.url), 'utf8');
 const layout = readFileSync(new URL('../layouts/AppLayout.jsx', import.meta.url), 'utf8');
+const header = readFileSync(new URL('../layouts/Header.jsx', import.meta.url), 'utf8');
+const app = readFileSync(new URL('../App.jsx', import.meta.url), 'utf8');
+const loads = readFileSync(new URL('./LoadManagementWorkflow.jsx', import.meta.url), 'utf8');
+const mainPartyService = readFileSync(new URL('../services/partyService.js', import.meta.url), 'utf8');
+const lrPartyService = readFileSync(new URL('../services/lrPartyService.js', import.meta.url), 'utf8');
 
 test('desktop Parties table and mobile cards are mutually exclusive at the app breakpoint', () => {
   assert.match(page, /hidden overflow-x-auto desktop:block/);
@@ -75,9 +80,27 @@ test('Party proposal activity, automation indicators, and Change #7 dependency d
 });
 
 test('Party navigation closes the mobile drawer, and the drawer does not offset main content', () => {
-  assert.match(sidebar, /to: '\/parties',\s+icon: Building2,\s+label: 'Parties'/);
+  assert.match(sidebar, /to: '\/parties',\s+icon: Building2,\s+label: 'Party Management'/);
   assert.match(sidebar, /onClick=\{onNavigate\}/);
   assert.match(layout, /if \(!window\.matchMedia\('\(min-width: 1100px\)'\)\.matches\) setSidebarOpen\(false\)/);
   assert.match(layout, /app-main w-full min-w-0/);
   assert.match(sidebar, /mobile-sidebar fixed/);
+  assert.match(sidebar, /<span className="min-w-0 flex-1 truncate">\{label\}<\/span>/);
+});
+
+test('Main Party Management label changes while LR Parties, routes, and separate directories remain intact', () => {
+  assert.match(sidebar, /to: '\/parties',\s+icon: Building2,\s+label: 'Party Management'/);
+  assert.doesNotMatch(sidebar, /to: '\/parties',[^\n]*label: 'Parties'/);
+  assert.match(page, /<PageHeader title="Party Management"/);
+  assert.match(header, /'\/parties':\s*\{ title: 'Party Management',\s+crumbs: \['Dashboard', 'Party Management'\] \}/);
+  assert.match(app, /<Route path="\/parties" element=\{<PartyManagement \/>\}/);
+  assert.match(page, /<PrimaryButton onClick=\{openAdd\}>[\s\S]*?Add Party/);
+  assert.match(page, /partyService\.list\(/);
+  assert.match(loads, /aria-label="LR Management sections"/);
+  assert.match(loads, />Loads<\/button>[\s\S]*?>Parties<\/button>[\s\S]*?>Brokers<\/button>/);
+  assert.match(loads, /lrPartyService\.list\(/);
+  assert.match(mainPartyService, /request\(`\/parties/);
+  assert.match(lrPartyService, /request\(`?\/lr-parties/);
+  assert.doesNotMatch(page, /lrPartyService|LRParty/);
+  assert.doesNotMatch(loads, /partyService\.list\(/);
 });

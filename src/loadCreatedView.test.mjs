@@ -30,12 +30,14 @@ test('form reset is separate from created identity; a later attempt clears the o
   assert.match(workflow, /setCreatedLoadId\(loadCreatedTargetId\(load\)\)/);
 });
 
-test('backend create response returns the saved Load with its real identifier for every Party and Broker mode', () => {
+test('backend create response returns the saved Load with its real identifier and saves LRParty/LRBroker snapshots', () => {
   assert.match(createController, /const load = await Load\.create\(data\)/);
   assert.match(createController, /res\.status\(201\)\.json\(\{ success: true, message: 'Load created successfully', data: load/);
-  assert.match(form, /customBroker: \{ name: form\.customBroker\.name\.trim\(\)/);
-  assert.match(form, /form\.brokerMode === 'existing' && form\.broker \? \{ broker: form\.broker \}/);
-  assert.match(form, /consignorNewParty: partyDrafts\.consignor/);
-  assert.match(form, /consigneeNewParty: partyDrafts\.consignee/);
+  assert.match(form, /lrBroker: \{ name: form\.lrBroker\.name\.trim\(\), contactNumber: form\.lrBroker\.contactNumber\.trim\(\) \}/);
+  assert.doesNotMatch(form.slice(form.indexOf('const data = {'), form.indexOf('await loadService.create(data)')), /customBroker|brokerMode|brokerService/);
+  assert.match(form, /consignor: \{ name: form\.consignor\.name\.trim\(\), contactNumber: form\.consignor\.contactNumber\.trim\(\) \}/);
+  assert.match(form, /consignee: \{ name: form\.consignee\.name\.trim\(\), contactNumber: form\.consignee\.contactNumber\.trim\(\) \}/);
+  assert.match(createController, /await saveLoadParties\(load, createdLRParties\)/);
+  assert.match(createController, /await saveLoadBroker\(load, createdLRBrokers\)/);
   assert.match(form, /memoNumber: form\.memoNumber\.trim\(\)/);
 });

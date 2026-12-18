@@ -1,8 +1,6 @@
 const mongoose = require('mongoose');
-const { Load, Broker, Party } = require('../models');
-const { ewayExpiryFilter } = require('../utils/ewayBill');
-const { validatePartyInput, partyPayload, findPartyDuplicates } = require('./partyController');
-const partyDuplicateUtils = import('../../shared/partyDuplicate.mjs');
+const { Load, Broker, Party, LRParty, LRBroker } = require('../models');
+const { activeEwayFilter } = require('../utils/ewayBill');
 
 const STATUSES = ['pending_loading', 'loaded', 'in_transit', 'completed'];
 const VEHICLE_RE = /^[A-Za-z0-9][A-Za-z0-9 .-]{1,19}$/;
@@ -84,11 +82,18 @@ function validateBody(body = {}, partial = false) {
   if (body.status === 'completed' && !unloadedAt) errors.unloadedAt = 'Completed loads require an unload time';
   for (const field of ['consignor', 'consignee']) if (body[field] !== undefined && (typeof body[field] !== 'object' || body[field] === null)) errors[field] = `${field} must be an object`;
   for (const role of ['consignor', 'consignee']) {
-    const draftField = `${role}NewParty`;
-    if (body[draftField] !== undefined) {
-      if (!body[draftField] || typeof body[draftField] !== 'object' || Array.isArray(body[draftField])) errors[draftField] = 'New Party details must be an object';
-      else Object.assign(errors, Object.fromEntries(Object.entries(validatePartyInput(body[draftField])).map(([key, value]) => [`${draftField}.${key}`, value])));
-      if (body[role]?.party) errors[draftField] = `Choose an existing ${role} or provide a new Party draft, not both`;
+    const value = body[role];
+    if (value && typeof value.name === 'string' && value.name.trim().length > 200) errors[role] = 'Party name must be 200 characters or fewer';
+    if (value && value.contactNumber !== undefined && typeof value.contactNumber !== 'string') errors[role] = 'Party contact must be text';
+    if (value && typeof value.contactNumber === 'string' && value.contactNumber.trim().length > 50) errors[role] = 'Party contact must be 50 characters or fewer';
+  }
+  if (body.lrBroker !== undefined) {
+    if (!body.lrBroker || typeof body.lrBroker !== 'object' || Array.isArray(body.lrBroker)) errors.lrBroker = 'LR Broker details must be an object';
+    else {
+      if (body.lrBroker.name !== undefined && typeof body.lrBroker.name !== 'string') errors.lrBrokerName = 'Broker name must be text';
+      if (typeof body.lrBroker.name === 'string' && body.lrBroker.name.trim().length > 200) errors.lrBrokerName = 'Broker name must be 200 characters or fewer';
+      if (body.lrBroker.contactNumber !== undefined && typeof body.lrBroker.contactNumber !== 'string') errors.lrBrokerContact = 'Broker contact must be text';
+      if (typeof body.lrBroker.contactNumber === 'string' && body.lrBroker.contactNumber.trim().length > 50) errors.lrBrokerContact = 'Broker contact must be 50 characters or fewer';
     }
   }
   if (body.customBroker !== undefined) {
@@ -110,26 +115,73 @@ function validateBody(body = {}, partial = false) {
 
 function identity(req) { return { id: req.identity.id, accountType: req.identity.accountType, displayName: req.identity.name || req.identity.username || req.identity.email || '' }; }
 function normalizeVehicle(value) { return String(value || '').trim().toUpperCase().replace(/\s+/g, ' '); }
-function loadPartyDraftPayload(draft = {}) {
-  const allowed = ['companyName', 'contactPerson', 'email', 'mobile', 'gstin', 'address', 'city', 'state', 'notes'];
-  return partyPayload(Object.fromEntries(allowed.filter((key) => Object.prototype.hasOwnProperty.call(draft, key)).map((key) => [key, draft[key]])));
-}
-
 async function resolveParty(value, field, currentSnapshot) {
   if (value === undefined) return undefined;
   const data = value || {};
   let party = null;
+  let isCurrentReference = false;
   if (data.party !== undefined && data.party !== null && data.party !== '') {
     if (!mongoose.Types.ObjectId.isValid(data.party)) return { error: `${field}.party is invalid` };
-    party = await Party.findById(data.party).select('_id companyName').lean();
+    isCurrentReference = currentSnapshot?.party && String(currentSnapshot.party) === String(data.party);
+    party = await Party.findById(data.party).select('_id companyName mobile').lean();
     if (!party) {
       const currentId = currentSnapshot?.party;
       if (!currentId || String(currentId) !== String(data.party)) return { error: `${field}.party was not found` };
-      return { value: { party: currentId, name: currentSnapshot.name || '' } };
+      return { value: {
+        party: currentId,
+        name: typeof data.name === 'string' ? data.name.trim() : currentSnapshot.name || '',
+        contactNumber: typeof data.contactNumber === 'string' ? data.contactNumber.trim() : currentSnapshot.contactNumber || '',
+      } };
     }
   }
-  const name = party?.companyName || (typeof data.name === 'string' ? data.name.trim() : '');
-  return { value: { party: party?._id || null, name } };
+  const name = typeof data.name === 'string' && data.name.trim() ? data.name.trim() : isCurrentReference ? currentSnapshot?.name || party?.companyName || '' : party?.companyName || '';
+  const contactNumber = typeof data.contactNumber === 'string' ? data.contactNumber.trim() : currentSnapshot?.contactNumber || party?.mobile || '';
+  return { value: { party: party?._id || null, name, contactNumber } };
+}
+
+async function saveLoadParties(load, created = []) {
+  const seen = new Set();
+  for (const role of ['consignor', 'consignee']) {
+    const snapshot = load[role] || {};
+    const name = String(snapshot.name || '').normalize('NFKC').trim().replace(/\s+/g, ' ');
+    const normalizedName = name.toLocaleLowerCase('en');
+    if (!normalizedName || seen.has(normalizedName)) continue;
+    seen.add(normalizedName);
+    const contactNumber = String(snapshot.contactNumber || '').trim();
+    const normalizedContact = contactNumber.replace(/\D/g, '');
+    try {
+      const result = await LRParty.updateOne(
+        { normalizedName },
+        { $setOnInsert: { name, contactNumber, normalizedName, normalizedContact } },
+        { upsert: true, runValidators: true },
+      );
+      if (result?.upsertedCount || result?.upsertedId) created.push({ name, normalizedName });
+    } catch (error) {
+      // A competing request may have inserted the same normalized name after this upsert began.
+      if (error.code !== 11000) throw error;
+    }
+  }
+  return created;
+}
+
+async function saveLoadBroker(load, created = []) {
+  const name = String(load.brokerSnapshot?.name || '').normalize('NFKC').trim().replace(/\s+/g, ' ');
+  const normalizedName = name.toLocaleLowerCase('en');
+  if (!normalizedName) return created;
+  const contactNumber = String(load.brokerSnapshot?.mobile || '').trim();
+  const normalizedContact = contactNumber.replace(/\D/g, '');
+  try {
+    const result = await LRBroker.updateOne(
+      { normalizedName },
+      { $setOnInsert: { name, contactNumber, normalizedName, normalizedContact } },
+      { upsert: true, runValidators: true },
+    );
+    if (result?.upsertedCount || result?.upsertedId) created.push({ name, normalizedName });
+  } catch (error) {
+    // A concurrent Load may have inserted this normalized name first.
+    if (error.code !== 11000) throw error;
+  }
+  return created;
 }
 
 async function resolveBroker(value, currentLoad) {
@@ -137,12 +189,19 @@ async function resolveBroker(value, currentLoad) {
   if (value === null || value === '') return { value: { broker: null, name: '', companyName: '', mobile: '' } };
   if (!mongoose.Types.ObjectId.isValid(value)) return { error: 'broker is invalid' };
   const broker = await Broker.findById(value).select('_id name companyName mobile').lean();
+  const currentId = currentLoad?.broker || currentLoad?.brokerSnapshot?.broker;
+  const isCurrentReference = currentId && String(currentId) === String(value);
+  const currentSnapshot = currentLoad?.brokerSnapshot || {};
   if (!broker) {
-    const currentId = currentLoad?.broker || currentLoad?.brokerSnapshot?.broker;
-    if (!currentId || String(currentId) !== String(value)) return { error: 'broker was not found' };
-    const snapshot = currentLoad.brokerSnapshot || {};
-    return { value: { broker: currentId, name: snapshot.name || '', companyName: snapshot.companyName || '', mobile: snapshot.mobile || '' } };
+    if (!isCurrentReference) return { error: 'broker was not found' };
+    return { value: { broker: currentId, name: currentSnapshot.name || currentSnapshot.companyName || '', companyName: currentSnapshot.companyName || '', mobile: currentSnapshot.mobile || '' } };
   }
+  if (isCurrentReference) return { value: {
+    broker: broker._id,
+    name: currentSnapshot.name || currentSnapshot.companyName || broker.name || broker.companyName || '',
+    companyName: currentSnapshot.companyName || broker.companyName || '',
+    mobile: currentSnapshot.mobile || broker.mobile || '',
+  } };
   return { value: { broker: broker._id, name: broker.name || '', companyName: broker.companyName || '', mobile: broker.mobile || '' } };
 }
 
@@ -163,9 +222,20 @@ async function prepare(req, partial = false, currentLoad = null) {
   const body = req.body || {};
   const errors = validateBody(body, partial);
   if (Object.keys(errors).length) return { errors };
+  const partyValue = (role) => {
+    const value = body[role];
+    const legacyDraft = body[`${role}NewParty`];
+    if (value?.party || value?.name || !legacyDraft || typeof legacyDraft !== 'object' || Array.isArray(legacyDraft)) return value;
+    return { ...value, name: legacyDraft.companyName, contactNumber: legacyDraft.mobile || value?.contactNumber || '' };
+  };
   const [consignor, consignee, brokerSnapshot] = await Promise.all([
-    resolveParty(body.consignor, 'consignor', currentLoad?.consignor), resolveParty(body.consignee, 'consignee', currentLoad?.consignee),
-    body.customBroker ? Promise.resolve({ value: {
+    resolveParty(partyValue('consignor'), 'consignor', currentLoad?.consignor), resolveParty(partyValue('consignee'), 'consignee', currentLoad?.consignee),
+    body.lrBroker ? Promise.resolve({ value: {
+      broker: null,
+      name: typeof body.lrBroker.name === 'string' ? body.lrBroker.name.trim() : '',
+      companyName: '',
+      mobile: typeof body.lrBroker.contactNumber === 'string' ? body.lrBroker.contactNumber.trim() : '',
+    } }) : body.customBroker ? Promise.resolve({ value: {
       broker: null,
       name: body.customBroker.name.trim(),
       companyName: typeof body.customBroker.companyName === 'string' ? body.customBroker.companyName.trim() : '',
@@ -178,38 +248,12 @@ async function prepare(req, partial = false, currentLoad = null) {
 }
 
 async function createLoad(req, res, next) {
-  const createdPartyIds = [];
-  const rollbackCreatedParties = async () => {
-    for (const id of createdPartyIds.reverse()) {
-      try { await Party.deleteOne({ _id: id }); }
-      catch (rollbackError) { console.error(`[Load Create] Could not roll back request-created Party ${id}:`, rollbackError.message); }
-    }
-  };
+  let createdLoadId = null; let createdLRParties = []; let createdLRBrokers = [];
   try {
     const prepared = await prepare(req);
     if (Object.keys(prepared.errors).length) return error(res, 400, 'Validation failed', prepared.errors);
     const lrNumber = req.body.lrNumber.trim();
     if (await Load.exists({ lrNumber })) return error(res, 409, 'A load with this LR number already exists');
-    const resolutions = {};
-    for (const role of ['consignor', 'consignee']) {
-      const draft = req.body[`${role}NewParty`];
-      if (!draft) continue;
-      const utils = await partyDuplicateUtils;
-      const match = await findPartyDuplicates({ companyName: draft.companyName, mobile: draft.mobile, gstin: draft.gstin }, utils);
-      if (match.classification === 'exact_gstin' || match.classification === 'exact_mobile') {
-        const candidate = match.candidates[0];
-        const party = await Party.findById(candidate.id).select('_id companyName').lean();
-        if (!party) { await rollbackCreatedParties(); return conflict(res, role, match, 'The matching Party changed during Load creation. Check again.'); }
-        prepared.resolved[role] = { party: party._id, name: party.companyName || '' };
-        resolutions[role] = 'reused';
-        continue;
-      }
-      if (match.classification !== 'none') { await rollbackCreatedParties(); return conflict(res, role, match); }
-      const party = await Party.create(loadPartyDraftPayload(draft));
-      createdPartyIds.push(party._id);
-      prepared.resolved[role] = { party: party._id, name: party.companyName || '' };
-      resolutions[role] = 'created';
-    }
     const actor = identity(req);
     const data = buildUpdate(req.body, prepared.resolved, actor);
     if (req.body.loadDate) data.loadedAt = parseIndiaDate(req.body.loadDate);
@@ -219,12 +263,29 @@ async function createLoad(req, res, next) {
     data.createdBy = actor.id; data.createdByAccountType = actor.accountType;
     data.history = [{ event: 'created', newStatus: data.status, user: actor.id, accountType: actor.accountType, displayName: actor.displayName }];
     const load = await Load.create(data);
-    return res.status(201).json({ success: true, message: 'Load created successfully', data: load, ...(Object.keys(resolutions).length ? { partyResolutions: resolutions } : {}) });
-  } catch (err) { await rollbackCreatedParties(); return next(err); }
-}
-
-function conflict(res, role, match, message = 'An existing or possible duplicate Party needs review before this Load can be saved.') {
-  return res.status(409).json({ success: false, error: { message, statusCode: 409, details: { code: 'PARTY_DUPLICATE_CONFLICT', role, matchType: match.classification, candidates: match.candidates } } });
+    createdLoadId = load._id;
+    await saveLoadParties(load, createdLRParties);
+    if (req.body.lrBroker) await saveLoadBroker(load, createdLRBrokers);
+    return res.status(201).json({ success: true, message: 'Load created successfully', data: load });
+  } catch (err) {
+    if (createdLoadId) {
+      try { await Load.deleteOne({ _id: createdLoadId }); }
+      catch (rollbackError) { console.error(`[Load Create] Could not roll back Load ${createdLoadId} after LR Party sync failure:`, rollbackError.message); }
+    }
+    for (const party of createdLRParties) {
+      try {
+        const stillUsed = await Load.exists({ $or: [{ 'consignor.name': party.name }, { 'consignee.name': party.name }] });
+        if (!stillUsed) await LRParty.deleteOne({ normalizedName: party.normalizedName });
+      } catch (rollbackError) { console.error(`[Load Create] Could not roll back request-created LR Party ${party.normalizedName}:`, rollbackError.message); }
+    }
+    for (const broker of createdLRBrokers) {
+      try {
+        const stillUsed = await Load.exists({ 'brokerSnapshot.name': broker.name });
+        if (!stillUsed) await LRBroker.deleteOne({ normalizedName: broker.normalizedName });
+      } catch (rollbackError) { console.error(`[Load Create] Could not roll back request-created LR Broker ${broker.normalizedName}:`, rollbackError.message); }
+    }
+    return next(err);
+  }
 }
 
 function listQuery(req, now = new Date()) {
@@ -235,8 +296,14 @@ function listQuery(req, now = new Date()) {
   if (req.query.status === 'active') q.status = { $ne: 'completed' };
   else if (req.query.status) q.status = String(req.query.status);
   if (req.query.broker && mongoose.Types.ObjectId.isValid(req.query.broker)) q['brokerSnapshot.broker'] = req.query.broker;
-  const ewayFilter = ewayExpiryFilter(req.query.ewayStatus, now);
-  if (ewayFilter) Object.assign(q, ewayFilter);
+  const requestedStatus = q.status;
+  const ewayFilter = activeEwayFilter(req.query.ewayStatus, now);
+  if (ewayFilter) {
+    if (requestedStatus && requestedStatus !== 'active' && typeof requestedStatus !== 'object') {
+      q.$and = [...(q.$and || []), { status: requestedStatus }, ewayFilter];
+      delete q.status;
+    } else Object.assign(q, ewayFilter);
+  }
   const fromDate = req.query.fromDate ? new Date(req.query.fromDate) : null; const toDate = req.query.toDate ? new Date(req.query.toDate) : null;
   if (fromDate && !Number.isNaN(fromDate.getTime())) q.createdAt = { $gte: fromDate };
   if (toDate && !Number.isNaN(toDate.getTime())) q.createdAt = { ...(q.createdAt || {}), $lte: toDate };
@@ -252,6 +319,8 @@ async function addLoadRemark(req, res, next) {
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     if (!text) return error(res, 400, 'Remark text is required');
     if (text.length > 1500) return error(res, 400, 'Remark must be 1500 characters or fewer');
+    const requestId = typeof req.body?.requestId === 'string' ? req.body.requestId.trim() : '';
+    if (req.body?.requestId !== undefined && !/^[\w-]{8,100}$/.test(requestId)) return error(res, 400, 'Remark request ID is invalid');
 
     const actor = {
       id: req.identity.id,
@@ -259,17 +328,28 @@ async function addLoadRemark(req, res, next) {
       displayName: req.identity.name || req.identity.username || '',
     };
     const remark = {
+      ...(requestId ? { requestId } : {}),
       text,
       createdAt: new Date(),
       createdBy: actor.id,
       displayName: actor.displayName,
       accountType: actor.accountType,
     };
+    const filter = { _id: req.params.id };
+    if (requestId) filter['remarks.requestId'] = { $ne: requestId };
     const load = await Load.findOneAndUpdate(
-      { _id: req.params.id },
+      filter,
       { $push: { remarks: { $each: [remark], $sort: { createdAt: 1 } } } },
       { returnDocument: 'after', runValidators: true },
     );
+    if (!load && requestId) {
+      const existing = await Load.findOne({ _id: req.params.id, 'remarks.requestId': requestId });
+      if (existing) {
+        const previous = (existing.remarks || []).find((item) => item.requestId === requestId);
+        if (previous && previous.text !== text) return error(res, 409, 'Remark request ID was already used for different text');
+        return res.status(200).json({ success: true, message: 'Load remark was already added', data: existing });
+      }
+    }
     if (!load) return error(res, 404, 'Load not found');
     return res.status(201).json({ success: true, message: 'Load remark added successfully', data: load });
   } catch (err) { return next(err); }
@@ -326,6 +406,6 @@ async function updateStatus(req, res, next) {
 async function markDelivered(req, res, next) {
   return transitionStatus(req, res, next, 'completed');
 }
-async function getStats(req, res, next) { try { const now = new Date(); const [total, grouped, loadedToday, ewayExpiringSoon, ewayExpiresToday, ewayExpired] = await Promise.all([Load.countDocuments(), Load.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]), Load.countDocuments({ loadedAt: { $gte: new Date(now.getFullYear(), now.getMonth(), now.getDate()) } }), Load.countDocuments(ewayExpiryFilter('expiringSoon', now)), Load.countDocuments(ewayExpiryFilter('expiresToday', now)), Load.countDocuments(ewayExpiryFilter('expired', now))]); const counts = Object.fromEntries(grouped.map((item) => [item._id, item.count])); return res.json({ success: true, data: { total, pendingLoading: counts.pending_loading || 0, loaded: counts.loaded || 0, inTransit: counts.in_transit || 0, completed: counts.completed || 0, loadedToday, ewayExpiringSoon, ewayExpiresToday, ewayExpired } }); } catch (err) { return next(err); } }
+async function getStats(req, res, next) { try { const now = new Date(); const [total, grouped, loadedToday, ewayExpiringSoon, ewayExpiresToday, ewayExpired] = await Promise.all([Load.countDocuments(), Load.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]), Load.countDocuments({ loadedAt: { $gte: new Date(now.getFullYear(), now.getMonth(), now.getDate()) } }), Load.countDocuments(activeEwayFilter('expiringSoon', now)), Load.countDocuments(activeEwayFilter('expiresToday', now)), Load.countDocuments(activeEwayFilter('expired', now))]); const counts = Object.fromEntries(grouped.map((item) => [item._id, item.count])); return res.json({ success: true, data: { total, pendingLoading: counts.pending_loading || 0, loaded: counts.loaded || 0, inTransit: counts.in_transit || 0, completed: counts.completed || 0, loadedToday, ewayExpiringSoon, ewayExpiresToday, ewayExpired } }); } catch (err) { return next(err); } }
 
 module.exports = { createLoad, listLoads, listQuery, getLoad, addLoadRemark, updateLoad, updateStatus, markDelivered, getStats, validateBody, parseDeliveryDateTime, parseIndiaDate, parseDeliveryDate };

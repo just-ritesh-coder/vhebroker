@@ -3,7 +3,7 @@ import { Link, useOutletContext } from 'react-router-dom';
 import {
   Search, CheckCircle2, Eye, MessageCircle, Copy, Users,
   ExternalLink, Check, AlertTriangle, RotateCcw, Loader2,
-  MapPin,
+  MapPin, PhoneCall,
 } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import { PrimaryButton, SecondaryButton } from '../components/Buttons';
@@ -16,6 +16,7 @@ import { routeService } from '../services/routeService';
 import { openWhatsApp } from '../services/platform.mjs';
 import { VEHICLE_TYPES } from '../data/sampleData';
 import { EMPTY_ENQUIRY_DRAFT, getWhatsAppEnquiryUrl, validateRouteEnquiry } from '../utils/routeEnquiry.mjs';
+import { driverTelUri } from '../utils/driverPhone.mjs';
 
 const TYPE_OPTIONS = [
   { value: '', label: 'Any type' },
@@ -339,10 +340,19 @@ export default function RouteEnquiry() {
                       </td>
                       <td role="cell" className="table-card-actions table-cell">
                         <div className="flex flex-wrap items-center gap-2">
+                          {driverTelUri(broker.mobile) && (
+                            <a
+                              href={driverTelUri(broker.mobile)}
+                              aria-label={`Call ${brokerName(broker)}`}
+                              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-navy-700 px-3 py-2 text-xs font-medium text-navy-700 transition-colors hover:bg-navy-50 whitespace-nowrap"
+                            >
+                              <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" /> Call
+                            </a>
+                          )}
                           <button
                             type="button"
                             onClick={() => openWhatsAppModal(broker)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 text-white text-xs font-medium rounded-lg hover:bg-emerald-700 shadow-sm transition-colors whitespace-nowrap"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-medium text-white shadow-sm transition-colors hover:bg-emerald-700 whitespace-nowrap"
                           >
                             <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
                           </button>

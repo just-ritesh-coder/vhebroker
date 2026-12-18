@@ -16,7 +16,7 @@ const NAV_ITEMS = [
   { to: '/',             icon: LayoutDashboard, label: 'Dashboard' },
   { to: '/brokers',      icon: Users,           label: 'Broker Management', mobileLabel: 'Brokers' },
   { to: '/route-search', icon: MapPin,          label: 'Route Enquiry' },
-  { to: '/parties',      icon: Building2,       label: 'Parties' },
+  { to: '/parties',      icon: Building2,       label: 'Party Management' },
   { to: '/loads',        icon: ClipboardList,   label: 'LR / Load Management', mobileLabel: 'Loads' },
 ];
 

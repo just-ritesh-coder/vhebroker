@@ -10,12 +10,17 @@ function indiaDayBounds(now = new Date()) {
 }
 
 function ewayExpiryFilter(status, now = new Date()) {
-  const { end } = indiaDayBounds(now);
+  const { start, end } = indiaDayBounds(now);
   const number = { $exists: true, $nin: ['', null] };
   if (status === 'expired') return { ewayBillNumber: number, ewayBillExpiresAt: { $lt: now } };
-  if (status === 'expiresToday') return { ewayBillNumber: number, ewayBillExpiresAt: { $gte: now, $lt: end } };
+  if (status === 'expiresToday') return { ewayBillNumber: number, ewayBillExpiresAt: { $gte: new Date(Math.max(now.getTime(), start.getTime())), $lt: end } };
   if (status === 'expiringSoon') return { ewayBillNumber: number, ewayBillExpiresAt: { $gte: end, $lte: new Date(now.getTime() + WARNING_MS) } };
   return null;
 }
 
-module.exports = { indiaDayBounds, ewayExpiryFilter };
+function activeEwayFilter(status, now = new Date()) {
+  const expiryFilter = ewayExpiryFilter(status, now);
+  return expiryFilter ? { status: { $ne: 'completed' }, ...expiryFilter } : null;
+}
+
+module.exports = { indiaDayBounds, ewayExpiryFilter, activeEwayFilter };

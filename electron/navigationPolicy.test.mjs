@@ -11,6 +11,10 @@ test('development navigation only trusts the local Vite app origin', () => {
   const options = { isPackaged: false, appFilePath };
   assert.equal(classifyNavigation('http://localhost:5173/#/loads', options), 'app');
   assert.equal(classifyNavigation('https://example.com', options), 'external');
+  assert.equal(classifyNavigation('tel:9876543210', options), 'external');
+  assert.equal(classifyNavigation('tel:+919876543210', options), 'external');
+  assert.equal(classifyNavigation('tel:987-654-3210', options), 'blocked');
+  assert.equal(classifyNavigation('tel:9876543210?body=unsafe', options), 'blocked');
   assert.equal(classifyNavigation('http://localhost:5173.evil.example/', options), 'blocked');
   assert.equal(classifyNavigation('file:///C:/secret.txt', options), 'blocked');
   assert.equal(classifyNavigation('javascript:alert(1)', options), 'blocked');

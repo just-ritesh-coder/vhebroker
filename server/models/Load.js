@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const PartySnapshotSchema = new mongoose.Schema({
   party: { type: mongoose.Schema.Types.ObjectId, ref: 'Party', default: null },
   name: { type: String, trim: true, default: '' },
+  contactNumber: { type: String, trim: true, default: '' },
 }, { _id: false });
 
 const BrokerSnapshotSchema = new mongoose.Schema({
@@ -23,6 +24,7 @@ const LoadHistorySchema = new mongoose.Schema({
 }, { _id: true });
 
 const LoadRemarkSchema = new mongoose.Schema({
+  requestId: { type: String, trim: true, maxlength: 100, default: '' },
   text: { type: String, required: true, trim: true, maxlength: 1500 },
   createdAt: { type: Date, required: true, default: Date.now },
   createdBy: { type: mongoose.Schema.Types.ObjectId, required: true },

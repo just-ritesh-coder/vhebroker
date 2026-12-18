@@ -302,7 +302,7 @@ export default function PartyManagement() {
 
   return (
     <div className={`${isEmployee ? 'employee-read-only ' : ''}max-w-7xl mx-auto`}>
-      <PageHeader title="Parties" subtitle={`${total} companies and prospects`} actions={<PrimaryButton onClick={openAdd}><Plus className="w-4 h-4" /> Add Party</PrimaryButton>} />
+      <PageHeader title="Party Management" subtitle={`${total} companies and prospects`} actions={<PrimaryButton onClick={openAdd}><Plus className="w-4 h-4" /> Add Party</PrimaryButton>} />
       <div className="bg-white rounded-xl border border-slate-200 p-3 mb-4 flex flex-col sm:flex-row gap-2">
         <div className="relative flex-1"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" /><input aria-label="Search parties" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} placeholder="Search company, contact, email or mobile" className="form-input pl-9" /></div>
         <select aria-label="Party status" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="form-select sm:w-40"><option value="">All Status</option><option value="active">Active</option><option value="inactive">Inactive</option></select>

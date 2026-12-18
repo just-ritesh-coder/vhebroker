@@ -31,6 +31,12 @@ function classifyNavigation(url, { isPackaged, appFilePath }) {
     return 'app';
   }
 
+  // Only allow a normalized telephone URI to leave the renderer. This keeps
+  // tel: support narrow and prevents arbitrary or parameterized schemes.
+  if (target.protocol === 'tel:') {
+    return /^tel:\+?[1-9]\d{7,14}$/.test(url) ? 'external' : 'blocked';
+  }
+
   return externalProtocols.has(target.protocol) ? 'external' : 'blocked';
 }
 

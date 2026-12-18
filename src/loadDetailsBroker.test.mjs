@@ -1,32 +1,52 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { buildLoadEditPayload, loadToForm } from './utils/loadEdit.mjs';
 
 const source = readFileSync(new URL('./pages/LoadManagementWorkflow.jsx', import.meta.url), 'utf8');
 
-test('Load Details offers Admin-only Add, Change, or Edit Broker actions by snapshot state', () => {
-  assert.match(source, /brokerMode === 'none' \? 'Add Broker' : brokerMode === 'custom' \? 'Edit Broker' : 'Change Broker'/);
-  assert.match(source, /function LoadDetails\(\{[^}]*onManageBroker[^}]*\}\)/);
-  assert.match(source, /isAdmin && <SecondaryButton type="button"[^>]*onClick=\{\(\) => onManageBroker\(load\)\}/);
-  assert.match(source, /onManageBroker=\{setBrokerEditorLoad\}/);
-  assert.match(source, /isAdmin && brokerEditorLoad && <BrokerAssignmentDialog/);
-  assert.match(source, /accountType === 'admin'/);
+test('Load Details displays snapshot name/contact and a safe no-Broker placeholder without management controls', () => {
+  assert.match(source, /function LoadDetails\(\{ load, isAdmin, onEdit, onTransition/);
+  assert.match(source, /const broker = load\.brokerSnapshot \|\| \{\}/);
+  assert.match(source, /detail\('Broker Name', broker\.name \|\| broker\.companyName \|\| 'No Broker'\)/);
+  assert.match(source, /detail\('Broker Contact', broker\.mobile\)/);
+  assert.doesNotMatch(source, /Add Broker|Change Broker|Edit Broker|Remove Broker|Manage Load Broker|onManageBroker|BrokerAssignmentDialog/);
+  assert.doesNotMatch(source, /brokerEditorLoad|brokerModeFromLoad|brokerAssignmentPayload|brokerService/);
 });
 
-test('Add Broker click opens the existing Phase 5B editor and success refreshes Load Details', () => {
-  assert.match(source, /const \[brokerEditorLoad, setBrokerEditorLoad\] = useState\(null\)/);
-  assert.match(source, /onClose=\{\(\) => setBrokerEditorLoad\(null\)\}/);
-  assert.match(source, /onSaved=\{\(updated\) => \{ setBrokerEditorLoad\(null\); setSelected\(updated\); setRefresh\(\(value\) => value \+ 1\); \}\}/);
-  assert.match(source, /catch \(requestError\) \{\s*setError\(requestError\.message \|\| 'Unable to update the Load Broker\.'/);
-  assert.match(source, /onClose=\{saving \? \(\) => \{\} : onClose\}/);
+test('Edit Load remains the sole Load-local path for adding, changing, correcting, or removing Broker snapshots', () => {
+  const empty = loadToForm({ broker: null, brokerSnapshot: { broker: null, name: '', companyName: '', mobile: '' } });
+  empty.lrBroker = { name: 'Carrier One', contactNumber: '1111111111' };
+  empty.brokerSnapshotChanged = true;
+  assert.deepEqual(buildLoadEditPayload(empty).lrBroker, { name: 'Carrier One', contactNumber: '1111111111' });
+
+  const existing = loadToForm({ broker: 'main-broker-id', brokerSnapshot: { broker: 'main-broker-id', name: 'Carrier One', mobile: '1111111111' } });
+  existing.lrBroker = { name: 'Carrier Two', contactNumber: '2222222222' };
+  existing.brokerSnapshotChanged = true;
+  const changed = buildLoadEditPayload(existing);
+  assert.deepEqual(changed.lrBroker, { name: 'Carrier Two', contactNumber: '2222222222' });
+  assert.equal('broker' in changed, false);
+
+  existing.lrBroker = { name: 'Carrier Two', contactNumber: '3333333333' };
+  const corrected = buildLoadEditPayload(existing);
+  assert.deepEqual(corrected.lrBroker, { name: 'Carrier Two', contactNumber: '3333333333' });
+
+  existing.lrBroker = { name: '', contactNumber: '' };
+  assert.deepEqual(buildLoadEditPayload(existing).lrBroker, { name: '', contactNumber: '' });
 });
 
-test('Load Details Broker editor saves through the protected Load update path and refreshes snapshots', () => {
-  assert.match(source, /loadService\.update\(load\._id \|\| load\.id, result\.payload\)/);
-  assert.match(source, /setSelected\(updated\); setRefresh/);
-  assert.match(source, /load\.brokerSnapshot \|\| \{\}/);
-  assert.doesNotMatch(source, /brokerService\.(create|update)\(/);
-  assert.doesNotMatch(source, /brokerService\.getById\(/);
-  const loadRoutes = readFileSync(new URL('../server/routes/loadRoutes.js', import.meta.url), 'utf8');
-  assert.match(loadRoutes, /router\.patch\('\/:id', requireAdmin, updateLoad\)/);
+test('Load Edit uses the existing protected Load endpoint and has no Broker-management permission dependency', () => {
+  const form = readFileSync(new URL('./components/LoadEntryForm.jsx', import.meta.url), 'utf8');
+  assert.match(form, /loadService\.update\(load\._id \|\| load\.id, buildLoadEditPayload\(form\)\)/);
+  assert.match(form, /lrBroker: \{ name: form\.lrBroker\.name\.trim\(\), contactNumber: form\.lrBroker\.contactNumber\.trim\(\) \}/);
+  assert.doesNotMatch(form, /canManageBrokers|brokerService|lrBrokerService\.(create|update)/);
+  const routes = readFileSync(new URL('../server/routes/loadRoutes.js', import.meta.url), 'utf8');
+  assert.match(routes, /router\.patch\('\/:id', requireAdmin, updateLoad\)/);
+  assert.doesNotMatch(routes, /requireBrokerManagement/);
+});
+
+test('historical main Broker references and custom Broker snapshots render from Load-local snapshots', () => {
+  assert.match(source, /const broker = load\.brokerSnapshot \|\| \{\}/);
+  assert.match(source, /detail\('Broker Name', broker\.name \|\| broker\.companyName \|\| 'No Broker'\)/);
+  assert.match(source, /load\.brokerSnapshot\?\.companyName \|\| load\.brokerSnapshot\?\.name/);
 });
