@@ -14,7 +14,7 @@ import { isAndroid, openWhatsApp } from '../services/platform.mjs';
 import { downloadLoadPdf } from '../services/loadPdfService.mjs';
 import { buildLoadWhatsAppShare } from '../utils/loadWhatsApp.mjs';
 import { driverTelUri } from '../utils/driverPhone.mjs';
-import { canMarkLoadDelivered, indiaDateDefault, loadRegisterStatus, loadStatusPresentation } from '../utils/loadWorkflow.mjs';
+import { canMarkLoadDelivered, loadRegisterStatus, loadStatusPresentation } from '../utils/loadWorkflow.mjs';
 import { MAX_LOAD_REMARK_LENGTH, createLoadRemarkRequestId, newestFirstRemarks, validateLoadRemark } from '../utils/loadRemarks.mjs';
 import { loadActivityEntries } from '../utils/loadActivity.mjs';
 import { formatIndiaDate, getEwayBillState } from '../utils/ewayBill.mjs';
@@ -39,14 +39,13 @@ function EwayBadge({ load }) {
 function TransitionDialog({ load, onClose, onComplete, toast }) {
   const next = load.status === 'pending_loading' ? 'loaded' : load.status === 'loaded' ? 'in_transit' : 'completed';
   const isDelivery = next === 'completed';
-  const [date, setDate] = useState(() => indiaDateDefault());
   const [saving, setSaving] = useState(false);
   const submitLock = useRef(false);
   async function submit(event) {
-    event.preventDefault(); if (submitLock.current || (isDelivery && !date)) return; submitLock.current = true; setSaving(true);
+    event.preventDefault(); if (submitLock.current) return; submitLock.current = true; setSaving(true);
     try {
       const response = isDelivery
-        ? await loadService.markDelivered(load._id || load.id, date)
+        ? await loadService.markDelivered(load._id || load.id)
         : await loadService.setStatus(load._id || load.id, next);
       toast(isDelivery ? 'Load marked as delivered.' : next === 'in_transit' ? 'Load is now in transit.' : 'Load marked as loaded.', 'success'); onComplete(response);
     } catch (error) {
@@ -54,7 +53,7 @@ function TransitionDialog({ load, onClose, onComplete, toast }) {
       if (error.status === 409) onComplete();
     } finally { submitLock.current = false; setSaving(false); }
   }
-  return <Modal isOpen title={isDelivery ? 'Mark as Delivered' : next === 'loaded' ? 'Mark Loaded' : 'Mark In Transit'} onClose={saving ? () => {} : onClose} size="sm"><form onSubmit={submit} className="p-5 space-y-4">{isDelivery ? <FormInput id="transition-delivery-date" label="Delivery Date" type="date" value={date} onChange={(event) => setDate(event.target.value)} required /> : <p className="text-sm text-slate-600">{next === 'loaded' ? 'Confirm that loading is complete.' : 'Confirm that this load has entered transit.'}</p>}<div className="flex flex-wrap justify-end gap-2"><SecondaryButton type="button" onClick={onClose} disabled={saving}>Cancel</SecondaryButton><PrimaryButton type="submit" disabled={saving}>{saving ? 'Saving…' : isDelivery ? 'Mark as Delivered' : 'Confirm'}</PrimaryButton></div></form></Modal>;
+  return <Modal isOpen title={isDelivery ? 'Mark as Delivered' : next === 'loaded' ? 'Mark Loaded' : 'Mark In Transit'} onClose={saving ? () => {} : onClose} size="sm"><form onSubmit={submit} className="p-5 space-y-4"><p className="text-sm text-slate-600">{isDelivery ? 'Confirm delivery. The current server time will be recorded.' : next === 'loaded' ? 'Confirm that loading is complete.' : 'Confirm that this load has entered transit.'}</p><div className="flex flex-wrap justify-end gap-2"><SecondaryButton type="button" onClick={onClose} disabled={saving}>Cancel</SecondaryButton><PrimaryButton type="submit" disabled={saving}>{saving ? 'Saving…' : isDelivery ? 'Mark as Delivered' : 'Confirm'}</PrimaryButton></div></form></Modal>;
 }
 
 function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onShare, onRemarkAdded, toast, downloading }) {
@@ -118,6 +117,7 @@ function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onSh
       const actor = item.displayName || item.createdBy || item.user || actorType || 'Team member';
       return <li key={item.activityId} className="min-w-0 rounded-md border border-slate-100 bg-white p-3 text-sm">
         {item.kind === 'remark' ? <><p className="font-semibold text-slate-800">Remark Added</p><p className="mt-1 whitespace-pre-wrap break-words text-slate-700">{item.text}</p><p className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-xs text-slate-500"><span className="break-words font-medium text-slate-700">Added by: {actor}</span>{actorType && <span>({actorType})</span>}{item.occurredAt && <span>{indiaDateTime(item.occurredAt)}</span>}</p></> : <p className="break-words text-xs text-slate-600">{String(item.event || 'Activity').replaceAll('_', ' ')} by {actor}{item.occurredAt && <> · {indiaDateTime(item.occurredAt)}</>}</p>}
+        {item.previousValue !== undefined && <p className="mt-1 text-xs text-slate-600">{item.previousValue ? indiaDate(item.previousValue) : 'Not set'} → {item.newValue ? indiaDate(item.newValue) : 'Cleared'}</p>}
       </li>;
     })}</ol> : <p className="text-xs text-slate-500 mt-2">No activity history available.</p>}</section>
     <section aria-labelledby="load-remarks-heading" className="min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 p-4">

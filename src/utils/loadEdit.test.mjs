@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildLoadEditPayload, loadToForm, validateLoadEdit } from './loadEdit.mjs';
+import { buildLoadEditPayload, correctedIndiaTimestamp, loadToForm, validateLoadEdit } from './loadEdit.mjs';
 
 const record = {
   _id: 'load-id', status: 'completed', from: 'Bhiwandi', to: 'Lucknow', lrNumber: 'LR-42', memoNumber: 'VHE/26-27/145',
@@ -50,12 +50,24 @@ test('dangling Party and Broker references retain their Load snapshot labels in 
   assert.equal(payload.broker, historical.broker);
 });
 
-test('historical operational timestamps are not mapped into the general edit form', () => {
-  const form = loadToForm(record);
-  for (const field of ['loadDate', 'loadTime', 'unloadDate', 'unloadTime']) assert.equal(field in form, false);
+test('historical records without operational timestamps map blank and omit them from the update payload', () => {
+  const legacy = { ...record };
+  delete legacy.loadedAt;
+  delete legacy.unloadedAt;
+  const form = loadToForm(legacy);
+  assert.equal(form.loadedAt, '');
+  assert.equal(form.unloadedAt, '');
+  assert.equal('loadedAt' in buildLoadEditPayload(form), false);
+  assert.equal('unloadedAt' in buildLoadEditPayload(form), false);
 });
 
-test('builds an explicit update payload without protected fields or status', () => {
+test('current operational timestamps map into the Admin correction form', () => {
+  const form = loadToForm(record);
+  assert.equal(form.loadedAt, '2026-12-01');
+  assert.equal(form.unloadedAt, '2026-12-01');
+});
+
+test('unrelated edits omit unchanged operational dates and preserve their exact timestamps', () => {
   const form = loadToForm(record);
   const payload = buildLoadEditPayload(form);
   assert.deepEqual(Object.keys(payload).sort(), ['broker', 'consignee', 'consignor', 'driverMobile', 'ewayBillExpiresAt', 'ewayBillNumber', 'from', 'loadingPoint', 'lrNumber', 'memoNumber', 'packageQuantity', 'to', 'unloadingPoint', 'vehicleNumber', 'weight', 'weightUnit'].sort());
@@ -97,9 +109,25 @@ test('editing keeps Broker optional and permits snapshot-only local details', ()
   assert.deepEqual(buildLoadEditPayload(customForm).lrBroker, { name: 'Custom Transport', contactNumber: '' });
 });
 
-test('general edit leaves historical load and delivery timestamps unchanged', () => {
-  const payload = buildLoadEditPayload(loadToForm(record));
+test('date correction preserves India clock time and treats an unchanged calendar day as unchanged', () => {
+  const automatic = '2026-12-19T12:05:00.000Z'; // 5:35 PM IST
+  assert.equal(correctedIndiaTimestamp('2026-12-19', automatic, 'loadedAt').toISOString(), automatic);
+  assert.equal(correctedIndiaTimestamp('2026-12-18', automatic, 'loadedAt').toISOString(), '2026-12-18T12:05:00.000Z');
+  assert.equal(correctedIndiaTimestamp('2026-12-18', '2026-12-19T12:05:00.000Z', 'unloadedAt').toISOString(), '2026-12-18T12:05:00.000Z');
+});
+
+test('correction timestamps without prior values use start-of-day for loading and end-of-day for delivery', () => {
+  assert.equal(correctedIndiaTimestamp('2026-12-18', null, 'loadedAt').toISOString(), '2026-12-17T18:30:00.000Z');
+  assert.equal(correctedIndiaTimestamp('2026-12-18', null, 'unloadedAt').toISOString(), '2026-12-18T18:29:59.999Z');
+});
+
+test('unrelated Edit Load save does not create false correction entries or fail same-day ordering', () => {
+  const sameDay = { ...record, loadedAt: '2026-12-01T12:00:00.000Z', unloadedAt: '2026-12-01T15:00:00.000Z' };
+  const form = loadToForm(sameDay);
+  assert.deepEqual(validateLoadEdit(form, 'completed'), {});
+  const payload = buildLoadEditPayload(form);
   assert.equal('loadedAt' in payload, false);
   assert.equal('unloadedAt' in payload, false);
-  assert.deepEqual(validateLoadEdit(loadToForm(record), 'completed'), {});
+  form.loadedAt = '2026-12-02';
+  assert.equal(validateLoadEdit(form, 'completed').unloadedAt, 'Delivery date must be on or after Loading Date');
 });

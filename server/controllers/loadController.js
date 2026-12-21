@@ -18,6 +18,27 @@ function parseDate(value, field, errors) {
   return date;
 }
 
+function parseCorrectionDate(value, field, errors) {
+  if (value === null || value === '') return null;
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const date = parseIndiaDate(value);
+    if (!date) errors[field] = 'Must be a valid date';
+    return date;
+  }
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/.test(value)) {
+    errors[field] = 'Must be a valid date and time';
+    return null;
+  }
+  const date = new Date(value);
+  const calendar = value.slice(0, 19);
+  const [datePart, timePart] = calendar.split('T');
+  const [year, month, day] = datePart.split('-').map(Number);
+  const [hour, minute, second = 0] = timePart.split(':').map(Number);
+  const check = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  if (Number.isNaN(date.getTime()) || check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day || hour > 23 || minute > 59 || second > 59) errors[field] = 'Must be a valid date and time';
+  return date;
+}
+
 function parseIndiaDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const [year, month, day] = value.split('-').map(Number);
@@ -25,6 +46,31 @@ function parseIndiaDate(value) {
   const calendar = new Date(utc);
   if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) return null;
   return new Date(utc - (5 * 60 + 30) * 60 * 1000);
+}
+
+function indiaCalendarDate(value) {
+  if (!value) return '';
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(value));
+  const values = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function resolveCorrectionTimestamp(value, currentValue, field) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return parseCorrectionDate(value, field, {});
+  const midnight = parseIndiaDate(value);
+  if (!midnight) return null;
+  if (currentValue) {
+    const current = new Date(currentValue);
+    if (indiaCalendarDate(current) === value) return current;
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit',
+      fractionalSecondDigits: 3, hourCycle: 'h23',
+    }).formatToParts(current);
+    const values = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
+    const millisAfterMidnight = (((Number(values.hour) * 60 + Number(values.minute)) * 60 + Number(values.second)) * 1000) + Number(values.fractionalSecond || 0);
+    return new Date(midnight.getTime() + millisAfterMidnight);
+  }
+  return field === 'unloadedAt' ? new Date(midnight.getTime() + 24 * 60 * 60 * 1000 - 1) : midnight;
 }
 
 function parseDeliveryDate(body = {}, now = new Date()) {
@@ -80,6 +126,7 @@ function validateBody(body = {}, partial = false) {
   const unloadedAt = parseDate(body.unloadedAt, 'unloadedAt', {});
   if (loadedAt && unloadedAt && unloadedAt < loadedAt) errors.unloadedAt = 'Unload time cannot be earlier than load time';
   if (body.status === 'completed' && !unloadedAt) errors.unloadedAt = 'Completed loads require an unload time';
+  for (const field of ['loadedAt', 'unloadedAt']) if (body[field] !== undefined) parseCorrectionDate(body[field], field, errors);
   for (const field of ['consignor', 'consignee']) if (body[field] !== undefined && (typeof body[field] !== 'object' || body[field] === null)) errors[field] = `${field} must be an object`;
   for (const role of ['consignor', 'consignee']) {
     const value = body[role];
@@ -207,13 +254,14 @@ async function resolveBroker(value, currentLoad) {
 
 function buildUpdate(body, resolved, actor) {
   const update = {};
-  for (const field of ['lrNumber', 'memoNumber', 'from', 'to', 'packageQuantity', 'weight', 'weightUnit', 'loadingPoint', 'unloadingPoint', 'ewayBillNumber', 'ewayBillExpiresAt', 'status']) if (body[field] !== undefined) update[field] = typeof body[field] === 'string' ? body[field].trim() : body[field];
+  for (const field of ['lrNumber', 'memoNumber', 'from', 'to', 'packageQuantity', 'weight', 'weightUnit', 'loadingPoint', 'unloadingPoint', 'ewayBillNumber', 'ewayBillExpiresAt']) if (body[field] !== undefined) update[field] = typeof body[field] === 'string' ? body[field].trim() : body[field];
   if (body.vehicleNumber !== undefined) update.vehicleNumber = normalizeVehicle(body.vehicleNumber);
   if (body.driverMobile !== undefined) update.driverMobile = String(body.driverMobile || '').trim();
   if (resolved.consignor !== undefined) update.consignor = resolved.consignor;
   if (resolved.consignee !== undefined) update.consignee = resolved.consignee;
   if (resolved.brokerSnapshot !== undefined) update.brokerSnapshot = resolved.brokerSnapshot;
   if (resolved.brokerSnapshot !== undefined) update.broker = resolved.brokerSnapshot.broker || null;
+  for (const field of ['loadedAt', 'unloadedAt']) if (body[field] !== undefined) update[field] = body[field] === null || body[field] === '' ? null : parseCorrectionDate(body[field], field, {});
   update.updatedBy = actor.id; update.updatedByAccountType = actor.accountType;
   return update;
 }
@@ -250,16 +298,14 @@ async function prepare(req, partial = false, currentLoad = null) {
 async function createLoad(req, res, next) {
   let createdLoadId = null; let createdLRParties = []; let createdLRBrokers = [];
   try {
+    if (['loadDate', 'loadedAt', 'unloadedAt', 'status'].some((field) => req.body?.[field] !== undefined)) return error(res, 400, 'New Loads start as Pending Loading. Use the status workflow to record operational dates.');
     const prepared = await prepare(req);
     if (Object.keys(prepared.errors).length) return error(res, 400, 'Validation failed', prepared.errors);
     const lrNumber = req.body.lrNumber.trim();
     if (await Load.exists({ lrNumber })) return error(res, 409, 'A load with this LR number already exists');
     const actor = identity(req);
     const data = buildUpdate(req.body, prepared.resolved, actor);
-    if (req.body.loadDate) data.loadedAt = parseIndiaDate(req.body.loadDate);
-    else if (req.body.loadedAt !== undefined) data.loadedAt = parseDate(req.body.loadedAt, 'loadedAt', {});
-    if (req.body.unloadedAt !== undefined) data.unloadedAt = parseDate(req.body.unloadedAt, 'unloadedAt', {});
-    if (req.body.status === undefined) data.status = data.unloadedAt ? 'completed' : data.loadedAt ? 'loaded' : 'pending_loading';
+    data.status = 'pending_loading'; data.loadedAt = null; data.unloadedAt = null;
     data.createdBy = actor.id; data.createdByAccountType = actor.accountType;
     data.history = [{ event: 'created', newStatus: data.status, user: actor.id, accountType: actor.accountType, displayName: actor.displayName }];
     const load = await Load.create(data);
@@ -357,6 +403,7 @@ async function addLoadRemark(req, res, next) {
 async function updateLoad(req, res, next) {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) return error(res, 400, 'Invalid load ID format');
+    if (req.body?.status !== undefined) return error(res, 400, 'Use the Load status workflow to change status');
     const current = await Load.findById(req.params.id);
     if (!current) return error(res, 404, 'Load not found');
     const prepared = await prepare(req, true, current);
@@ -364,7 +411,23 @@ async function updateLoad(req, res, next) {
     if (req.body.lrNumber && await Load.exists({ lrNumber: req.body.lrNumber.trim(), _id: { $ne: req.params.id } })) return error(res, 409, 'A load with this LR number already exists');
     const actor = identity(req);
     const changes = buildUpdate(req.body, prepared.resolved, actor);
-    changes.history = [...(current.history || []), { event: 'edited', previousStatus: current.status, newStatus: changes.status || current.status, user: actor.id, accountType: actor.accountType, displayName: actor.displayName }];
+    for (const field of ['loadedAt', 'unloadedAt']) if (req.body[field] !== undefined) changes[field] = req.body[field] === null || req.body[field] === '' ? null : resolveCorrectionTimestamp(req.body[field], current[field], field);
+    const nextLoadedAt = changes.loadedAt === undefined ? current.loadedAt : changes.loadedAt;
+    const nextUnloadedAt = changes.unloadedAt === undefined ? current.unloadedAt : changes.unloadedAt;
+    const nextStatus = changes.status || current.status;
+    if (nextLoadedAt && nextUnloadedAt && new Date(nextLoadedAt) > new Date(nextUnloadedAt)) return error(res, 400, 'Loading Date cannot be later than Delivery Date');
+    if (changes.loadedAt === null && (nextUnloadedAt || ['loaded', 'in_transit', 'completed'].includes(nextStatus))) return error(res, 400, 'Loading Date is required for this Load');
+    if (changes.unloadedAt === null && nextStatus === 'completed') return error(res, 400, 'Completed loads require an unload time');
+    const history = [...(current.history || [])];
+    const dateCorrections = [];
+    for (const [field, event] of [['loadedAt', 'Loading Date Updated'], ['unloadedAt', 'Delivery Date Updated']]) {
+      if (changes[field] !== undefined && (current[field] ? new Date(current[field]).getTime() : null) !== (changes[field] ? new Date(changes[field]).getTime() : null)) {
+        dateCorrections.push({ event, previousValue: current[field] || null, newValue: changes[field], at: new Date(), user: actor.id, accountType: actor.accountType, displayName: actor.displayName });
+      }
+    }
+    if (dateCorrections.length) history.push(...dateCorrections);
+    if (!dateCorrections.length || Object.keys(changes).some((field) => !['loadedAt', 'unloadedAt', 'updatedBy', 'updatedByAccountType'].includes(field))) history.push({ event: 'edited', previousStatus: current.status, newStatus: nextStatus, user: actor.id, accountType: actor.accountType, displayName: actor.displayName });
+    changes.history = history;
     const load = await Load.findByIdAndUpdate(req.params.id, changes, { returnDocument: 'after', runValidators: true });
     return res.json({ success: true, message: 'Load updated successfully', data: load });
   } catch (err) { return next(err); }
@@ -378,7 +441,7 @@ async function transitionStatus(req, res, next, requestedStatus) {
     if (allowed[current.status] !== requestedStatus) return error(res, 409, `Cannot change status from ${current.status} to ${requestedStatus}`);
 
     const loadedAt = requestedStatus === 'loaded' ? new Date() : current.loadedAt;
-    const unloadedAt = requestedStatus === 'completed' ? parseDeliveryDate(req.body) : current.unloadedAt;
+    const unloadedAt = requestedStatus === 'completed' ? new Date() : current.unloadedAt;
     if (requestedStatus === 'loaded' && (!loadedAt || Number.isNaN(new Date(loadedAt).getTime()))) return error(res, 400, 'Unable to record the Load date');
     if (requestedStatus === 'completed' && (!current.loadedAt || Number.isNaN(new Date(current.loadedAt).getTime()) || !unloadedAt)) return error(res, 400, 'A valid Delivery Date is required');
     if (requestedStatus === 'completed' && unloadedAt < new Date(current.loadedAt)) return error(res, 400, 'Delivery Date cannot be earlier than Load Date');

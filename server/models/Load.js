@@ -21,6 +21,8 @@ const LoadHistorySchema = new mongoose.Schema({
   user: { type: mongoose.Schema.Types.ObjectId, required: true },
   accountType: { type: String, enum: ['admin', 'employee'], required: true },
   displayName: { type: String, trim: true, default: '' },
+  previousValue: { type: Date, default: undefined },
+  newValue: { type: Date, default: undefined },
 }, { _id: true });
 
 const LoadRemarkSchema = new mongoose.Schema({

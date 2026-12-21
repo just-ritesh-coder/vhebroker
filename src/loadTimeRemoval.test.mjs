@@ -12,20 +12,20 @@ const share = read('./utils/loadWhatsApp.mjs');
 const schema = read('../server/models/Load.js');
 const controller = read('../server/controllers/loadController.js');
 
-test('New Load keeps its date and regular fields but removes Load and Unload time inputs and payload timestamps', () => {
-  assert.match(form, /id="load-entry-date" label="Load Date" type="date"/);
-  assert.doesNotMatch(form, /load-entry-time|load-entry-unload-date|load-entry-unload-time|type="time"/);
-  assert.doesNotMatch(form, /loadedAt:|unloadedAt:|loadTime|unloadTime/);
+test('New Load has no manual operational date and correction dates are edit-only', () => {
+  assert.doesNotMatch(form, /id="load-entry-date"|loadDate: form\.loadDate/);
+  assert.match(form, /\{editing && <FormInput id="load-entry-loaded-at"/);
+  assert.match(form, /\{editing && <FormInput id="load-entry-unloaded-at"/);
   for (const value of ['load-entry-memo', 'load-entry-loading', 'load-entry-unloading', 'load-entry-eway', 'load-entry-vehicle']) assert.ok(form.includes(value));
   assert.match(form, /<CityAutocomplete id="load-entry-from"/);
   assert.match(form, /<CityAutocomplete id="load-entry-to"/);
-  assert.match(form, /loadDate: form\.loadDate/);
 });
 
-test('general Load Edit hides and omits operational timestamps while historical records still map safely', () => {
-  assert.match(form, /!editing && <FormInput id="load-entry-date"/);
-  assert.doesNotMatch(form, /load-entry-time|load-entry-unload-date|load-entry-unload-time|type="time"/);
-  assert.doesNotMatch(edit, /loadedAt|unloadedAt|loadTime|unloadTime/);
+test('Admin Load Edit exposes operational timestamps while historical records still map safely', () => {
+  assert.doesNotMatch(form, /id="load-entry-date"/);
+  assert.match(form, /id="load-entry-loaded-at" label="Loading Date" type="date"/);
+  assert.match(form, /id="load-entry-unloaded-at" label="Delivery Date" type="date"/);
+  assert.match(edit, /loadedAt|unloadedAt/);
   assert.match(form, /loadService\.update\(load\._id \|\| load\.id, buildLoadEditPayload\(form\)\)/);
 });
 
@@ -36,7 +36,8 @@ test('Load Details and registers show dates only and keep the existing status wo
   assert.match(workflow, /'Load Date', 'Delivery Date', 'Action'/);
   assert.match(workflow, /const next = load\.status === 'pending_loading' \? 'loaded' : load\.status === 'loaded' \? 'in_transit' : 'completed'/);
   assert.match(workflow, /loadService\.setStatus\(load\._id \|\| load\.id, next\)/);
-  assert.match(workflow, /label="Delivery Date" type="date"/);
+  assert.doesNotMatch(workflow, /transition-delivery-date|indiaDateDefault/);
+  assert.match(workflow, /current server time will be recorded/);
   assert.doesNotMatch(workflow, /type="time"|Actual Load Time|Delivery Time/);
 });
 
@@ -51,17 +52,20 @@ test('PDF and WhatsApp retain date-only delivery data and omit operational time 
   assert.match(pdf, /\['Generated', formatIndiaDate\(now, \{ dateStyle: 'medium', timeStyle: 'short' \}\)\]/);
 });
 
-test('timestamps remain in schema and transition history, while general updates do not whitelist them', () => {
+test('timestamps remain authoritative in schema and transitions, and admin updates whitelist validated corrections', () => {
   assert.match(schema, /loadedAt: \{ type: Date, default: null \}/);
   assert.match(schema, /unloadedAt: \{ type: Date, default: null \}/);
   assert.match(controller, /const loadedAt = requestedStatus === 'loaded' \? new Date\(\) : current\.loadedAt/);
-  assert.match(controller, /const unloadedAt = requestedStatus === 'completed' \? parseDeliveryDate\(req\.body\)/);
+  assert.match(controller, /const unloadedAt = requestedStatus === 'completed' \? new Date\(\)/);
   assert.match(controller, /historyEvent\.at = unloadedAt/);
   const generalUpdateBuilder = controller.slice(controller.indexOf('function buildUpdate'), controller.indexOf('async function prepare'));
-  assert.doesNotMatch(generalUpdateBuilder, /loadedAt|unloadedAt/);
+  assert.match(generalUpdateBuilder, /loadedAt|unloadedAt/);
+  assert.match(controller, /Loading Date Updated/);
+  assert.match(controller, /Delivery Date Updated/);
+  assert.match(controller, /Loading Date cannot be later than Delivery Date/);
   assert.match(controller, /history: \[\.\.\.\(current\.history \|\| \[\]\), historyEvent\]/);
   assert.match(schema, /timestamps: true/);
-  assert.match(service, /async markDelivered\(id, deliveryDate\)/);
+  assert.match(service, /async markDelivered\(id\)/);
 });
 
 test('Load history and manual remark timestamps remain user-visible activity dates', () => {

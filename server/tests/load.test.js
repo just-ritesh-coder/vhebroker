@@ -73,17 +73,15 @@ test('Load create trims and persists custom memoNumber, and accepts a missing me
   assert.equal('memoNumber' in persisted, false);
 });
 
-test('date-only Load input is stored internally without a client-supplied time', async (t) => {
-  let persisted;
-  t.mock.method(Load, 'exists', async () => false);
-  t.mock.method(Load, 'create', async (data) => { persisted = data; return data; });
-  const req = { body: { ...valid, loadDate: '2026-12-14' }, identity: { id: loadId, accountType: 'admin' } };
-  const res = response();
-  await createLoad(req, res, (error) => { throw error; });
-  assert.equal(res.result().status, 201);
-  assert.equal(persisted.status, 'loaded');
-  assert.equal(persisted.loadedAt.toISOString(), '2026-12-13T18:30:00.000Z');
-  assert.equal('loadDate' in persisted, false);
+test('New Load creation rejects manual operational dates or statuses', async (t) => {
+  let writes = 0;
+  t.mock.method(Load, 'create', async () => { writes += 1; return {}; });
+  for (const fields of [{ loadDate: '2026-12-14' }, { loadedAt: '2026-12-14T11:00:00Z' }, { unloadedAt: '2026-12-14T11:00:00Z' }, { status: 'loaded' }]) {
+    const res = response();
+    await createLoad({ body: { ...valid, ...fields }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+    assert.equal(res.result().status, 400);
+  }
+  assert.equal(writes, 0);
 });
 
 test('Load Date input validates the calendar and is stored at the India date boundary', () => {
@@ -104,6 +102,9 @@ test('Load creation stores local party name/contact snapshots and syncs only LRP
   await createLoad(req, res, (error) => { throw error; });
   assert.equal(res.result().status, 201);
   assert.deepEqual(loadInput.consignor, { party: null, name: 'New Sender', contactNumber: '9876543210' });
+  assert.equal(loadInput.status, 'pending_loading');
+  assert.equal(loadInput.loadedAt, null);
+  assert.equal(loadInput.unloadedAt, null);
   assert.deepEqual(loadInput.consignee, { party: null, name: 'Receiver', contactNumber: '' });
   assert.equal(synced.length, 2);
   assert.equal(synced[0].filter.normalizedName, 'new sender');
@@ -454,7 +455,24 @@ test('existing Admin Load update flow accepts and trims memoNumber', async (t) =
   assert.equal(changes.memoNumber, 'BWD-CHN-22');
 });
 
-test('general Admin Load edit cannot overwrite system-managed operational timestamps', async (t) => {
+test('unrelated Admin edit leaves loading and delivery timestamps exact and creates no date correction Activity', async (t) => {
+  const loaded = new Date('2026-12-18T12:05:00.000Z');
+  const delivered = new Date('2026-12-18T15:20:00.000Z');
+  const current = { _id: loadId, status: 'completed', loadedAt: loaded, unloadedAt: delivered, history: [] };
+  t.mock.method(Load, 'findById', async () => current);
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  const res = response();
+  await updateLoad({ params: { id: loadId }, body: { vehicleNumber: 'MH-01-AA-1234' }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal('loadedAt' in changes, false);
+  assert.equal('unloadedAt' in changes, false);
+  assert.deepEqual(changes.history.map(({ event }) => event), ['edited']);
+  assert.equal(current.loadedAt.toISOString(), '2026-12-18T12:05:00.000Z');
+  assert.equal(current.unloadedAt.toISOString(), '2026-12-18T15:20:00.000Z');
+});
+
+test('Admin can correct both operational timestamps without changing status and records field-specific history', async (t) => {
   const originalLoadedAt = new Date('2026-12-01T04:30:00.000Z');
   const originalUnloadedAt = new Date('2026-12-02T04:30:00.000Z');
   const current = { _id: loadId, status: 'completed', loadedAt: originalLoadedAt, unloadedAt: originalUnloadedAt, history: [] };
@@ -463,13 +481,117 @@ test('general Admin Load edit cannot overwrite system-managed operational timest
   let changes;
   t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
   const res = response();
-  const req = { params: { id: loadId }, body: { ...valid, loadedAt: '2000-01-01T00:00:00Z', unloadedAt: '2000-01-02T00:00:00Z' }, identity: { id: loadId, accountType: 'admin' } };
+  const req = { params: { id: loadId }, body: { loadedAt: '2000-01-01', unloadedAt: '2000-01-02' }, identity: { id: loadId, accountType: 'admin', name: 'Admin User' } };
   await updateLoad(req, res, (error) => { throw error; });
   assert.equal(res.result().status, 200);
-  assert.equal('loadedAt' in changes, false);
-  assert.equal('unloadedAt' in changes, false);
-  assert.equal(res.result().body.data.loadedAt, originalLoadedAt);
-  assert.equal(res.result().body.data.unloadedAt, originalUnloadedAt);
+  assert.equal(changes.loadedAt.toISOString(), '2000-01-01T04:30:00.000Z');
+  assert.equal(changes.unloadedAt.toISOString(), '2000-01-02T04:30:00.000Z');
+  assert.equal(changes.status, undefined);
+  assert.equal(current.status, 'completed');
+  assert.deepEqual(changes.history.map(({ event }) => event), ['Loading Date Updated', 'Delivery Date Updated']);
+  assert.equal(changes.history[0].previousValue.toISOString(), originalLoadedAt.toISOString());
+  assert.equal(changes.history[0].newValue.toISOString(), '2000-01-01T04:30:00.000Z');
+  assert.equal(changes.history[0].accountType, 'admin');
+});
+
+test('general Admin edit rejects status changes and leaves workflow state untouched', async (t) => {
+  const current = { _id: loadId, status: 'pending_loading', history: [] };
+  t.mock.method(Load, 'findById', async () => current);
+  let writes = 0;
+  t.mock.method(Load, 'findByIdAndUpdate', async () => { writes += 1; return current; });
+  const res = response();
+  await updateLoad({ params: { id: loadId }, body: { status: 'loaded' }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 400);
+  assert.equal(writes, 0);
+  assert.equal(current.status, 'pending_loading');
+});
+
+test('Admin accepts historical Loading Date corrections and unchanged values create no date correction event', async (t) => {
+  const historical = new Date('2000-01-01T00:00:00.000Z');
+  const current = { _id: loadId, status: 'loaded', loadedAt: historical, history: [] };
+  t.mock.method(Load, 'findById', async () => current);
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  const res = response();
+  await updateLoad({ params: { id: loadId }, body: { loadedAt: historical.toISOString() }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.deepEqual(changes.history.map(({ event }) => event), ['edited']);
+});
+
+test('Admin can correct either timestamp independently', async (t) => {
+  for (const [field, value, event] of [
+    ['loadedAt', '2026-01-01T00:00:00Z', 'Loading Date Updated'],
+    ['unloadedAt', '2026-01-03T00:00:00Z', 'Delivery Date Updated'],
+  ]) {
+    const current = { _id: loadId, status: 'in_transit', loadedAt: new Date('2026-01-02T00:00:00Z'), unloadedAt: null, history: [] };
+    t.mock.method(Load, 'findById', async () => current);
+    let changes;
+    t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+    const res = response();
+    await updateLoad({ params: { id: loadId }, body: { [field]: value }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+    assert.equal(res.result().status, 200);
+    assert.ok(changes.history.some((entry) => entry.event === event));
+    t.mock.reset();
+  }
+});
+
+test('same-calendar-day delivery correction preserves existing time and passes timestamp ordering', async (t) => {
+  const loadedAt = new Date('2026-12-18T11:30:00.000Z'); // 5:00 PM IST
+  const unloadedAt = new Date('2026-12-18T15:30:00.000Z'); // 9:00 PM IST
+  const current = { _id: loadId, status: 'completed', loadedAt, unloadedAt, history: [] };
+  t.mock.method(Load, 'findById', async () => current);
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  const res = response();
+  await updateLoad({ params: { id: loadId }, body: { unloadedAt: '2026-12-18' }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(changes.unloadedAt.toISOString(), unloadedAt.toISOString());
+  assert.equal(changes.history.some(({ event }) => event === 'Delivery Date Updated'), false);
+});
+
+test('new loading and delivery dates on the same day use defaults that preserve ordering', async (t) => {
+  const current = { _id: loadId, status: 'in_transit', loadedAt: null, unloadedAt: null, history: [] };
+  t.mock.method(Load, 'findById', async () => current);
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  const res = response();
+  await updateLoad({ params: { id: loadId }, body: { loadedAt: '2026-12-18', unloadedAt: '2026-12-18' }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.ok(changes.loadedAt < changes.unloadedAt);
+  assert.equal(changes.loadedAt.toISOString(), '2026-12-17T18:30:00.000Z');
+  assert.equal(changes.unloadedAt.toISOString(), '2026-12-18T18:29:59.999Z');
+});
+
+test('delivery correction appends an audit event without rewriting completion history', async (t) => {
+  const completionAt = new Date('2026-12-21T12:05:00.000Z');
+  const current = { _id: loadId, status: 'completed', loadedAt: new Date('2026-12-18T12:05:00.000Z'), unloadedAt: completionAt, history: [{ event: 'completed', at: completionAt, newStatus: 'completed', user: loadId, accountType: 'employee' }] };
+  t.mock.method(Load, 'findById', async () => current);
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  const res = response();
+  const before = Date.now();
+  await updateLoad({ params: { id: loadId }, body: { unloadedAt: '2026-12-20' }, identity: { id: loadId, accountType: 'admin', name: 'Admin User' } }, res, (error) => { throw error; });
+  const after = Date.now();
+  assert.equal(res.result().status, 200);
+  assert.equal(changes.history[0].event, 'completed');
+  assert.equal(changes.history[0].at, completionAt);
+  assert.equal(changes.unloadedAt.toISOString(), '2026-12-20T12:05:00.000Z');
+  assert.equal(changes.history.at(-1).event, 'Delivery Date Updated');
+  assert.ok(changes.history.at(-1).at.getTime() >= before && changes.history.at(-1).at.getTime() <= after);
+  assert.equal(changes.history.at(-1).accountType, 'admin');
+});
+
+test('date correction rejects malformed dates and loading later than delivery without writing', async (t) => {
+  const current = { _id: loadId, status: 'completed', loadedAt: new Date('2026-01-01T00:00:00Z'), unloadedAt: new Date('2026-01-02T00:00:00Z'), history: [] };
+  t.mock.method(Load, 'findById', async () => current);
+  let writes = 0;
+  t.mock.method(Load, 'findByIdAndUpdate', async () => { writes += 1; return current; });
+  for (const body of [{ loadedAt: '2026-02-30T10:00:00Z' }, { loadedAt: '2026-01-03T00:00:00Z' }]) {
+    const res = response();
+    await updateLoad({ params: { id: loadId }, body, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+    assert.equal(res.result().status, 400);
+  }
+  assert.equal(writes, 0);
 });
 
 test('E-Way expiry list filter combines with normal Load search filters', () => {
@@ -495,8 +617,8 @@ function response() {
   let statusCode = 200; let body;
   return { status(code) { statusCode = code; return this; }, json(value) { body = value; return this; }, result() { return { status: statusCode, body }; } };
 }
-function mockTransition(t, { status = 'in_transit', accountType = 'admin', updateResult = 'updated' } = {}) {
-  const current = { _id: loadId, status, loadedAt, history: [], ...snapshots };
+function mockTransition(t, { status = 'in_transit', accountType = 'admin', updateResult = 'updated', currentLoadedAt = loadedAt, currentUnloadedAt = null } = {}) {
+  const current = { _id: loadId, status, loadedAt: currentLoadedAt, unloadedAt: currentUnloadedAt, history: [], ...snapshots };
   let persisted;
   t.mock.method(Load, 'findById', async () => current);
   t.mock.method(Load, 'findOneAndUpdate', async (filter, update) => {
@@ -511,14 +633,15 @@ function mockTransition(t, { status = 'in_transit', accountType = 'admin', updat
 
 for (const accountType of ['admin', 'employee']) test(`${accountType} can mark an in-transit Load delivered`, async (t) => {
   const setup = mockTransition(t, { accountType });
-  setup.req.body = { deliveryDate: '2026-12-20', deliveryTime: '00:01', unloadedAt: '2000-01-01T00:00:00Z' };
+  setup.req.body = { deliveryDate: '2000-01-01', deliveryTime: '00:01', unloadedAt: '2000-01-01T00:00:00Z' };
+  const before = Date.now();
   const res = response();
   await markDelivered(setup.req, res, (error) => { throw error; });
+  const after = Date.now();
   const result = res.result();
   assert.equal(result.status, 200);
   assert.equal(result.body.data.status, 'completed');
-  const recordedDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(result.body.data.unloadedAt);
-  assert.equal(recordedDate, '2026-12-20');
+  assert.ok(result.body.data.unloadedAt.getTime() >= before && result.body.data.unloadedAt.getTime() <= after);
   const event = result.body.data.history.at(-1);
   assert.equal(event.event, 'completed');
   assert.equal(event.newStatus, 'completed');
@@ -528,6 +651,32 @@ for (const accountType of ['admin', 'employee']) test(`${accountType} can mark a
   assert.deepEqual(result.body.data.consignor, snapshots.consignor);
   assert.deepEqual(result.body.data.consignee, snapshots.consignee);
   assert.deepEqual(result.body.data.brokerSnapshot, snapshots.brokerSnapshot);
+});
+
+test('Mark Loaded records server action time and ignores createdAt or client timestamps', async (t) => {
+  const setup = mockTransition(t, { status: 'pending_loading', currentLoadedAt: null });
+  setup.current.createdAt = new Date('2000-01-01T00:00:00.000Z');
+  setup.req.body = { status: 'loaded', loadedAt: '2000-01-01T00:00:00Z' };
+  const before = Date.now();
+  const res = response();
+  await updateStatus(setup.req, res, (error) => { throw error; });
+  const after = Date.now();
+  assert.equal(res.result().status, 200);
+  assert.equal(res.result().body.data.status, 'loaded');
+  assert.ok(setup.persisted().loadedAt.getTime() >= before && setup.persisted().loadedAt.getTime() <= after);
+  assert.notEqual(setup.persisted().loadedAt.toISOString(), setup.current.createdAt.toISOString());
+});
+
+test('Mark In Transit preserves an Admin-corrected Loading Date', async (t) => {
+  const corrected = new Date('2026-12-18T12:05:00.000Z');
+  const setup = mockTransition(t, { status: 'loaded', currentLoadedAt: corrected });
+  setup.req.body = { status: 'in_transit', loadedAt: '2000-01-01T00:00:00Z' };
+  const res = response();
+  await updateStatus(setup.req, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(setup.persisted().status, 'in_transit');
+  assert.equal('loadedAt' in setup.persisted(), false);
+  assert.equal(res.result().body.data.loadedAt.toISOString(), corrected.toISOString());
 });
 
 test('delivery accepts normalized India-offset timestamps and rejects timezone-ambiguous values', () => {
@@ -546,20 +695,16 @@ test('Delivery Date uses server time and ignores client-supplied operational tim
   assert.equal(parseDeliveryDate({ deliveryDate: '2026-02-30' }, now), null);
 });
 
-test('delivery rejects malformed dates and dates earlier than loadedAt', async (t) => {
-  const invalid = mockTransition(t);
-  invalid.req.body = { deliveryDate: '2026-02-30' };
-  const invalidRes = response();
-  await markDelivered(invalid.req, invalidRes, (error) => { throw error; });
-  assert.equal(invalidRes.result().status, 400);
-  assert.equal(invalid.persisted(), undefined);
-
-  const early = mockTransition(t);
-  early.req.body = { deliveryDate: '2026-12-13' };
-  const earlyRes = response();
-  await markDelivered(early.req, earlyRes, (error) => { throw error; });
-  assert.equal(earlyRes.result().status, 400);
-  assert.equal(early.persisted(), undefined);
+test('normal delivery ignores client-supplied dates and records current server time', async (t) => {
+  const setup = mockTransition(t, { accountType: 'employee' });
+  setup.req.body = { deliveryDate: '2000-01-01', unloadedAt: '2000-01-01T00:00:00Z' };
+  const before = Date.now();
+  const res = response();
+  await markDelivered(setup.req, res, (error) => { throw error; });
+  const after = Date.now();
+  assert.equal(res.result().status, 200);
+  assert.ok(setup.persisted().unloadedAt.getTime() >= before && setup.persisted().unloadedAt.getTime() <= after);
+  assert.equal(setup.persisted().history.at(-1).at, setup.persisted().unloadedAt);
 });
 
 test('completed Loads cannot be delivered twice and original delivery time is not overwritten', async (t) => {

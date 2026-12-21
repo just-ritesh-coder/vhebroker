@@ -12,6 +12,33 @@ function referenceId(value) {
   return String(typeof value === 'object' ? value._id || value.id || '' : value);
 }
 
+function parseIndiaCalendarDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null;
+  const [year, month, day] = value.split('-').map(Number);
+  const utcDate = new Date(Date.UTC(year, month - 1, day));
+  if (utcDate.getUTCFullYear() !== year || utcDate.getUTCMonth() !== month - 1 || utcDate.getUTCDate() !== day) return null;
+  return new Date(Date.UTC(year, month - 1, day) - (5 * 60 + 30) * 60 * 1000);
+}
+
+export function correctedIndiaTimestamp(dateValue, originalValue, field) {
+  if (!dateValue) return null;
+  const indiaMidnight = parseIndiaCalendarDate(dateValue);
+  if (!indiaMidnight) return null;
+  if (originalValue && inputDate(originalValue) === dateValue) return new Date(originalValue);
+
+  let millisAfterMidnight = field === 'unloadedAt' ? 24 * 60 * 60 * 1000 - 1 : 0;
+  if (originalValue) {
+    const original = new Date(originalValue);
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: INDIA_TIME_ZONE, hour: '2-digit', minute: '2-digit', second: '2-digit',
+      fractionalSecondDigits: 3, hourCycle: 'h23',
+    }).formatToParts(original);
+    const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+    millisAfterMidnight = (((Number(values.hour) * 60 + Number(values.minute)) * 60 + Number(values.second)) * 1000) + Number(values.fractionalSecond || 0);
+  }
+  return new Date(indiaMidnight.getTime() + millisAfterMidnight);
+}
+
 export function loadToForm(load) {
   const brokerSnapshot = load.brokerSnapshot || {};
   const brokerId = referenceId(load.broker || brokerSnapshot.broker);
@@ -27,6 +54,7 @@ export function loadToForm(load) {
     brokerSnapshotOriginal: { name: brokerSnapshot.name || '', companyName: brokerSnapshot.companyName || '', mobile: brokerSnapshot.mobile || '' },
     brokerSnapshotChanged: false,
     ewayBillNumber: load.ewayBillNumber || '', ewayBillExpiresAt: inputDate(load.ewayBillExpiresAt),
+    loadedAt: inputDate(load.loadedAt), unloadedAt: inputDate(load.unloadedAt), loadedAtOriginal: load.loadedAt || null, unloadedAtOriginal: load.unloadedAt || null,
   };
 }
 
@@ -41,6 +69,13 @@ export function validateLoadEdit(form, status) {
   if (form.packageQuantity !== '' && (Number.isNaN(Number(form.packageQuantity)) || Number(form.packageQuantity) < 0)) errors.packageQuantity = 'Must be non-negative';
   if (form.weight !== '' && (Number.isNaN(Number(form.weight)) || Number(form.weight) < 0)) errors.weight = 'Must be non-negative';
   if (form.driverMobile && !/^[6-9]\d{9}$/.test(form.driverMobile.replace(/\D/g, ''))) errors.driverMobile = 'Enter a valid 10-digit mobile';
+  const loadedDate = form.loadedAt ? correctedIndiaTimestamp(form.loadedAt, form.loadedAtOriginal, 'loadedAt') : null;
+  const unloadedDate = form.unloadedAt ? correctedIndiaTimestamp(form.unloadedAt, form.unloadedAtOriginal, 'unloadedAt') : null;
+  if (form.loadedAt && !loadedDate) errors.loadedAt = 'Enter a valid date';
+  if (form.unloadedAt && !unloadedDate) errors.unloadedAt = 'Enter a valid date';
+  if (loadedDate && unloadedDate && loadedDate > unloadedDate) errors.unloadedAt = 'Delivery date must be on or after Loading Date';
+  if (!form.loadedAt && form.loadedAtOriginal && (form.unloadedAt || ['loaded', 'in_transit', 'completed'].includes(status))) errors.loadedAt = 'Loading Date is required for this Load';
+  if (!form.unloadedAt && form.unloadedAtOriginal && status === 'completed') errors.unloadedAt = 'Completed loads require a delivery date';
   return errors;
 }
 
@@ -63,5 +98,9 @@ export function buildLoadEditPayload(form) {
           : { broker: null }),
     ewayBillNumber: form.ewayBillNumber.trim(),
     ewayBillExpiresAt: form.ewayBillExpiresAt ? localTimestamp(form.ewayBillExpiresAt, '23:59', true) : null,
+    ...(form.loadedAt !== inputDate(form.loadedAtOriginal) && (form.loadedAt || form.loadedAtOriginal)
+      ? { loadedAt: form.loadedAt ? correctedIndiaTimestamp(form.loadedAt, form.loadedAtOriginal, 'loadedAt').toISOString() : null } : {}),
+    ...(form.unloadedAt !== inputDate(form.unloadedAtOriginal) && (form.unloadedAt || form.unloadedAtOriginal)
+      ? { unloadedAt: form.unloadedAt ? correctedIndiaTimestamp(form.unloadedAt, form.unloadedAtOriginal, 'unloadedAt').toISOString() : null } : {}),
   };
 }
