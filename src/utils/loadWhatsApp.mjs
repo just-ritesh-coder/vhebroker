@@ -2,6 +2,7 @@ import { getWhatsAppEnquiryUrl } from './routeEnquiry.mjs';
 import { formatIndiaDate } from './ewayBill.mjs';
 import { displayLoadPoints } from './loadPoints.mjs';
 import { ewayBillsFromLoad } from './ewayBills.mjs';
+import { loadPartiesFromRecord } from './loadParties.mjs';
 
 const STATUS = { pending_loading: 'Pending Loading', loaded: 'Loaded', in_transit: 'In Transit', completed: 'Completed' };
 const present = (item) => item !== undefined && item !== null && String(item).trim() !== '';
@@ -11,10 +12,14 @@ export function buildLoadWhatsAppShare(load) {
   if (present(load.memoNumber)) lines.splice(1, 0, `Memo No.: ${String(load.memoNumber).trim()}`);
   if (present(load.packageQuantity)) lines.push(`Packages: ${load.packageQuantity}`);
   if (present(load.weight)) lines.push(`Weight: ${load.weight} ${present(load.weightUnit) ? load.weightUnit : ''}`.trim());
-  if (present(load.consignor?.name)) lines.push(`Consignor: ${String(load.consignor.name).trim()}`);
-  if (present(load.consignor?.contactNumber)) lines.push(`Consignor Contact: ${String(load.consignor.contactNumber).trim()}`);
-  if (present(load.consignee?.name)) lines.push(`Consignee: ${String(load.consignee.name).trim()}`);
-  if (present(load.consignee?.contactNumber)) lines.push(`Consignee Contact: ${String(load.consignee.contactNumber).trim()}`);
+  for (const [role, parties] of [['Consignor', loadPartiesFromRecord(load, 'consignor')], ['Consignee', loadPartiesFromRecord(load, 'consignee')]]) {
+    if (parties.length > 1) lines.push(`${role}s:`);
+    parties.forEach((party, index) => {
+      const label = parties.length > 1 ? `${index + 1}. ` : `${role}: `;
+      if (present(party.name)) lines.push(`${label}${String(party.name).trim()}`);
+      if (present(party.contactNumber)) lines.push(`${parties.length > 1 ? '   Contact' : `${role} Contact`}: ${String(party.contactNumber).trim()}`);
+    });
+  }
   const loading = displayLoadPoints(load, 'loadingPoints', 'loadingPoint');
   const unloading = displayLoadPoints(load, 'unloadingPoints', 'unloadingPoint');
   if (loading) lines.push(`Loading: ${loading}`);

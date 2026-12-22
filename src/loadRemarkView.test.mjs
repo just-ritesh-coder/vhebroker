@@ -24,6 +24,9 @@ test('remark history remains combined with system activity and retains actor and
   const entries = loadActivityEntries([{ event: 'status_changed', createdAt: '2026-12-21T02:00:00Z' }], remarks);
   assert.deepEqual(entries.map((entry) => entry.kind), ['remark', 'system']);
   assert.equal(entries[0].text, remarks[0].text);
-  assert.match(source, /Added by: \{actor\}/);
-  assert.match(source, /indiaDateTime\(item\.occurredAt\)/);
+  assert.match(source, /loadActivityPresentation\(item\)/);
+  assert.match(source, /metadata\.join\(' · '\)/);
+  assert.match(source, /indiaDateTime\(presentation\.occurredAt\)/);
+  assert.match(source, /latestLoadRemark\(load\.remarks\)/);
+  assert.doesNotMatch(source, /latestLoadRemark\(load\.history/);
 });

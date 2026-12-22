@@ -1,6 +1,7 @@
 const INDIA_TIME_ZONE = 'Asia/Kolkata';
 import { cleanLoadPoints, loadPointsFromRecord } from './loadPoints.mjs';
 import { cleanEwayBills, ewayBillsFromLoad, validateEwayBills } from './ewayBills.mjs';
+import { cleanLoadParties, duplicateLoadPartyIndexes, loadPartiesFromRecord } from './loadParties.mjs';
 
 function inputDate(value) {
   if (!value) return '';
@@ -49,9 +50,9 @@ export function loadToForm(load) {
   return {
     from: load.from || '', to: load.to || '', lrNumber: load.lrNumber || '', memoNumber: load.memoNumber || '',
     packageQuantity: load.packageQuantity ?? '', weight: load.weight ?? '', weightUnit: load.weightUnit || 'KG',
-    consignor: { party: referenceId(load.consignor?.party), name: load.consignor?.name || '', contactNumber: load.consignor?.contactNumber || '' },
+    consignors: loadPartiesFromRecord(load, 'consignor', { keepEmpty: true }),
     loadingPoints: loadPointsFromRecord(load, 'loadingPoints', 'loadingPoint'),
-    consignee: { party: referenceId(load.consignee?.party), name: load.consignee?.name || '', contactNumber: load.consignee?.contactNumber || '' },
+    consignees: loadPartiesFromRecord(load, 'consignee', { keepEmpty: true }),
     unloadingPoints: loadPointsFromRecord(load, 'unloadingPoints', 'unloadingPoint'), vehicleNumber: load.vehicleNumber || '',
     driverMobile: load.driverMobile || '', broker: brokerId,
     lrBroker: { name: brokerSnapshot.name || brokerSnapshot.companyName || '', contactNumber: brokerSnapshot.mobile || '' },
@@ -74,6 +75,7 @@ export function validateLoadEdit(form, status) {
   if (form.packageQuantity !== '' && (Number.isNaN(Number(form.packageQuantity)) || Number(form.packageQuantity) < 0)) errors.packageQuantity = 'Must be non-negative';
   if (form.weight !== '' && (Number.isNaN(Number(form.weight)) || Number(form.weight) < 0)) errors.weight = 'Must be non-negative';
   if (form.driverMobile && !/^[6-9]\d{9}$/.test(form.driverMobile.replace(/\D/g, ''))) errors.driverMobile = 'Enter a valid 10-digit mobile';
+  for (const field of ['consignors', 'consignees']) if (duplicateLoadPartyIndexes(form[field]).length) errors[field] = 'Select each saved Party only once';
   const ewayBills = cleanEwayBills(form.ewayBills);
   const originalEwayBills = cleanEwayBills(form.ewayBillsOriginal);
   if (JSON.stringify(ewayBills) !== JSON.stringify(originalEwayBills)) {
@@ -93,13 +95,19 @@ export function validateLoadEdit(form, status) {
 export function buildLoadEditPayload(form) {
   const ewayBills = cleanEwayBills(form.ewayBills);
   const originalEwayBills = cleanEwayBills(form.ewayBillsOriginal);
+  const consignors = cleanLoadParties(form.consignors);
+  const consignees = cleanLoadParties(form.consignees);
+  const firstConsignor = consignors[0] || { party: null, name: '', contactNumber: '' };
+  const firstConsignee = consignees[0] || { party: null, name: '', contactNumber: '' };
   return {
     from: form.from.trim(), to: form.to.trim(), lrNumber: form.lrNumber.trim(), memoNumber: (form.memoNumber || '').trim(),
     packageQuantity: form.packageQuantity === '' ? null : Number(form.packageQuantity),
     weight: form.weight === '' ? null : Number(form.weight), weightUnit: form.weightUnit,
-    consignor: { party: form.consignor.party || null, name: form.consignor.name.trim(), contactNumber: (form.consignor.contactNumber || '').trim() },
+    consignors,
+    consignor: firstConsignor,
     loadingPoints: cleanLoadPoints(form.loadingPoints),
-    consignee: { party: form.consignee.party || null, name: form.consignee.name.trim(), contactNumber: (form.consignee.contactNumber || '').trim() },
+    consignees,
+    consignee: firstConsignee,
     unloadingPoints: cleanLoadPoints(form.unloadingPoints), vehicleNumber: form.vehicleNumber.trim(),
     driverMobile: form.driverMobile.replace(/\D/g, ''),
     ...(form.brokerSnapshotChanged

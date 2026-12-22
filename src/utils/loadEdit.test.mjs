@@ -21,12 +21,34 @@ test('maps existing Load and linked/manual references into edit form', () => {
   assert.equal(form.packageQuantity, 10);
   assert.equal(form.weight, 2.5);
   assert.equal(form.weightUnit, 'MT');
-  assert.deepEqual(form.consignor, { party: 'party-a', name: 'Party A', contactNumber: '9876543210' });
-  assert.deepEqual(form.consignee, { party: '', name: 'Manual Receiver', contactNumber: '9123456789' });
+  assert.deepEqual(form.consignors, [{ party: 'party-a', name: 'Party A', contactNumber: '9876543210' }]);
+  assert.deepEqual(form.consignees, [{ party: '', name: 'Manual Receiver', contactNumber: '9123456789' }]);
   assert.equal(form.broker, 'broker-a');
   assert.deepEqual(form.loadingPoints, ['Old Loading']);
   assert.deepEqual(form.unloadingPoints, ['Old Unloading']);
   assert.deepEqual(form.ewayBills, [{ number: '000123456789', expiryDate: '2026-12-24' }]);
+});
+
+test('plural Load parties hydrate in order and edit mirrors the first to legacy fields', () => {
+  const plural = { ...record, consignors: [{ party: 'sender-a', name: 'Sender A', contactNumber: '111' }, { party: null, name: 'Manual Sender B', contactNumber: '' }], consignees: [{ party: 'receiver-a', name: 'Receiver A', contactNumber: '' }, { party: 'receiver-b', name: 'Receiver B', contactNumber: '222' }] };
+  const form = loadToForm(plural);
+  assert.equal(form.consignors.length, 2);
+  assert.equal(form.consignees.length, 2);
+  const payload = buildLoadEditPayload(form);
+  assert.equal(payload.consignors[1].name, 'Manual Sender B');
+  assert.equal(payload.consignees[1].party, 'receiver-b');
+  assert.deepEqual(payload.consignor, payload.consignors[0]);
+  assert.deepEqual(payload.consignee, payload.consignees[0]);
+});
+
+test('blank extra parties are omitted and duplicate saved identities are rejected', () => {
+  const form = loadToForm(record);
+  form.consignors.push({ party: '', name: '   ', contactNumber: '' });
+  const payload = buildLoadEditPayload(form);
+  assert.equal(payload.consignors.length, 1);
+  form.consignors.push({ party: 'party-a', name: 'Another label', contactNumber: '' });
+  assert.match(validateLoadEdit(form, 'loaded').consignors, /only once/);
+  assert.equal(validateLoadEdit({ ...form, consignors: [{ party: null, name: '', contactNumber: '' }, { party: null, name: '', contactNumber: '' }] }, 'loaded').consignors, undefined);
 });
 
 test('dangling Party and Broker references retain their Load snapshot labels in edit form', () => {
@@ -38,20 +60,20 @@ test('dangling Party and Broker references retain their Load snapshot labels in 
     consignee: { party: '507f1f77bcf86cd799439097', name: 'Old Receiver', contactNumber: '222' },
   };
   const form = loadToForm(historical);
-  assert.equal(form.consignor.party, historical.consignor.party);
-  assert.equal(form.consignor.name, 'Old Sender');
-  assert.equal(form.consignee.party, historical.consignee.party);
-  assert.equal(form.consignee.name, 'Old Receiver');
-  assert.equal(form.consignor.contactNumber, '111');
-  assert.equal(form.consignee.contactNumber, '222');
+  assert.equal(form.consignors[0].party, historical.consignor.party);
+  assert.equal(form.consignors[0].name, 'Old Sender');
+  assert.equal(form.consignees[0].party, historical.consignee.party);
+  assert.equal(form.consignees[0].name, 'Old Receiver');
+  assert.equal(form.consignors[0].contactNumber, '111');
+  assert.equal(form.consignees[0].contactNumber, '222');
   assert.equal(form.broker, historical.broker);
   assert.deepEqual(form.lrBroker, { name: 'Old Broker', contactNumber: '9876543210' });
   const payload = buildLoadEditPayload(form);
-  assert.equal(payload.consignor.party, historical.consignor.party);
+  assert.equal(payload.consignors[0].party, historical.consignor.party);
   assert.equal(payload.consignor.name, 'Old Sender');
-  assert.equal(payload.consignee.party, historical.consignee.party);
-  assert.equal(payload.consignor.contactNumber, '111');
-  assert.equal(payload.consignee.contactNumber, '222');
+  assert.equal(payload.consignees[0].party, historical.consignee.party);
+  assert.equal(payload.consignors[0].contactNumber, '111');
+  assert.equal(payload.consignees[0].contactNumber, '222');
   assert.equal(payload.broker, historical.broker);
 });
 
@@ -75,7 +97,7 @@ test('current operational timestamps map into the Admin correction form', () => 
 test('unrelated edits omit unchanged operational dates and preserve their exact timestamps', () => {
   const form = loadToForm(record);
   const payload = buildLoadEditPayload(form);
-  assert.deepEqual(Object.keys(payload).sort(), ['broker', 'consignee', 'consignor', 'driverMobile', 'from', 'loadingPoints', 'lrNumber', 'memoNumber', 'packageQuantity', 'to', 'unloadingPoints', 'vehicleNumber', 'weight', 'weightUnit'].sort());
+  assert.deepEqual(Object.keys(payload).sort(), ['broker', 'consignee', 'consignees', 'consignor', 'consignors', 'driverMobile', 'from', 'loadingPoints', 'lrNumber', 'memoNumber', 'packageQuantity', 'to', 'unloadingPoints', 'vehicleNumber', 'weight', 'weightUnit'].sort());
   assert.equal('ewayBills' in payload, false);
   assert.deepEqual(payload.loadingPoints, ['Old Loading']);
   assert.deepEqual(payload.unloadingPoints, ['Old Unloading']);
@@ -132,7 +154,7 @@ test('historical Loads without memoNumber map and edit as blank text', () => {
 });
 
 test('editing a Party or Broker snapshot drops only the explicitly replaced historical reference', () => {
-  const form = { ...loadToForm(record), consignor: { party: null, name: 'New Manual Sender', contactNumber: '' }, lrBroker: { name: 'New Manual Broker', contactNumber: '123' }, brokerSnapshotChanged: true };
+  const form = { ...loadToForm(record), consignors: [{ party: null, name: 'New Manual Sender', contactNumber: '' }], lrBroker: { name: 'New Manual Broker', contactNumber: '123' }, brokerSnapshotChanged: true };
   const payload = buildLoadEditPayload(form);
   assert.deepEqual(payload.consignor, { party: null, name: 'New Manual Sender', contactNumber: '' });
   assert.deepEqual(payload.lrBroker, { name: 'New Manual Broker', contactNumber: '123' });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { loadActivityEntries } from './loadActivity.mjs';
+import { loadActivityEntries, loadActivityPresentation } from './loadActivity.mjs';
 
 test('Activity combines system events and each saved remark exactly once, newest first', () => {
   const history = [
@@ -43,11 +43,31 @@ test('historical remarks without IDs or actor fields and Loads without Activity 
   assert.deepEqual(loadActivityEntries(undefined, undefined), []);
 });
 
+test('Activity presentation structures system actions and only shows available actor metadata', () => {
+  const system = loadActivityPresentation({ kind: 'system', event: 'marked_in_transit', displayName: 'Ritesh', accountType: 'employee', occurredAt: '2026-12-22T04:00:00Z' });
+  assert.equal(system.title, 'Marked In Transit');
+  assert.equal(system.actor, 'Ritesh');
+  assert.equal(system.role, 'Employee');
+  const oldText = loadActivityPresentation({ kind: 'system', event: `marked in transit by veer hanuman \u00c2· 19 Dec 2026, 7:10 pm` });
+  assert.equal(oldText.title, 'Marked In Transit');
+  assert.equal(oldText.actor, 'veer hanuman');
+  assert.equal(oldText.legacyTime, '19 Dec 2026, 7:10 pm');
+  const noActor = loadActivityPresentation({ kind: 'system', event: 'edited', occurredAt: '2026-12-22T04:00:00Z' });
+  assert.equal(noActor.actor, '');
+  assert.equal(noActor.role, '');
+});
+
+test('Activity ordering uses valid timestamps first and append order for legacy missing timestamps', () => {
+  const entries = loadActivityEntries([{ event: 'created' }, { event: 'edited' }], [{ text: 'Timed', createdAt: '2026-12-22T04:00:00Z' }]);
+  assert.deepEqual(entries.map((entry) => entry.kind), ['remark', 'system', 'system']);
+  assert.deepEqual(entries.slice(1).map((entry) => entry.event), ['edited', 'created']);
+});
+
 test('Load Details renders Activity from the single remark source with wrapping plain text', () => {
   const page = readFileSync(new URL('../pages/LoadManagementWorkflow.jsx', import.meta.url), 'utf8');
   assert.match(page, /loadActivityEntries\(load\.history, load\.remarks\)/);
-  assert.match(page, /<p className="font-semibold text-slate-800">Remark Added<\/p>/);
-  assert.match(page, /whitespace-pre-wrap break-words text-slate-700/);
-  assert.match(page, /Added by: \{actor\}/);
+  assert.match(page, /presentation\.title/);
+  assert.match(page, /presentation\.text/);
+  assert.match(page, /metadata\.join\(' · '\)/);
   assert.doesNotMatch(page, /history\.map\([\s\S]*?remarks\.map\(/);
 });

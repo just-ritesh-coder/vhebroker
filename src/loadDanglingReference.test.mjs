@@ -14,8 +14,8 @@ const proposalLogModel = read('../server/models/ProposalEmailLog.js');
 const quotationModel = read('../server/models/quoteModels.js');
 
 test('Load Details and both registers render snapshot identities without master lookups or links', () => {
-  assert.match(workflow, /load\.consignor\?\.name/);
-  assert.match(workflow, /load\.consignee\?\.name/);
+  assert.match(workflow, /loadPartiesFromRecord\(load, 'consignor'\)/);
+  assert.match(workflow, /loadPartiesFromRecord\(load, 'consignee'\)/);
   assert.match(workflow, /load\.brokerSnapshot\?\.companyName \|\| load\.brokerSnapshot\?\.name/);
   assert.doesNotMatch(workflow, /navigate\([^)]*(broker|party)|<Link[^>]*(broker|party)/i);
   assert.doesNotMatch(controller.slice(controller.indexOf('async function listLoads'), controller.indexOf('async function addLoadRemark')), /populate\(/);

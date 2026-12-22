@@ -19,9 +19,14 @@ export function createLoadRemarkRequest(loadId, text, requestId = createLoadRema
 }
 
 export function newestFirstRemarks(remarks) {
-  return Array.isArray(remarks)
-    ? [...remarks].sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt))
-    : [];
+  if (!Array.isArray(remarks)) return [];
+  return remarks.map((remark, index) => ({ remark, index, time: Date.parse(remark?.createdAt || '') }))
+    .sort((left, right) => {
+      const leftValid = Number.isFinite(left.time); const rightValid = Number.isFinite(right.time);
+      if (leftValid && rightValid) return right.time - left.time || right.index - left.index;
+      if (leftValid !== rightValid) return leftValid ? -1 : 1;
+      return right.index - left.index;
+    }).map(({ remark }) => remark);
 }
 
 export function latestLoadRemark(remarks) {

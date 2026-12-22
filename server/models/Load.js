@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const { MAX_LOAD_POINTS, MAX_LOAD_POINT_LENGTH } = require('../utils/loadPoints');
 const { MAX_EWAY_BILLS } = require('../utils/ewayBills');
+const { MAX_LOAD_PARTIES } = require('../utils/loadParties');
 
 const EwayBillSchema = new mongoose.Schema({
   number: { type: String, required: true, trim: true },
@@ -51,6 +52,8 @@ const LoadSchema = new mongoose.Schema({
   weightUnit: { type: String, enum: ['KG', 'MT'], default: 'KG' },
   consignor: { type: PartySnapshotSchema, default: () => ({}) },
   consignee: { type: PartySnapshotSchema, default: () => ({}) },
+  consignors: { type: [PartySnapshotSchema], default: [], validate: (parties) => parties.length <= MAX_LOAD_PARTIES },
+  consignees: { type: [PartySnapshotSchema], default: [], validate: (parties) => parties.length <= MAX_LOAD_PARTIES },
   loadingPoint: { type: String, trim: true, default: '' },
   unloadingPoint: { type: String, trim: true, default: '' },
   loadingPoints: { type: [{ type: String, trim: true, maxlength: MAX_LOAD_POINT_LENGTH }], default: [], validate: (points) => points.length <= MAX_LOAD_POINTS },

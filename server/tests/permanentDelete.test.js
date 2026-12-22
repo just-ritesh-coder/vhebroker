@@ -115,7 +115,7 @@ test('Admin permanently deletes a Party with no Load or proposal history', async
   const party = { _id: id };
   t.mock.method(Party, 'findById', async () => party);
   t.mock.method(Load, 'countDocuments', async (query) => {
-    assert.deepEqual(query.$or.map((entry) => Object.keys(entry)[0]), ['consignor.party', 'consignee.party']);
+    assert.deepEqual(query.$or.map((entry) => Object.keys(entry)[0]), ['consignor.party', 'consignee.party', 'consignors.party', 'consignees.party']);
     return 0;
   });
   t.mock.method(ProposalEmailLog, 'countDocuments', async (query) => { assert.equal(String(query.party), id); return 0; });

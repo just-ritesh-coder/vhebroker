@@ -10,11 +10,12 @@ import { loadService } from '../services/loadService';
 import { buildLoadEditPayload, loadToForm, validateLoadEdit } from '../utils/loadEdit.mjs';
 import { MAX_LOAD_POINTS, addLoadPoint, cleanLoadPoints, removeLoadPoint } from '../utils/loadPoints.mjs';
 import { MAX_EWAY_BILLS, addEwayBill, cleanEwayBills, removeEwayBill, validateEwayBills } from '../utils/ewayBills.mjs';
+import { MAX_LOAD_PARTIES, cleanLoadParties, duplicateLoadPartyIndexes, emptyLoadParty } from '../utils/loadParties.mjs';
 
-const EMPTY = { from: '', to: '', lrNumber: '', memoNumber: '', packageQuantity: '', weight: '', weightUnit: 'KG', consignor: { party: null, name: '', contactNumber: '' }, loadingPoints: [''], consignee: { party: null, name: '', contactNumber: '' }, unloadingPoints: [''], vehicleNumber: '', driverMobile: '', lrBroker: { name: '', contactNumber: '' }, broker: '', brokerSnapshotOriginal: { name: '', companyName: '', mobile: '' }, brokerSnapshotChanged: false, ewayBills: [{ number: '', expiryDate: '' }], loadedAt: '', unloadedAt: '' };
+const EMPTY = { from: '', to: '', lrNumber: '', memoNumber: '', packageQuantity: '', weight: '', weightUnit: 'KG', consignors: [emptyLoadParty()], loadingPoints: [''], consignees: [emptyLoadParty()], unloadingPoints: [''], vehicleNumber: '', driverMobile: '', lrBroker: { name: '', contactNumber: '' }, broker: '', brokerSnapshotOriginal: { name: '', companyName: '', mobile: '' }, brokerSnapshotChanged: false, ewayBills: [{ number: '', expiryDate: '' }], loadedAt: '', unloadedAt: '' };
 const localTimestamp = (date, time, endOfDay = false) => date ? `${date}T${time || (endOfDay ? '23:59' : '00:00')}:00+05:30` : null;
 
-function LRPartyAutocomplete({ label, value, onChange, error, id }) {
+function LRPartyAutocomplete({ label, value, onChange, error, id, excludedPartyIds = [] }) {
   const [query, setQuery] = useState(value.name || '');
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -26,20 +27,21 @@ function LRPartyAutocomplete({ label, value, onChange, error, id }) {
     const timer = setTimeout(() => {
       setLoading(true);
       lrPartyService.list({ q: term, limit: 8 })
-        .then((data) => { if (request === requestId.current) setItems(data.parties || []); })
+        .then((data) => { if (request === requestId.current) setItems((data.parties || []).filter((party) => !excludedPartyIds.includes(String(party._id || party.id || '')))); })
         .catch(() => { if (request === requestId.current) setItems([]); })
         .finally(() => { if (request === requestId.current) setLoading(false); });
     }, 160);
     return () => clearTimeout(timer);
   }, [query]);
-  function typeName(name) { onChange({ party: null, name, contactNumber: value.contactNumber }); setQuery(name); }
-  function select(item) { const name = item.name || ''; onChange({ party: null, name, contactNumber: item.contactNumber || '' }); setQuery(name); setItems([]); }
+  function typeName(name) { onChange({ ...value, party: null, name }); setQuery(name); }
+  function select(item) { const name = item.name || ''; onChange({ party: item._id || item.id || null, name, contactNumber: item.contactNumber || '' }); setQuery(name); setItems([]); }
+  const visibleItems = items.filter((item) => !excludedPartyIds.includes(String(item._id || item.id || '')));
   return <div className="min-w-0 space-y-2">
     <label htmlFor={id} className="form-label">{label}</label>
     <div className="relative">
-      <input id={id} autoComplete="off" className={`form-input w-full ${error ? 'border-red-400' : ''}`} value={query} onChange={(event) => typeName(event.target.value)} placeholder="Search saved Parties or type a new name" aria-autocomplete="list" aria-expanded={items.length > 0} />
+      <input id={id} autoComplete="off" className={`form-input w-full ${error ? 'border-red-400' : ''}`} value={query} onChange={(event) => typeName(event.target.value)} placeholder="Search saved Parties or type a new name" aria-autocomplete="list" aria-expanded={visibleItems.length > 0} />
       {loading && <span role="status" className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-500">Searching</span>}
-      {items.length > 0 && <div role="listbox" className="absolute inset-x-0 top-full z-30 mt-1 max-h-52 overflow-auto rounded-lg border border-slate-200 bg-white shadow-lg">{items.map((item) => <button type="button" role="option" aria-selected="false" key={item._id} className="block min-h-12 w-full px-3 py-2 text-left hover:bg-slate-50" onClick={() => select(item)}><span className="block break-words text-sm font-medium text-slate-800">{item.name}</span><span className="block text-xs text-slate-500">{item.contactNumber || 'No saved contact'}</span></button>)}</div>}
+      {visibleItems.length > 0 && <div role="listbox" className="absolute inset-x-0 top-full z-30 mt-1 max-h-52 overflow-auto rounded-lg border border-slate-200 bg-white shadow-lg">{visibleItems.map((item) => <button type="button" role="option" aria-selected="false" key={item._id || item.id} className="block min-h-12 w-full px-3 py-2 text-left hover:bg-slate-50" onClick={() => select(item)}><span className="block break-words text-sm font-medium text-slate-800">{item.name}</span><span className="block text-xs text-slate-500">{item.contactNumber || 'No saved contact'}</span></button>)}</div>}
     </div>
     <FormInput id={`${id}-contact`} label="Contact Number" type="tel" inputMode="tel" value={value.contactNumber || ''} onChange={(event) => onChange({ ...value, contactNumber: event.target.value })} />
     {error && <p role="alert" className="text-xs text-red-600">{error}</p>}
@@ -82,6 +84,9 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
   const [form, setForm] = useState(EMPTY); const [errors, setErrors] = useState({}); const [saving, setSaving] = useState(false); const savingRef = useRef(false);
   useEffect(() => { if (isOpen) { setForm(load ? loadToForm(load) : EMPTY); setErrors({}); } }, [isOpen, load]);
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
+  const setParty = (field, index, value) => setForm((current) => ({ ...current, [field]: current[field].map((party, row) => row === index ? value : party) }));
+  const addParty = (field) => setForm((current) => current[field].length >= MAX_LOAD_PARTIES ? current : ({ ...current, [field]: [...current[field], emptyLoadParty()] }));
+  const removeParty = (field, index) => setForm((current) => ({ ...current, [field]: current[field].filter((_, row) => row !== index) }));
   const setPoint = (field, index, value) => setForm((current) => ({ ...current, [field]: current[field].map((point, pointIndex) => pointIndex === index ? value : point) }));
   const addPoint = (field) => setForm((current) => ({ ...current, [field]: addLoadPoint(current[field]) }));
   const removePoint = (field, index) => setForm((current) => ({ ...current, [field]: removeLoadPoint(current[field], index) }));
@@ -95,7 +100,15 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
     </div>)}
     {form[field].length < MAX_LOAD_POINTS && <button type="button" className="min-h-11 rounded-lg px-2 text-sm font-semibold text-navy-700 hover:bg-slate-50" onClick={() => addPoint(field)}>+ Add Point</button>}
   </div>;
-  function validateCreate() { const next = {}; for (const field of ['from', 'to', 'lrNumber']) if (!form[field].trim()) next[field] = 'Required'; if (form.packageQuantity !== '' && Number(form.packageQuantity) < 0) next.packageQuantity = 'Must be non-negative'; if (form.weight !== '' && Number(form.weight) < 0) next.weight = 'Must be non-negative'; if (form.driverMobile && !/^[6-9]\d{9}$/.test(form.driverMobile.replace(/\D/g, ''))) next.driverMobile = 'Enter a valid 10-digit mobile'; const ewayError = validateEwayBills(form.ewayBills); if (ewayError) next.ewayBills = ewayError; setErrors(next); return Object.keys(next).length === 0; }
+  const partyList = (field, role) => {
+    const rows = form[field] || [emptyLoadParty()];
+    const duplicateRows = new Set(duplicateLoadPartyIndexes(rows));
+    return <div className="min-w-0 space-y-3">{rows.map((party, index) => <div key={`${role}-${index}`} className="min-w-0 rounded-lg border border-slate-100 p-3 sm:border-0 sm:p-0">
+      {rows.length > 1 && <div className="mb-2 flex items-center justify-between"><span className="text-xs font-semibold text-slate-600">{role} {index + 1}</span>{index > 0 && <button type="button" aria-label={`Remove ${role} ${index + 1}`} className="min-h-9 rounded px-2 text-xs font-medium text-slate-600 hover:bg-slate-100" onClick={() => removeParty(field, index)}>Remove</button>}</div>}
+      <LRPartyAutocomplete id={`load-entry-${role.toLowerCase()}-${index + 1}`} label={rows.length > 1 ? `${role} ${index + 1} Party Name` : `${role} Party Name`} value={party} onChange={(value) => setParty(field, index, value)} error={duplicateRows.has(index) ? 'Select each saved Party only once' : ''} excludedPartyIds={rows.filter((_, row) => row !== index).map((entry) => String(entry.party || '')).filter(Boolean)} />
+    </div>)}{rows.length < MAX_LOAD_PARTIES && <button type="button" className="min-h-11 rounded-lg px-2 text-sm font-semibold text-navy-700 hover:bg-slate-50" onClick={() => addParty(field)}>+ Add Party</button>}</div>;
+  };
+  function validateCreate() { const next = {}; for (const field of ['from', 'to', 'lrNumber']) if (!form[field].trim()) next[field] = 'Required'; if (form.packageQuantity !== '' && Number(form.packageQuantity) < 0) next.packageQuantity = 'Must be non-negative'; if (form.weight !== '' && Number(form.weight) < 0) next.weight = 'Must be non-negative'; if (form.driverMobile && !/^[6-9]\d{9}$/.test(form.driverMobile.replace(/\D/g, ''))) next.driverMobile = 'Enter a valid 10-digit mobile'; for (const field of ['consignors', 'consignees']) if (duplicateLoadPartyIndexes(form[field]).length) next[field] = 'Select each saved Party only once'; const ewayError = validateEwayBills(form.ewayBills); if (ewayError) next.ewayBills = ewayError; setErrors(next); return Object.keys(next).length === 0; }
   async function submit(event) {
     event.preventDefault();
     if (savingRef.current) return;
@@ -108,7 +121,8 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
         showToast('Load updated successfully.', 'success'); onClose(); onUpdated();
       } else {
         onCreateStarted?.();
-        const data = { from: form.from.trim(), to: form.to.trim(), lrNumber: form.lrNumber.trim(), memoNumber: form.memoNumber.trim(), packageQuantity: form.packageQuantity === '' ? undefined : Number(form.packageQuantity), weight: form.weight === '' ? undefined : Number(form.weight), weightUnit: form.weightUnit, consignor: { name: form.consignor.name.trim(), contactNumber: form.consignor.contactNumber.trim() }, loadingPoints: cleanLoadPoints(form.loadingPoints), consignee: { name: form.consignee.name.trim(), contactNumber: form.consignee.contactNumber.trim() }, unloadingPoints: cleanLoadPoints(form.unloadingPoints), vehicleNumber: form.vehicleNumber.trim(), driverMobile: form.driverMobile.replace(/\D/g, ''), lrBroker: { name: form.lrBroker.name.trim(), contactNumber: form.lrBroker.contactNumber.trim() }, ewayBills: cleanEwayBills(form.ewayBills).map((bill) => ({ number: bill.number, expiryDate: localTimestamp(bill.expiryDate, '23:59', true) })) };
+        const consignors = cleanLoadParties(form.consignors); const consignees = cleanLoadParties(form.consignees);
+        const data = { from: form.from.trim(), to: form.to.trim(), lrNumber: form.lrNumber.trim(), memoNumber: form.memoNumber.trim(), packageQuantity: form.packageQuantity === '' ? undefined : Number(form.packageQuantity), weight: form.weight === '' ? undefined : Number(form.weight), weightUnit: form.weightUnit, consignors, consignor: consignors[0] || emptyLoadParty(), loadingPoints: cleanLoadPoints(form.loadingPoints), consignees, consignee: consignees[0] || emptyLoadParty(), unloadingPoints: cleanLoadPoints(form.unloadingPoints), vehicleNumber: form.vehicleNumber.trim(), driverMobile: form.driverMobile.replace(/\D/g, ''), lrBroker: { name: form.lrBroker.name.trim(), contactNumber: form.lrBroker.contactNumber.trim() }, ewayBills: cleanEwayBills(form.ewayBills).map((bill) => ({ number: bill.number, expiryDate: localTimestamp(bill.expiryDate, '23:59', true) })) };
         const createdLoad = await loadService.create(data);
         showToast('Load entry created successfully.', 'success'); setForm(EMPTY); setErrors({}); onClose(); onCreated?.(createdLoad);
       }
@@ -136,11 +150,11 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
             </div>
           </section>
           <section className="space-y-3 border-t border-slate-100 pt-4"><h3 className="text-sm font-semibold text-slate-800">Consignor &amp; Loading</h3><div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <LRPartyAutocomplete id="load-entry-consignor" label="Consignor Party Name" value={form.consignor} onChange={(value) => set('consignor', value)} error={errors.consignor} />
+            {partyList('consignors', 'Consignor')}{errors.consignors && <p role="alert" className="text-xs text-red-600">{errors.consignors}</p>}
             {pointList('loadingPoints', 'Loading Point', 'e.g. Bhiwandi Godown')}
           </div></section>
           <section className="space-y-3 border-t border-slate-100 pt-4"><h3 className="text-sm font-semibold text-slate-800">Consignee &amp; Unloading</h3><div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <LRPartyAutocomplete id="load-entry-consignee" label="Consignee Party Name" value={form.consignee} onChange={(value) => set('consignee', value)} error={errors.consignee} />
+            {partyList('consignees', 'Consignee')}{errors.consignees && <p role="alert" className="text-xs text-red-600">{errors.consignees}</p>}
             {pointList('unloadingPoints', 'Unloading Point', 'e.g. Bangalore')}
           </div></section>
           <section className="space-y-3 border-t border-slate-100 pt-4"><h3 className="text-sm font-semibold text-slate-800">Vehicle Details</h3><div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

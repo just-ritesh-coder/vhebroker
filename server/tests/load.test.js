@@ -184,6 +184,35 @@ test('Load creation stores ordered plural points and mirrors the first value to 
   assert.equal(persisted.loadedAt, null);
 });
 
+test('Load create and Admin edit persist multiple parties and mirror the first legacy snapshot', async (t) => {
+  t.mock.method(Load, 'exists', async () => false);
+  let persisted;
+  t.mock.method(Load, 'create', async (input) => { persisted = input; return { ...input, _id: loadId }; });
+  t.mock.method(LRParty, 'updateOne', async () => ({ upsertedCount: 1 }));
+  const createResponse = response();
+  await createLoad({ body: { ...valid,
+    consignors: [{ name: 'Sender One', contactNumber: '111' }, {}, { name: 'Sender Two', contactNumber: '222' }],
+    consignees: [{ name: 'Receiver One' }, { name: 'Receiver Two' }],
+  }, identity: { id: loadId, accountType: 'employee' } }, createResponse, (error) => { throw error; });
+  assert.equal(createResponse.result().status, 201);
+  assert.deepEqual(persisted.consignors.map((party) => party.name), ['Sender One', 'Sender Two']);
+  assert.deepEqual(persisted.consignees.map((party) => party.name), ['Receiver One', 'Receiver Two']);
+  assert.deepEqual(persisted.consignor, persisted.consignors[0]);
+  assert.deepEqual(persisted.consignee, persisted.consignees[0]);
+
+  const current = { _id: loadId, status: 'pending_loading', history: [], consignor: {}, consignee: {}, consignors: [], consignees: [] };
+  t.mock.method(Load, 'findById', async () => current);
+  let changes;
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  const editResponse = response();
+  await updateLoad({ params: { id: loadId }, body: { consignors: [{ name: 'Edited A' }, { name: 'Edited B' }], consignees: [{ name: 'Edited C' }, { name: 'Edited D' }] }, identity: { id: loadId, accountType: 'admin' } }, editResponse, (error) => { throw error; });
+  assert.equal(editResponse.result().status, 200);
+  assert.deepEqual(changes.consignors.map((party) => party.name), ['Edited A', 'Edited B']);
+  assert.deepEqual(changes.consignees.map((party) => party.name), ['Edited C', 'Edited D']);
+  assert.deepEqual(changes.consignor, changes.consignors[0]);
+  assert.deepEqual(changes.consignee, changes.consignees[0]);
+});
+
 test('Load creation stores ordered E-Way Bill pairs and mirrors the first bill to legacy fields', async (t) => {
   t.mock.method(Load, 'exists', async () => false);
   let persisted;

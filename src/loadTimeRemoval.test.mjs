@@ -33,7 +33,7 @@ test('Load Details and registers show dates only and keep the existing status wo
   assert.match(workflow, /detail\('Load Date', indiaDate\(load\.loadedAt\)\)/);
   assert.match(workflow, /detail\('Delivery Date', indiaDate\(load\.unloadedAt\)\)/);
   assert.doesNotMatch(workflow, /detail\('Loaded At'|detail\('Delivered At'|detail\('Unloaded At'|Date \/ Time/);
-  assert.match(workflow, /'Load Date', 'Delivery Date', 'Action'/);
+  assert.match(workflow, /'Load Date', 'Latest Remark', 'Delivery Date', 'Action'/);
   assert.match(workflow, /const next = load\.status === 'pending_loading' \? 'loaded' : load\.status === 'loaded' \? 'in_transit' : 'completed'/);
   assert.match(workflow, /loadService\.setStatus\(load\._id \|\| load\.id, next\)/);
   assert.doesNotMatch(workflow, /transition-delivery-date|indiaDateDefault/);
@@ -69,8 +69,8 @@ test('timestamps remain authoritative in schema and transitions, and admin updat
 });
 
 test('Load history and manual remark timestamps remain user-visible activity dates', () => {
-  assert.match(workflow, /indiaDateTime\(item\.occurredAt\)/);
+  assert.match(workflow, /indiaDateTime\(presentation\.occurredAt\)/);
   assert.match(workflow, /const activityEntries = loadActivityEntries\(load\.history, load\.remarks\)/);
-  assert.match(workflow, /Added by: \{actor\}/);
+  assert.match(workflow, /metadata\.join\(' · '\)/);
   assert.doesNotMatch(workflow, /Load Updates \/ Remarks/);
 });

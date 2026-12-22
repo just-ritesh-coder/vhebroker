@@ -34,3 +34,9 @@ test('Latest Remark selects only the newest user remark and handles an empty rem
   assert.equal(latestLoadRemark([oldest]), oldest);
   assert.equal(latestLoadRemark([oldest, newest]), newest);
 });
+
+test('historical missing remark timestamps safely fall back to append order', () => {
+  const remarks = [{ text: 'Earlier' }, { text: 'Latest' }];
+  assert.equal(latestLoadRemark(remarks).text, 'Latest');
+  assert.equal(latestLoadRemark([{ text: 'Legacy' }, { text: 'Timed', createdAt: '2026-12-14T05:00:00Z' }]).text, 'Timed');
+});

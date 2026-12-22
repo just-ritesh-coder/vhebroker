@@ -3,6 +3,7 @@ const { Load, Broker, Party, LRParty, LRBroker } = require('../models');
 const { activeEwayFilter } = require('../utils/ewayBill');
 const { MAX_LOAD_POINT_LENGTH, normalizeLoadPoints } = require('../utils/loadPoints');
 const { normalizeEwayBills } = require('../utils/ewayBills');
+const { normalizePartySnapshots, loadPartySnapshots, mirrorPartySnapshots } = require('../utils/loadParties');
 
 const STATUSES = ['pending_loading', 'loaded', 'in_transit', 'completed'];
 const VEHICLE_RE = /^[A-Za-z0-9][A-Za-z0-9 .-]{1,19}$/;
@@ -147,12 +148,16 @@ function validateBody(body = {}, partial = false) {
   if (loadedAt && unloadedAt && unloadedAt < loadedAt) errors.unloadedAt = 'Unload time cannot be earlier than load time';
   if (body.status === 'completed' && !unloadedAt) errors.unloadedAt = 'Completed loads require an unload time';
   for (const field of ['loadedAt', 'unloadedAt']) if (body[field] !== undefined) parseCorrectionDate(body[field], field, errors);
-  for (const field of ['consignor', 'consignee']) if (body[field] !== undefined && (typeof body[field] !== 'object' || body[field] === null)) errors[field] = `${field} must be an object`;
   for (const role of ['consignor', 'consignee']) {
-    const value = body[role];
-    if (value && typeof value.name === 'string' && value.name.trim().length > 200) errors[role] = 'Party name must be 200 characters or fewer';
-    if (value && value.contactNumber !== undefined && typeof value.contactNumber !== 'string') errors[role] = 'Party contact must be text';
-    if (value && typeof value.contactNumber === 'string' && value.contactNumber.trim().length > 50) errors[role] = 'Party contact must be 50 characters or fewer';
+    const plural = `${role}s`;
+    if (body[plural] !== undefined) {
+      const normalized = normalizePartySnapshots(body[plural]);
+      if (normalized.error) errors[plural] = normalized.error;
+    }
+    if (body[role] !== undefined) {
+      const normalized = normalizePartySnapshots([body[role]]);
+      if (normalized.error) errors[role] = normalized.error;
+    }
   }
   if (body.lrBroker !== undefined) {
     if (!body.lrBroker || typeof body.lrBroker !== 'object' || Array.isArray(body.lrBroker)) errors.lrBroker = 'LR Broker details must be an object';
@@ -208,8 +213,7 @@ async function resolveParty(value, field, currentSnapshot) {
 
 async function saveLoadParties(load, created = []) {
   const seen = new Set();
-  for (const role of ['consignor', 'consignee']) {
-    const snapshot = load[role] || {};
+  for (const [plural, singular] of [['consignors', 'consignor'], ['consignees', 'consignee']]) for (const snapshot of loadPartySnapshots(load, plural, singular)) {
     const name = String(snapshot.name || '').normalize('NFKC').trim().replace(/\s+/g, ' ');
     const normalizedName = name.toLocaleLowerCase('en');
     if (!normalizedName || seen.has(normalizedName)) continue;
@@ -295,8 +299,10 @@ function buildUpdate(body, resolved, actor, currentLoad = null) {
   }
   if (body.vehicleNumber !== undefined) update.vehicleNumber = normalizeVehicle(body.vehicleNumber);
   if (body.driverMobile !== undefined) update.driverMobile = String(body.driverMobile || '').trim();
-  if (resolved.consignor !== undefined) update.consignor = resolved.consignor;
-  if (resolved.consignee !== undefined) update.consignee = resolved.consignee;
+  for (const [plural, singular] of [['consignors', 'consignor'], ['consignees', 'consignee']]) if (resolved[plural] !== undefined) {
+    update[plural] = resolved[plural];
+    update[singular] = mirrorPartySnapshots(resolved[plural]);
+  }
   if (resolved.brokerSnapshot !== undefined) update.brokerSnapshot = resolved.brokerSnapshot;
   if (resolved.brokerSnapshot !== undefined) update.broker = resolved.brokerSnapshot.broker || null;
   for (const field of ['loadedAt', 'unloadedAt']) if (body[field] !== undefined) update[field] = body[field] === null || body[field] === '' ? null : parseCorrectionDate(body[field], field, {});
@@ -321,8 +327,22 @@ async function prepare(req, partial = false, currentLoad = null) {
     if (value?.party || value?.name || !legacyDraft || typeof legacyDraft !== 'object' || Array.isArray(legacyDraft)) return value;
     return { ...value, name: legacyDraft.companyName, contactNumber: legacyDraft.mobile || value?.contactNumber || '' };
   };
-  const [consignor, consignee, brokerSnapshot] = await Promise.all([
-    resolveParty(partyValue('consignor'), 'consignor', currentLoad?.consignor), resolveParty(partyValue('consignee'), 'consignee', currentLoad?.consignee),
+  const resolveRole = async (role) => {
+    const plural = `${role}s`;
+    let values;
+    if (body[plural] !== undefined) values = normalizePartySnapshots(body[plural]).value || [];
+    else if (body[role] !== undefined) values = normalizePartySnapshots([partyValue(role)]).value || [];
+    else return { value: undefined };
+    const current = loadPartySnapshots(currentLoad, plural, role);
+    const resolved = await Promise.all(values.map((value, index) => {
+      const referenced = value.party && current.find((item) => String(item.party || '') === String(value.party));
+      return resolveParty(value, `${plural}.${index}`, referenced || current[index]);
+    }));
+    const failed = resolved.find((item) => item?.error);
+    return failed ? failed : { value: resolved.map((item) => item.value) };
+  };
+  const [consignors, consignees, brokerSnapshot] = await Promise.all([
+    resolveRole('consignor'), resolveRole('consignee'),
     body.lrBroker ? Promise.resolve({ value: {
       broker: null,
       name: typeof body.lrBroker.name === 'string' ? body.lrBroker.name.trim() : '',
@@ -335,8 +355,8 @@ async function prepare(req, partial = false, currentLoad = null) {
       mobile: typeof body.customBroker.mobile === 'string' ? body.customBroker.mobile.trim() : '',
     } }) : resolveBroker(body.broker, currentLoad),
   ]);
-  const resolved = { consignor: consignor?.value, consignee: consignee?.value, brokerSnapshot: brokerSnapshot?.value };
-  for (const item of [consignor, consignee, brokerSnapshot]) if (item?.error) errors.reference = item.error;
+  const resolved = { consignors: consignors?.value, consignees: consignees?.value, brokerSnapshot: brokerSnapshot?.value };
+  for (const item of [consignors, consignees, brokerSnapshot]) if (item?.error) errors.reference = item.error;
   return { errors, resolved };
 }
 
@@ -368,7 +388,7 @@ async function createLoad(req, res, next) {
     }
     for (const party of createdLRParties) {
       try {
-        const stillUsed = await Load.exists({ $or: [{ 'consignor.name': party.name }, { 'consignee.name': party.name }] });
+        const stillUsed = await Load.exists({ $or: [{ 'consignor.name': party.name }, { 'consignee.name': party.name }, { 'consignors.name': party.name }, { 'consignees.name': party.name }] });
         if (!stillUsed) await LRParty.deleteOne({ normalizedName: party.normalizedName });
       } catch (rollbackError) { console.error(`[Load Create] Could not roll back request-created LR Party ${party.normalizedName}:`, rollbackError.message); }
     }
@@ -385,7 +405,7 @@ async function createLoad(req, res, next) {
 function listQuery(req, now = new Date()) {
   const q = {};
   const text = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-  if (text) { const r = new RegExp(escapeRegex(text), 'i'); q.$or = [{ lrNumber: r }, { memoNumber: r }, { from: r }, { to: r }, { vehicleNumber: r }, { ewayBillNumber: r }, { 'ewayBills.number': r }, { loadingPoints: r }, { unloadingPoints: r }, { loadingPoint: r }, { unloadingPoint: r }, { 'consignor.name': r }, { 'consignee.name': r }, { 'brokerSnapshot.name': r }, { 'brokerSnapshot.companyName': r }]; }
+  if (text) { const r = new RegExp(escapeRegex(text), 'i'); q.$or = [{ lrNumber: r }, { memoNumber: r }, { from: r }, { to: r }, { vehicleNumber: r }, { ewayBillNumber: r }, { 'ewayBills.number': r }, { loadingPoints: r }, { unloadingPoints: r }, { loadingPoint: r }, { unloadingPoint: r }, { 'consignor.name': r }, { 'consignee.name': r }, { 'consignors.name': r }, { 'consignees.name': r }, { 'brokerSnapshot.name': r }, { 'brokerSnapshot.companyName': r }]; }
   for (const field of ['from', 'to', 'vehicleNumber', 'ewayBillNumber']) if (req.query[field]) q[field] = new RegExp(`^${escapeRegex(String(req.query[field]).trim())}$`, 'i');
   if (req.query.status === 'active') q.status = { $ne: 'completed' };
   else if (req.query.status) q.status = String(req.query.status);

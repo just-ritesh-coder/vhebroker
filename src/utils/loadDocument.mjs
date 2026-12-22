@@ -1,6 +1,7 @@
 import { formatIndiaDate } from './ewayBill.mjs';
 import { displayLoadPoints } from './loadPoints.mjs';
 import { ewayBillsFromLoad } from './ewayBills.mjs';
+import { loadPartiesFromRecord } from './loadParties.mjs';
 
 const STATUS_LABELS = {
   pending_loading: 'Pending Loading', loaded: 'Loaded', in_transit: 'In Transit', completed: 'Completed',
@@ -21,12 +22,17 @@ export function getLoadDocumentSections(load, now = new Date()) {
     ...(load.loadedAt ? [['Load Date', formatIndiaDate(load.loadedAt, { dateStyle: 'medium' })]] : []),
     ...(load.unloadedAt ? [['Delivery Date', formatIndiaDate(load.unloadedAt, { dateStyle: 'medium' })]] : []),
   ];
+  const consignors = loadPartiesFromRecord(load, 'consignor');
+  const consignees = loadPartiesFromRecord(load, 'consignee');
+  const partyRows = (parties, role) => parties.length <= 1
+    ? [['Name', value(parties[0]?.name)], ['Contact', value(parties[0]?.contactNumber)]]
+    : parties.flatMap((party, index) => [[`${role} ${index + 1}`, value(party.name)], ...(party.contactNumber ? [[`${role} ${index + 1} Contact`, value(party.contactNumber)]] : [])]);
   return [
     { title: 'Load Reference', rows: [['LR Number', value(load.lrNumber)], ['Memo Number', value(load.memoNumber)]] },
     { title: 'Route', rows: [['From', value(load.from)], ['To', value(load.to)]] },
     { title: 'Goods', rows: [['Package Quantity', load.packageQuantity == null ? '—' : `${load.packageQuantity} packages`], ['Weight', load.weight == null ? '—' : `${load.weight} ${value(load.weightUnit)}`]] },
-    { title: 'Consignor', rows: [['Name', value(load.consignor?.name)], ['Contact', value(load.consignor?.contactNumber)], ['Loading Points', value(displayLoadPoints(load, 'loadingPoints', 'loadingPoint'))]] },
-    { title: 'Consignee', rows: [['Name', value(load.consignee?.name)], ['Contact', value(load.consignee?.contactNumber)], ['Unloading Points', value(displayLoadPoints(load, 'unloadingPoints', 'unloadingPoint'))]] },
+    { title: 'Consignor', rows: [...partyRows(consignors, 'Consignor'), ['Loading Points', value(displayLoadPoints(load, 'loadingPoints', 'loadingPoint'))]] },
+    { title: 'Consignee', rows: [...partyRows(consignees, 'Consignee'), ['Unloading Points', value(displayLoadPoints(load, 'unloadingPoints', 'unloadingPoint'))]] },
     { title: 'Vehicle', rows: [['Vehicle Number', value(load.vehicleNumber)], ['Driver Mobile', value(load.driverMobile)]] },
     { title: 'Broker', rows: [['Broker Name', value(broker.name)], ['Company Name', value(broker.companyName)], ['Contact', value(broker.mobile)]] },
     { title: 'E-Way Bills', rows: ewayRows },

@@ -269,7 +269,7 @@ async function permanentlyDeleteParty(req, res, next) {
     const force = req.query?.force === 'true';
     if (!force) {
       const [loads, proposalEmailLogs] = await Promise.all([
-        Load.countDocuments({ $or: [{ 'consignor.party': party._id }, { 'consignee.party': party._id }] }),
+        Load.countDocuments({ $or: [{ 'consignor.party': party._id }, { 'consignee.party': party._id }, { 'consignors.party': party._id }, { 'consignees.party': party._id }] }),
         ProposalEmailLog.countDocuments({ party: party._id }),
       ]);
       const dependencies = [

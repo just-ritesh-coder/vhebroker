@@ -35,8 +35,8 @@ test('backend create response returns the saved Load with its real identifier an
   assert.match(createController, /res\.status\(201\)\.json\(\{ success: true, message: 'Load created successfully', data: load/);
   assert.match(form, /lrBroker: \{ name: form\.lrBroker\.name\.trim\(\), contactNumber: form\.lrBroker\.contactNumber\.trim\(\) \}/);
   assert.doesNotMatch(form.slice(form.indexOf('const data = {'), form.indexOf('await loadService.create(data)')), /customBroker|brokerMode|brokerService/);
-  assert.match(form, /consignor: \{ name: form\.consignor\.name\.trim\(\), contactNumber: form\.consignor\.contactNumber\.trim\(\) \}/);
-  assert.match(form, /consignee: \{ name: form\.consignee\.name\.trim\(\), contactNumber: form\.consignee\.contactNumber\.trim\(\) \}/);
+  assert.match(form, /consignors, consignor: consignors\[0\] \|\| emptyLoadParty\(\)/);
+  assert.match(form, /consignees, consignee: consignees\[0\] \|\| emptyLoadParty\(\)/);
   assert.match(createController, /await saveLoadParties\(load, createdLRParties\)/);
   assert.match(createController, /await saveLoadBroker\(load, createdLRBrokers\)/);
   assert.match(form, /memoNumber: form\.memoNumber\.trim\(\)/);

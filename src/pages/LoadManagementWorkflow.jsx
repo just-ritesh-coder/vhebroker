@@ -16,12 +16,13 @@ import { buildLoadWhatsAppShare } from '../utils/loadWhatsApp.mjs';
 import { driverTelUri } from '../utils/driverPhone.mjs';
 import { canMarkLoadDelivered, loadRegisterStatus, loadStatusPresentation } from '../utils/loadWorkflow.mjs';
 import { MAX_LOAD_REMARK_LENGTH, createLoadRemarkRequestId, latestLoadRemark, validateLoadRemark } from '../utils/loadRemarks.mjs';
-import { loadActivityEntries } from '../utils/loadActivity.mjs';
+import { loadActivityEntries, loadActivityPresentation } from '../utils/loadActivity.mjs';
 import { formatIndiaDate, getLoadEwayBillState } from '../utils/ewayBill.mjs';
 import { ewayBillsFromLoad } from '../utils/ewayBills.mjs';
 import LoadEntryForm from '../components/LoadEntryForm';
 import { loadCreatedTargetId } from '../utils/loadCreatedTarget.mjs';
 import { displayLoadPoints } from '../utils/loadPoints.mjs';
+import { loadPartiesFromRecord } from '../utils/loadParties.mjs';
 
 const indiaDateTime = (value) => formatIndiaDate(value, { dateStyle: 'medium', timeStyle: 'short' });
 const indiaDate = (value) => formatIndiaDate(value, { dateStyle: 'medium' });
@@ -71,6 +72,9 @@ function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onSh
   const remarkError = validateLoadRemark(remarkText);
   const latestRemark = latestLoadRemark(load.remarks);
   const activityEntries = loadActivityEntries(load.history, load.remarks);
+  const consignors = loadPartiesFromRecord(load, 'consignor');
+  const consignees = loadPartiesFromRecord(load, 'consignee');
+  const partyDetail = (label, parties) => <div className="min-w-0"><b className="text-slate-500">{parties.length > 1 ? `${label}s` : label}</b>{parties.length > 1 ? <ol className="mt-1 list-inside list-decimal space-y-1">{parties.map((party, index) => <li key={`${label}-${index}`} className="break-words">{party.name || '—'}{party.contactNumber && <span className="block pl-5 text-xs text-slate-500">Contact: {party.contactNumber}</span>}</li>)}</ol> : <><p className="mt-1 break-words">{parties[0]?.name || '—'}</p>{parties[0]?.contactNumber && <p className="mt-1 break-words text-xs text-slate-500">Contact: {parties[0].contactNumber}</p>}</>}</div>;
 
   function openRemarkDialog() {
     setRemarkText('');
@@ -116,22 +120,24 @@ function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onSh
     </div>
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3 text-sm">
       <div><b className="text-slate-500">Status</b><p className="mt-1"><LoadStatusBadge status={load.status} /></p></div>{detail('Packages', load.packageQuantity == null ? '—' : `${load.packageQuantity} packages`)}
-      {detail('Weight', load.weight == null ? '—' : `${load.weight} ${load.weightUnit || ''}`)}{detail('Consignor', load.consignor?.name)}
-      {detail('Consignor Contact', load.consignor?.contactNumber)}{detail('Loading Points', displayLoadPoints(load, 'loadingPoints', 'loadingPoint'))}{detail('Consignee', load.consignee?.name)}
-      {detail('Consignee Contact', load.consignee?.contactNumber)}{detail('Unloading Points', displayLoadPoints(load, 'unloadingPoints', 'unloadingPoint'))}
+      {detail('Weight', load.weight == null ? '—' : `${load.weight} ${load.weightUnit || ''}`)}{partyDetail('Consignor', consignors)}
+      {detail('Loading Points', displayLoadPoints(load, 'loadingPoints', 'loadingPoint'))}{partyDetail('Consignee', consignees)}
+      {detail('Unloading Points', displayLoadPoints(load, 'unloadingPoints', 'unloadingPoint'))}
       {detail('Vehicle Number', load.vehicleNumber)}{detail('Driver Mobile', load.driverMobile)}
       {detail('Broker Name', broker.name || broker.companyName || 'No Broker')}{detail('Broker Contact', broker.mobile)}
       <div className="min-w-0"><b className="text-slate-500">E-Way Bills</b>{ewayBills.length ? <ul className="mt-1 space-y-1">{ewayBills.map((bill, index) => <li key={`${bill.number}-${index}`} className="break-words">{bill.number} - Expires {bill.expiryDate ? formatIndiaDate(bill.expiryDate) : 'Not Set'}</li>)}</ul> : <p className="mt-1">Not Added</p>}<div className="mt-2"><EwayBadge load={load} /></div></div>
       {load.loadedAt && detail('Load Date', indiaDate(load.loadedAt))}{load.unloadedAt && detail('Delivery Date', indiaDate(load.unloadedAt))}
     </div>
-    <section aria-labelledby="load-activity-heading" className="min-w-0"><h3 id="load-activity-heading" className="font-semibold border-b pb-2">Activity / History</h3>{activityEntries.length ? <ol aria-live="polite" className="mt-2 space-y-2">{activityEntries.map((item) => {
-      const actorType = item.accountType === 'admin' ? 'Admin' : item.accountType === 'employee' ? 'Employee' : '';
-      const actor = item.displayName || item.createdBy || item.user || actorType || 'Team member';
-      return <li key={item.activityId} className="min-w-0 rounded-md border border-slate-100 bg-white p-3 text-sm">
-        {item.kind === 'remark' ? <><p className="font-semibold text-slate-800">Remark Added</p><p className="mt-1 whitespace-pre-wrap break-words text-slate-700">{item.text}</p><p className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-xs text-slate-500"><span className="break-words font-medium text-slate-700">Added by: {actor}</span>{actorType && <span>({actorType})</span>}{item.occurredAt && <span>{indiaDateTime(item.occurredAt)}</span>}</p></> : <p className="break-words text-xs text-slate-600">{String(item.event || 'Activity').replaceAll('_', ' ')} by {actor}{item.occurredAt && <> · {indiaDateTime(item.occurredAt)}</>}</p>}
-        {item.previousValue !== undefined && <p className="mt-1 text-xs text-slate-600">{item.previousValue ? indiaDate(item.previousValue) : 'Not set'} → {item.newValue ? indiaDate(item.newValue) : 'Cleared'}</p>}
+    <section aria-labelledby="load-activity-heading" className="min-w-0"><h3 id="load-activity-heading" className="font-semibold border-b pb-2">Activity / History</h3>{activityEntries.length ? <ol aria-live="polite" className="mt-2 ml-2 border-l border-slate-200">{activityEntries.map((item) => {
+      const presentation = loadActivityPresentation(item);
+      const metadata = [presentation.actor, presentation.role, presentation.legacyTime || (presentation.occurredAt && indiaDateTime(presentation.occurredAt))].filter(Boolean);
+      return <li key={item.activityId} className="relative min-w-0 pb-4 pl-4 text-sm last:pb-0"><span aria-hidden="true" className={`absolute -left-[5px] top-1 h-2 w-2 rounded-full ring-2 ring-white ${item.kind === 'remark' ? 'bg-amber-500' : 'bg-slate-400'}`} />
+        <p className="font-semibold text-slate-800">{presentation.title}</p>
+        {presentation.text && <p className="mt-1 whitespace-pre-wrap break-words font-medium text-slate-700">{presentation.text}</p>}
+        {presentation.previousValue !== undefined && <p className="mt-1 text-xs text-slate-600">{presentation.previousValue ? indiaDate(presentation.previousValue) : 'Not set'} → {presentation.newValue ? indiaDate(presentation.newValue) : 'Cleared'}</p>}
+        {metadata.length > 0 && <p className="mt-1 break-words text-xs text-slate-500">{metadata.join(' · ')}</p>}
       </li>;
-    })}</ol> : <p className="text-xs text-slate-500 mt-2">No activity history available.</p>}</section>
+    })}</ol> : <p className="mt-2 text-xs text-slate-500">No activity history available.</p>}</section>
     <Modal isOpen={remarkDialogOpen} title={latestRemark ? 'Update Remark' : 'Add Remark'} onClose={() => { if (!savingRemark) setRemarkDialogOpen(false); }} size="sm">
       <form onSubmit={submitRemark} className="p-5 space-y-4">
         <p className="text-sm text-slate-600">This adds a new remark to Activity. Existing remarks remain unchanged.</p>
@@ -242,8 +248,8 @@ export default function LoadManagementWorkflow() {
 
   const deliveredView = registerView === 'delivered';
   const columns = deliveredView
-    ? ['LR No.', 'Route', 'Consignor', 'Consignee', 'Vehicle No.', 'Driver / Contact', 'Broker', 'Load Date', 'Delivery Date', 'Action']
-    : ['LR', 'Route', 'Vehicle', 'Status', 'E-Way Bill', 'Loaded', 'Action'];
+    ? ['LR No.', 'Route', 'Consignor', 'Consignee', 'Vehicle No.', 'Driver / Contact', 'Broker', 'Load Date', 'Latest Remark', 'Delivery Date', 'Action']
+    : ['LR', 'Route', 'Vehicle', 'Status', 'E-Way Bill', 'Loaded', 'Latest Remark', 'Action'];
 
   return <div className="max-w-[1400px] mx-auto">
     <PageHeader title="LR / Load Management" subtitle="Operational consignment workflow" actions={sectionTab === 'loads' ? <PrimaryButton onClick={() => { setCreatedLoadId(''); setEntry(true); }}><Package className="w-4 h-4" /> New Load Entry</PrimaryButton> : null} />
@@ -279,18 +285,20 @@ export default function LoadManagementWorkflow() {
         <td data-label={deliveredView ? 'LR No.' : 'LR'} className={`table-cell table-card-title font-semibold break-words border-l-4 ${load.status === 'pending_loading' ? 'border-l-slate-400' : load.status === 'loaded' ? 'border-l-blue-500' : load.status === 'in_transit' ? 'border-l-orange-500' : load.status === 'completed' ? 'border-l-emerald-500' : 'border-l-transparent'}`}><span className="block">{load.lrNumber || '—'}</span>{load.memoNumber != null && String(load.memoNumber).trim() !== '' && <span className="mt-1 block break-all text-xs font-normal text-slate-500">Memo: {String(load.memoNumber)}</span>}</td>
         <td data-label="Route" className="table-cell break-words">{load.from || '—'} → {load.to || '—'}</td>
         {deliveredView ? <>
-          <td data-label="Consignor" className="table-cell break-words">{load.consignor?.name || '—'}</td>
-          <td data-label="Consignee" className="table-cell break-words">{load.consignee?.name || '—'}</td>
+          <td data-label="Consignor" className="table-cell break-words">{loadPartiesFromRecord(load, 'consignor').map((party) => party.name).filter(Boolean).join(', ') || '—'}</td>
+          <td data-label="Consignee" className="table-cell break-words">{loadPartiesFromRecord(load, 'consignee').map((party) => party.name).filter(Boolean).join(', ') || '—'}</td>
           <td data-label="Vehicle No." className="table-cell break-words">{load.vehicleNumber || '—'}</td>
           <td data-label="Driver / Contact" className="table-cell break-words">{load.driverMobile || '—'}</td>
           <td data-label="Broker" className="table-cell break-words">{load.brokerSnapshot?.companyName || load.brokerSnapshot?.name || '—'}</td>
           <td data-label="Load Date" className="table-cell text-xs">{load.loadedAt ? indiaDate(load.loadedAt) : '—'}</td>
+          <td data-label="Latest Remark" className="table-cell"><span className="block max-w-40 truncate text-sm" title={latestLoadRemark(load.remarks)?.text || ''}>{latestLoadRemark(load.remarks)?.text || '—'}</span></td>
           <td data-label="Delivery Date" className="table-cell text-xs">{load.unloadedAt ? indiaDate(load.unloadedAt) : '—'}</td>
         </> : <>
           <td data-label="Vehicle" className="table-cell break-words">{load.vehicleNumber || '—'}</td>
           <td data-label="Status" className="table-cell"><LoadStatusBadge status={load.status} /></td>
           <td data-label="E-Way Bill" className="table-cell"><div className="max-w-48 space-y-1" title={ewayBillsFromLoad(load).map((bill) => bill.number).filter(Boolean).join(' | ')}>{ewayBillsFromLoad(load).length ? <><span className="block text-xs font-medium">{ewayBillsFromLoad(load).length} bill{ewayBillsFromLoad(load).length === 1 ? '' : 's'}</span>{ewayBillsFromLoad(load).slice(0, 2).map((bill, index) => <span key={`${bill.number}-${index}`} className="block truncate text-xs">{bill.number}</span>)}</> : <span className="text-slate-400">Not Added</span>}<EwayBadge load={load} /></div></td>
           <td data-label="Load Date" className="table-cell text-xs whitespace-nowrap">{load.loadedAt ? indiaDate(load.loadedAt) : '—'}</td>
+          <td data-label="Latest Remark" className="table-cell"><span className="block max-w-40 truncate text-sm" title={latestLoadRemark(load.remarks)?.text || ''}>{latestLoadRemark(load.remarks)?.text || '—'}</span></td>
         </>}
         <td data-label="Action" className="table-cell table-card-actions"><div className="flex flex-wrap gap-2"><SecondaryButton onClick={() => openLoad(load)}><Eye className="w-4 h-4" /> View</SecondaryButton><DriverCallLink number={load.driverMobile} />{!deliveredView && canMarkLoadDelivered(load) && <PrimaryButton onClick={() => setTransition(load)} className="min-h-10 px-3">Delivery</PrimaryButton>}</div></td>
       </tr>)}</tbody></table></div>}
