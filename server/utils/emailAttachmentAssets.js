@@ -4,6 +4,7 @@ const path = require('node:path');
 const EMAIL_ATTACHMENT_DIRECTORY = path.resolve(__dirname, '..', 'assets', 'email-attachments');
 const EMAIL_ATTACHMENT_ASSETS = Object.freeze({
   companyProfile: Object.freeze({ filename: 'company-profile.pdf', contentType: 'application/pdf' }),
+  kycDocuments: Object.freeze({ filename: 'kyc-documents.pdf', contentType: 'application/pdf' }),
   gstCertificate: Object.freeze({ filename: 'gst-certificate.pdf', contentType: 'application/pdf' }),
   udyamCertificate: Object.freeze({ filename: 'udyam-certificate.pdf', contentType: 'application/pdf' }),
   panCard: Object.freeze({ filename: 'pan-card.pdf', contentType: 'application/pdf' }),

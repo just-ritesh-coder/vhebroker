@@ -1,4 +1,4 @@
-const FIRST_TIME_SUBJECT = 'Reliable Pan-India Transport & Logistics Partner | Veer Hanuman Express (Bhiwandi)';
+const FIRST_TIME_SUBJECT = 'Transport Services Introduction - Veer Hanuman Express';
 const DAILY_SUBJECT = 'Reliable Pan-India Full Truck Load (FTL) Transport Services - Veer Hanuman Express (Bhiwandi)';
 
 function safeLabel(value) {
@@ -17,55 +17,18 @@ function buildFirstTimeEmail(party = {}) {
   const contact = safeLabel(party.contactPerson);
   const companyName = safeLabel(party.companyName);
   const greeting = `Dear ${contact || "Sir / Ma'am"},`;
-  const association = companyName
-    ? `We would be pleased to associate with ${companyName} as a trusted transport vendor for your regular and spot dispatch requirements.`
-    : 'We would be pleased to associate with your organization as a trusted transport vendor for your regular and spot dispatch requirements.';
-  const text = [
+  const paragraphs = [
     greeting,
-    '',
-    'Greetings from Veer Hanuman Express!',
-    '',
-    `We are a Bhiwandi-based road transport and logistics company (GSTIN: 27GQUPM6824E1Z8) providing daily Full Truck Load (FTL) and commercial transport services across all of India. ${association}`,
-    '',
-    'Why Partner With Veer Hanuman Express?',
-    '',
-    '- Pan-India Reach: Direct vehicle placement from Bhiwandi & Mumbai to all major industrial hubs across South, North, West, and East India.',
-    '- Complete Fleet Availability:',
-    '  - Closed Containers: 20 ft, 24 ft, 32 ft (Single & Multi-Axle), and 40 ft (Single & Multi-Axle).',
-    '  - Open Body Trucks: 9 Ton to 30 Ton capacity (14 ft to 24 ft).',
-    '  - Trailers: 40 ft High-Bed, Semi-Bed, and Low-Bed trailers for heavy machinery/ODC.',
-    '- On-Time Placement & Safe Transit: Zero loading delays, weather-protected handling, live transit updates, and timely Proof of Delivery (POD).',
-    '- Competitive Freight Rates: Transparent and market-best pricing for both spot dispatches and long-term contracts.',
-    '',
-    'Please find attached our Company Profile & Service Proposal PDF for your review. Our complete KYC & statutory documents (GST Certificate, Udyam MSME, PAN Card, and Cancelled Cheque) are attached for vendor registration.',
-    '',
-    'Kindly share your upcoming dispatch inquiries or route list so we can offer you our best freight quotation. Looking forward to building a long-term business relationship with you.',
-    '',
-    'Warm regards,',
-    '',
-    'Lalit Mantri',
-    'Veer Hanuman Express',
-    'GSTIN: 27GQUPM6824E1Z8',
-    'Mobile / WhatsApp: +91 90579 50497 / +91 90282 24702 / +91 84215 14702 / +91 75176 10497',
-    'Email: VeerHanumanExpress@gmail.com',
-    'Website: www.veerhanumanexpress.in',
-    'Head Office: Ashtavinayak Residency, Wing C-2, Flat 103, Purna Village, Bhiwandi, Thane, Maharashtra - 421302',
-  ].join('\n');
-  const html = emailHtml([
-    `<p>${escapeHtml(greeting)}</p>`,
-    '<p>Greetings from Veer Hanuman Express!</p>',
-    `<p>We are a Bhiwandi-based road transport and logistics company (GSTIN: 27GQUPM6824E1Z8) providing daily Full Truck Load (FTL) and commercial transport services across all of India. ${escapeHtml(association)}</p>`,
-    '<h3>Why Partner With Veer Hanuman Express?</h3>',
-    '<ul>',
-    '<li>Pan-India Reach: Direct vehicle placement from Bhiwandi &amp; Mumbai to all major industrial hubs across South, North, West, and East India.</li>',
-    '<li>Complete Fleet Availability:<ul><li>Closed Containers: 20 ft, 24 ft, 32 ft (Single &amp; Multi-Axle), and 40 ft (Single &amp; Multi-Axle).</li><li>Open Body Trucks: 9 Ton to 30 Ton capacity (14 ft to 24 ft).</li><li>Trailers: 40 ft High-Bed, Semi-Bed, and Low-Bed trailers for heavy machinery/ODC.</li></ul></li>',
-    '<li>On-Time Placement &amp; Safe Transit: Zero loading delays, weather-protected handling, live transit updates, and timely Proof of Delivery (POD).</li>',
-    '<li>Competitive Freight Rates: Transparent and market-best pricing for both spot dispatches and long-term contracts.</li>',
-    '</ul>',
-    '<p>Please find attached our Company Profile &amp; Service Proposal PDF for your review. Our complete KYC &amp; statutory documents (GST Certificate, Udyam MSME, PAN Card, and Cancelled Cheque) are attached for vendor registration.</p>',
-    '<p>Kindly share your upcoming dispatch inquiries or route list so we can offer you our best freight quotation. Looking forward to building a long-term business relationship with you.</p>',
-    '<p>Warm regards,<br>Lalit Mantri<br>Veer Hanuman Express<br>GSTIN: 27GQUPM6824E1Z8<br>Mobile / WhatsApp: +91 90579 50497 / +91 90282 24702 / +91 84215 14702 / +91 75176 10497<br>Email: <a href="mailto:VeerHanumanExpress@gmail.com">VeerHanumanExpress@gmail.com</a><br>Website: <a href="https://www.veerhanumanexpress.in">www.veerhanumanexpress.in</a><br>Head Office: Ashtavinayak Residency, Wing C-2, Flat 103, Purna Village, Bhiwandi, Thane, Maharashtra - 421302</p>',
-  ].join(''));
+    'Greetings from Veer Hanuman Express.',
+    'We are a Bhiwandi-based transport company providing Full Truck Load (FTL) services from Mumbai/Bhiwandi to destinations across India.',
+    `I am reaching out to introduce our company to ${companyName || 'your organization'} and explore the possibility of supporting your regular or spot transport requirements.`,
+    'We can arrange closed containers, open body trucks and trailers based on route and load requirements. Our team focuses on timely vehicle placement, regular transit updates and prompt POD support.',
+    'I have attached our Company Profile and KYC documents for your reference and vendor registration.',
+    'If you have any current or upcoming dispatch requirement, please share the route and vehicle requirement. We will be happy to provide our best available freight quote.',
+    'Regards,\nLalit Mantri\nVeer Hanuman Express\nMobile / WhatsApp: +91 90579 50497\nEmail: info@veerhanumanexpress.in\nWebsite: www.veerhanumanexpress.in',
+  ];
+  const text = paragraphs.join('\n\n');
+  const html = `<!doctype html><html><body>${paragraphs.map((paragraph) => `<p>${escapeHtml(paragraph).replace(/\n/g, '<br>')}</p>`).join('')}</body></html>`;
   return { emailFormat: 'first_time', subject: FIRST_TIME_SUBJECT, text, html };
 }
 

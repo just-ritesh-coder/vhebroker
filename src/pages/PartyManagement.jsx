@@ -406,7 +406,7 @@ export default function PartyManagement() {
             <legend className="mb-2 text-sm font-semibold text-slate-700">Choose the email format</legend>
             {isAdmin && <label className={`flex cursor-pointer gap-3 rounded-lg border p-3 ${emailFormat === 'first_time' ? 'border-navy-500 bg-navy-50' : 'border-slate-200'}`}>
               <input type="radio" name="party-email-format" value="first_time" checked={emailFormat === 'first_time'} onChange={() => setEmailFormat('first_time')} className="mt-1" />
-              <span><span className="block text-sm font-semibold text-slate-800">Format 1 - First-Time / Introduction</span><span className="mt-1 block text-xs text-slate-600">Company Profile + GST + Udyam + PAN + Cancelled Cheque</span></span>
+              <span><span className="block text-sm font-semibold text-slate-800">Format 1 - First-Time / Introduction</span><span className="mt-1 block text-xs text-slate-600">Attachments: Company Profile + KYC Documents</span></span>
             </label>}
             <label className={`flex cursor-pointer gap-3 rounded-lg border p-3 ${emailFormat === 'daily' ? 'border-navy-500 bg-navy-50' : 'border-slate-200'}`}>
               <input type="radio" name="party-email-format" value="daily" checked={emailFormat === 'daily'} onChange={() => setEmailFormat('daily')} className="mt-1" />

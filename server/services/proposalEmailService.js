@@ -4,16 +4,18 @@ const { buildProposalEmail } = require('./proposalEmailTemplates');
 const { resolveEmailAttachmentAsset, verifyEmailAttachmentAssets } = require('../utils/emailAttachmentAssets');
 
 const EMAIL_FORMAT_ATTACHMENT_KEYS = Object.freeze({
-  first_time: Object.freeze(['companyProfile', 'gstCertificate', 'udyamCertificate', 'panCard', 'cancelledCheque']),
+  first_time: Object.freeze(['companyProfile', 'kycDocuments']),
   daily: Object.freeze(['companyProfile']),
 });
 
 const EMAIL_ATTACHMENT_NAMES = Object.freeze({
-  companyProfile: 'Veer-Hanuman-Express-Company-Profile.pdf',
-  gstCertificate: 'Veer-Hanuman-Express-GST-Certificate.pdf',
-  udyamCertificate: 'Veer-Hanuman-Express-Udyam-Certificate.pdf',
-  panCard: 'Veer-Hanuman-Express-PAN-Card.pdf',
-  cancelledCheque: 'Veer-Hanuman-Express-Cancelled-Cheque.jpeg',
+  first_time: Object.freeze({
+    companyProfile: 'Veer Hanuman Express - Company Profile.pdf',
+    kycDocuments: 'Veer Hanuman Express - KYC Documents.pdf',
+  }),
+  daily: Object.freeze({
+    companyProfile: 'Veer-Hanuman-Express-Company-Profile.pdf',
+  }),
 });
 
 function validEmail(value) {
@@ -41,7 +43,7 @@ async function resolveEmailAttachments(emailFormat) {
       const resolved = resolveEmailAttachmentAsset(assetKey);
       const content = await fs.readFile(resolved.path);
       return {
-        filename: EMAIL_ATTACHMENT_NAMES[assetKey],
+        filename: EMAIL_ATTACHMENT_NAMES[emailFormat][assetKey],
         contentType: asset.contentType,
         content: content.toString('base64'),
       };

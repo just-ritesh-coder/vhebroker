@@ -33,6 +33,19 @@ test('provider selection remains explicit and SMTP is still selectable', () => {
   assert.throws(() => createEmailProvider({ env: { EMAIL_PROVIDER: 'smtp' } }), /SMTP_HOST is not configured/);
 });
 
+test('Brevo sender identity remains environment-configured for the authenticated production domain', async () => {
+  let sender;
+  const provider = createBrevoProvider({
+    env: { BREVO_API_KEY: 'test-only-key', BREVO_SENDER_EMAIL: 'info@veerhanumanexpress.in', BREVO_SENDER_NAME: 'Veer Hanuman Express' },
+    fetchImpl: async (_url, options) => {
+      sender = JSON.parse(options.body).sender;
+      return { ok: true, status: 201, async json() { return { messageId: 'sender-test-id' }; } };
+    },
+  });
+  await provider.send({ to: 'party@example.com', subject: 'Test', text: 'Test', html: '<p>Test</p>' });
+  assert.deepEqual(sender, { email: 'info@veerhanumanexpress.in', name: 'Veer Hanuman Express' });
+});
+
 test('SMTP provider remains structurally usable and receives decoded PDF bytes', async (t) => {
   let mail;
   t.mock.method(nodemailer, 'createTransport', () => ({ sendMail: async (value) => { mail = value; return { messageId: 'smtp-id' }; } }));

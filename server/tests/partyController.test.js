@@ -52,6 +52,8 @@ test('manual send rejects unknown formats, arbitrary attachment input, and Emplo
   for (const [identity, body, expectedStatus] of [
     [{ accountType: 'admin' }, { emailFormat: 'other' }, 400],
     [{ accountType: 'admin' }, { emailFormat: 'daily', attachments: ['C:\\secret.pdf'] }, 400],
+    [{ accountType: 'admin' }, { emailFormat: 'first_time', attachmentPath: 'C:\\secret.pdf' }, 400],
+    [{ accountType: 'admin' }, { emailFormat: 'first_time', attachmentUrl: 'https://example.com/file.pdf' }, 400],
     [{ accountType: 'employee' }, { emailFormat: 'first_time' }, 403],
   ]) {
     const res = response();

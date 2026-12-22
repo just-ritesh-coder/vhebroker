@@ -82,13 +82,13 @@ test('Party proposal activity, automation indicators, and Change #7 dependency d
 test('manual Party email requires a visible format choice and blocks duplicate submission', () => {
   assert.match(page, /title="Select Email Format"/);
   assert.match(page, /Format 1 - First-Time \/ Introduction/);
-  assert.match(page, /Company Profile \+ GST \+ Udyam \+ PAN \+ Cancelled Cheque/);
+  assert.match(page, /Attachments: Company Profile \+ KYC Documents/);
   assert.match(page, /Format 2 - Daily Email/);
   assert.match(page, /Company Profile only/);
   assert.match(page, /sendInFlight\.current \|\| !\['first_time', 'daily'\]\.includes\(emailFormat\)/);
   assert.match(page, /partyService\.sendNow\(partyId, emailFormat\)/);
   assert.match(mainPartyService, /async sendNow\(id, emailFormat\)[\s\S]*JSON\.stringify\(\{ emailFormat \}\)/);
-  assert.doesNotMatch(page, /attachments\s*:|filePath|filename\s*:/i);
+  assert.doesNotMatch(page, /filePath|filename\s*:/i);
   assert.match(page, /setEmailFormat\(isAdmin \? 'first_time' : 'daily'\)/);
   assert.match(page, /\{isAdmin && <label[\s\S]*?value="first_time"/);
 });

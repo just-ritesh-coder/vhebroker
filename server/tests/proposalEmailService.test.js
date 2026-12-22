@@ -10,17 +10,16 @@ const restoreEnvironment = (t, previous) => t.after(() => {
   if (previous.provider === undefined) delete process.env.EMAIL_PROVIDER; else process.env.EMAIL_PROVIDER = previous.provider;
 });
 
-test('Format 1 resolves exactly the five fixed allow-listed attachments with safe names and MIME types', async () => {
+test('Format 1 resolves exactly Company Profile and combined KYC Documents with safe names and MIME types', async () => {
   const attachments = await resolveEmailAttachments('first_time');
   assert.deepEqual(attachments.map(({ filename, contentType }) => ({ filename, contentType })), [
-    { filename: 'Veer-Hanuman-Express-Company-Profile.pdf', contentType: 'application/pdf' },
-    { filename: 'Veer-Hanuman-Express-GST-Certificate.pdf', contentType: 'application/pdf' },
-    { filename: 'Veer-Hanuman-Express-Udyam-Certificate.pdf', contentType: 'application/pdf' },
-    { filename: 'Veer-Hanuman-Express-PAN-Card.pdf', contentType: 'application/pdf' },
-    { filename: 'Veer-Hanuman-Express-Cancelled-Cheque.jpeg', contentType: 'image/jpeg' },
+    { filename: 'Veer Hanuman Express - Company Profile.pdf', contentType: 'application/pdf' },
+    { filename: 'Veer Hanuman Express - KYC Documents.pdf', contentType: 'application/pdf' },
   ]);
-  assert.deepEqual(EMAIL_FORMAT_ATTACHMENT_KEYS.first_time, ['companyProfile', 'gstCertificate', 'udyamCertificate', 'panCard', 'cancelledCheque']);
-  assert.ok(attachments.every((attachment) => /^[A-Za-z0-9-]+\.(?:pdf|jpeg)$/.test(attachment.filename) && attachment.content.length > 0));
+  assert.deepEqual(EMAIL_FORMAT_ATTACHMENT_KEYS.first_time, ['companyProfile', 'kycDocuments']);
+  assert.ok(attachments.every((attachment) => /^[A-Za-z0-9 -]+\.pdf$/.test(attachment.filename) && attachment.content.length > 0));
+  assert.deepEqual(Buffer.from(attachments[1].content, 'base64').subarray(0, 5).toString(), '%PDF-');
+  assert.doesNotMatch(JSON.stringify(attachments.map(({ filename }) => filename)), /GST-Certificate|Udyam-Certificate|PAN-Card|Cancelled-Cheque/);
 });
 
 test('Format 2 resolves only the static Company Profile', async () => {
@@ -35,7 +34,9 @@ test('unknown format and missing required assets fail without exposing filesyste
   const previous = previousEnvironment(); restoreEnvironment(t, previous);
   process.env.PROPOSAL_EMAIL_DRY_RUN = 'false'; process.env.EMAIL_PROVIDER = 'brevo';
   await assert.rejects(() => resolveEmailAttachments('../private'), (error) => error.code === 'INVALID_EMAIL_FORMAT');
-  t.mock.method(fs, 'access', async () => { throw Object.assign(new Error('secret path leaked'), { code: 'ENOENT' }); });
+  t.mock.method(fs, 'access', async (filePath) => {
+    if (String(filePath).endsWith('kyc-documents.pdf')) throw Object.assign(new Error('secret path leaked'), { code: 'ENOENT' });
+  });
   await assert.rejects(() => resolveEmailAttachments('first_time'), (error) => {
     assert.equal(error.code, 'EMAIL_ATTACHMENT_UNAVAILABLE');
     assert.doesNotMatch(sanitizeEmailError(error), /secret path leaked|[A-Z]:\\/);
@@ -56,7 +57,7 @@ test('daily dry-run validates the selected static attachment and performs no pro
   assert.equal(requests, 0);
 });
 
-test('live-format service calls use injected test transport and never invoke old personalized PDF generation', async (t) => {
+test('manual formats use only their fixed allow-listed assets and preserve static PDFs across Party personalization', async (t) => {
   const previous = previousEnvironment(); restoreEnvironment(t, previous);
   process.env.PROPOSAL_EMAIL_DRY_RUN = 'false'; process.env.EMAIL_PROVIDER = 'brevo';
   let requestBody;
@@ -64,11 +65,21 @@ test('live-format service calls use injected test transport and never invoke old
     emailFormat: 'first_time', party: { email: 'party@example.com', contactPerson: 'Test Contact', companyName: 'Test Co' },
     providerOptions: { env: { EMAIL_PROVIDER: 'brevo', BREVO_API_KEY: 'mock-key', BREVO_SENDER_EMAIL: 'sender@example.com' }, fetchImpl: async (_url, options) => { requestBody = JSON.parse(options.body); return { ok: true, status: 201, async json() { return { messageId: 'mock-id' }; } }; } },
   });
-  assert.equal(requestBody.attachment.length, 5);
-  assert.equal(requestBody.attachment[0].name, 'Veer-Hanuman-Express-Company-Profile.pdf');
-  assert.equal(requestBody.attachment[4].name, 'Veer-Hanuman-Express-Cancelled-Cheque.jpeg');
+  assert.equal(requestBody.attachment.length, 2);
+  assert.equal(requestBody.attachment[0].name, 'Veer Hanuman Express - Company Profile.pdf');
+  assert.equal(requestBody.attachment[1].name, 'Veer Hanuman Express - KYC Documents.pdf');
+  assert.deepEqual(requestBody.attachment.map(({ name }) => name), [
+    'Veer Hanuman Express - Company Profile.pdf',
+    'Veer Hanuman Express - KYC Documents.pdf',
+  ]);
   assert.equal(requestBody.htmlContent.includes('Test Co'), true);
   assert.equal(requestBody.textContent.includes('Test Co'), true);
+  const firstTimeAttachments = requestBody.attachment.map(({ name, content }) => ({ name, content }));
+  await sendProposalEmail({
+    emailFormat: 'first_time', party: { email: 'party2@example.com', contactPerson: 'Other Contact', companyName: 'Other Organization' },
+    providerOptions: { env: { EMAIL_PROVIDER: 'brevo', BREVO_API_KEY: 'mock-key', BREVO_SENDER_EMAIL: 'sender@example.com' }, fetchImpl: async (_url, options) => { requestBody = JSON.parse(options.body); return { ok: true, status: 201, async json() { return { messageId: 'mock-id-2' }; } }; } },
+  });
+  assert.deepEqual(requestBody.attachment, firstTimeAttachments);
   await sendProposalEmail({
     emailFormat: 'daily', party: { email: 'party@example.com', companyName: 'Test Co' },
     providerOptions: { env: { EMAIL_PROVIDER: 'brevo', BREVO_API_KEY: 'mock-key', BREVO_SENDER_EMAIL: 'sender@example.com' }, fetchImpl: async (_url, options) => { requestBody = JSON.parse(options.body); return { ok: true, status: 201, async json() { return { messageId: 'mock-daily' }; } }; } },
