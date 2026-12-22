@@ -38,7 +38,20 @@ test('historical Load documents format absent and null memo values safely', () =
 
 test('Phase 1 location autocomplete fields remain in New Load after Memo Number insertion', () => {
   const form = read('./components/LoadEntryForm.jsx');
-  for (const id of ['load-entry-from', 'load-entry-to', 'load-entry-loading', 'load-entry-unloading']) {
+  for (const id of ['load-entry-from', 'load-entry-to']) {
     assert.match(form, new RegExp(`<CityAutocomplete id="${id}"`));
   }
+  assert.match(form, /<CityAutocomplete id=\{`load-entry-\$\{field\}-\$\{index \+ 1\}`\}/);
+  assert.match(form, /pointList\('loadingPoints'/);
+  assert.match(form, /pointList\('unloadingPoints'/);
+});
+
+test('New Load begins with one E-Way row and exposes ordered repeatable rows up to the shared limit', () => {
+  const form = read('./components/LoadEntryForm.jsx');
+  assert.match(form, /ewayBills: \[\{ number: '', expiryDate: '' \}\]/);
+  assert.match(form, /form\.ewayBills\.map/);
+  assert.match(form, /inputMode="numeric"/);
+  assert.match(form, /MAX_EWAY_BILLS/);
+  assert.match(form, /\+ Add E-Way Bill/);
+  assert.match(form, /cleanEwayBills\(form\.ewayBills\)/);
 });

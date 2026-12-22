@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_LOAD_REMARK_LENGTH, createLoadRemarkRequest, createLoadRemarkRequestId, newestFirstRemarks, validateLoadRemark } from './loadRemarks.mjs';
+import { MAX_LOAD_REMARK_LENGTH, createLoadRemarkRequest, createLoadRemarkRequestId, latestLoadRemark, newestFirstRemarks, validateLoadRemark } from './loadRemarks.mjs';
 
 test('Load remark validation rejects empty, whitespace-only and over-limit text', () => {
   assert.ok(validateLoadRemark(''));
@@ -24,4 +24,13 @@ test('remarks display newest first without mutating the API response array', () 
   assert.deepEqual(newestFirstRemarks(source), [newest, oldest]);
   assert.deepEqual(source, [oldest, newest]);
   assert.deepEqual(newestFirstRemarks(undefined), []);
+});
+
+test('Latest Remark selects only the newest user remark and handles an empty remark list', () => {
+  const oldest = { text: 'Truck dispatched', createdAt: '2026-12-14T04:00:00.000Z' };
+  const newest = { text: 'Reached destination', createdAt: '2026-12-14T05:00:00.000Z' };
+  assert.equal(latestLoadRemark(undefined), null);
+  assert.equal(latestLoadRemark([]), null);
+  assert.equal(latestLoadRemark([oldest]), oldest);
+  assert.equal(latestLoadRemark([oldest, newest]), newest);
 });

@@ -23,3 +23,7 @@ export function newestFirstRemarks(remarks) {
     ? [...remarks].sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt))
     : [];
 }
+
+export function latestLoadRemark(remarks) {
+  return newestFirstRemarks(remarks)[0] || null;
+}

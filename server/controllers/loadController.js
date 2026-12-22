@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
 const { Load, Broker, Party, LRParty, LRBroker } = require('../models');
 const { activeEwayFilter } = require('../utils/ewayBill');
+const { MAX_LOAD_POINT_LENGTH, normalizeLoadPoints } = require('../utils/loadPoints');
+const { normalizeEwayBills } = require('../utils/ewayBills');
 
 const STATUSES = ['pending_loading', 'loaded', 'in_transit', 'completed'];
 const VEHICLE_RE = /^[A-Za-z0-9][A-Za-z0-9 .-]{1,19}$/;
@@ -115,6 +117,24 @@ function validateBody(body = {}, partial = false) {
     if (typeof body[field] !== 'string' || !body[field].trim()) errors[field] = `${field} is required`;
   }
   if (body.memoNumber !== undefined && typeof body.memoNumber !== 'string') errors.memoNumber = 'memoNumber must be text';
+  if (body.ewayBills !== undefined) {
+    const normalized = normalizeEwayBills(body.ewayBills);
+    if (normalized.error) errors.ewayBills = normalized.error;
+  } else if (!partial && (body.ewayBillNumber !== undefined || body.ewayBillExpiresAt !== undefined)) {
+    const normalized = normalizeEwayBills([{ number: typeof body.ewayBillNumber === 'string' ? body.ewayBillNumber : '', expiryDate: body.ewayBillExpiresAt }]);
+    if (normalized.error) errors.ewayBills = normalized.error;
+  }
+  if (body.ewayBillNumber !== undefined && typeof body.ewayBillNumber !== 'string') errors.ewayBillNumber = 'E-Way Bill number must be text';
+  for (const [plural, singular] of [['loadingPoints', 'loadingPoint'], ['unloadingPoints', 'unloadingPoint']]) {
+    if (body[plural] !== undefined) {
+      const normalized = normalizeLoadPoints(body[plural]);
+      if (normalized.error) errors[plural] = normalized.error;
+    }
+    if (body[singular] !== undefined) {
+      if (typeof body[singular] !== 'string') errors[singular] = `${singular} must be text`;
+      else if (body[singular].trim().length > MAX_LOAD_POINT_LENGTH) errors[singular] = `${singular} must be ${MAX_LOAD_POINT_LENGTH} characters or fewer`;
+    }
+  }
   if (body.loadDate !== undefined && body.loadDate !== '' && !parseIndiaDate(body.loadDate)) errors.loadDate = 'Must be a valid date';
   for (const field of ['packageQuantity', 'weight']) if (body[field] !== undefined && body[field] !== null && (typeof body[field] !== 'number' || !Number.isFinite(body[field]) || body[field] < 0)) errors[field] = `${field} must be a non-negative number`;
   if (body.weightUnit !== undefined && !['KG', 'MT'].includes(body.weightUnit)) errors.weightUnit = 'Weight unit must be KG or MT';
@@ -252,9 +272,27 @@ async function resolveBroker(value, currentLoad) {
   return { value: { broker: broker._id, name: broker.name || '', companyName: broker.companyName || '', mobile: broker.mobile || '' } };
 }
 
-function buildUpdate(body, resolved, actor) {
+function buildUpdate(body, resolved, actor, currentLoad = null) {
   const update = {};
-  for (const field of ['lrNumber', 'memoNumber', 'from', 'to', 'packageQuantity', 'weight', 'weightUnit', 'loadingPoint', 'unloadingPoint', 'ewayBillNumber', 'ewayBillExpiresAt']) if (body[field] !== undefined) update[field] = typeof body[field] === 'string' ? body[field].trim() : body[field];
+  for (const field of ['lrNumber', 'memoNumber', 'from', 'to', 'packageQuantity', 'weight', 'weightUnit']) if (body[field] !== undefined) update[field] = typeof body[field] === 'string' ? body[field].trim() : body[field];
+  if (body.ewayBills !== undefined || body.ewayBillNumber !== undefined || body.ewayBillExpiresAt !== undefined || !currentLoad) {
+    const source = body.ewayBills !== undefined ? body.ewayBills : [{
+      number: body.ewayBillNumber !== undefined ? body.ewayBillNumber : currentLoad?.ewayBillNumber || '',
+      expiryDate: body.ewayBillExpiresAt !== undefined ? body.ewayBillExpiresAt : currentLoad?.ewayBillExpiresAt,
+    }];
+    const normalized = normalizeEwayBills(source);
+    update.ewayBills = normalized.value;
+    update.ewayBillNumber = normalized.value[0]?.number || '';
+    update.ewayBillExpiresAt = normalized.value[0]?.expiryDate || null;
+  }
+  for (const [plural, singular] of [['loadingPoints', 'loadingPoint'], ['unloadingPoints', 'unloadingPoint']]) {
+    if (body[plural] !== undefined || body[singular] !== undefined) {
+      const input = body[plural] !== undefined ? body[plural] : [body[singular]];
+      const normalized = normalizeLoadPoints(input);
+      update[plural] = normalized.value;
+      update[singular] = normalized.value[0] || '';
+    }
+  }
   if (body.vehicleNumber !== undefined) update.vehicleNumber = normalizeVehicle(body.vehicleNumber);
   if (body.driverMobile !== undefined) update.driverMobile = String(body.driverMobile || '').trim();
   if (resolved.consignor !== undefined) update.consignor = resolved.consignor;
@@ -269,6 +307,13 @@ function buildUpdate(body, resolved, actor) {
 async function prepare(req, partial = false, currentLoad = null) {
   const body = req.body || {};
   const errors = validateBody(body, partial);
+  if (partial && body.ewayBills === undefined && (body.ewayBillNumber !== undefined || body.ewayBillExpiresAt !== undefined)) {
+    const normalized = normalizeEwayBills([{
+      number: body.ewayBillNumber !== undefined ? body.ewayBillNumber : currentLoad?.ewayBillNumber || '',
+      expiryDate: body.ewayBillExpiresAt !== undefined ? body.ewayBillExpiresAt : currentLoad?.ewayBillExpiresAt,
+    }]);
+    if (normalized.error) errors.ewayBills = normalized.error;
+  }
   if (Object.keys(errors).length) return { errors };
   const partyValue = (role) => {
     const value = body[role];
@@ -305,6 +350,9 @@ async function createLoad(req, res, next) {
     if (await Load.exists({ lrNumber })) return error(res, 409, 'A load with this LR number already exists');
     const actor = identity(req);
     const data = buildUpdate(req.body, prepared.resolved, actor);
+    for (const [plural, singular] of [['loadingPoints', 'loadingPoint'], ['unloadingPoints', 'unloadingPoint']]) {
+      if (data[plural] === undefined) { data[plural] = []; data[singular] = ''; }
+    }
     data.status = 'pending_loading'; data.loadedAt = null; data.unloadedAt = null;
     data.createdBy = actor.id; data.createdByAccountType = actor.accountType;
     data.history = [{ event: 'created', newStatus: data.status, user: actor.id, accountType: actor.accountType, displayName: actor.displayName }];
@@ -337,7 +385,7 @@ async function createLoad(req, res, next) {
 function listQuery(req, now = new Date()) {
   const q = {};
   const text = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-  if (text) { const r = new RegExp(escapeRegex(text), 'i'); q.$or = [{ lrNumber: r }, { memoNumber: r }, { from: r }, { to: r }, { vehicleNumber: r }, { ewayBillNumber: r }, { 'consignor.name': r }, { 'consignee.name': r }, { 'brokerSnapshot.name': r }, { 'brokerSnapshot.companyName': r }]; }
+  if (text) { const r = new RegExp(escapeRegex(text), 'i'); q.$or = [{ lrNumber: r }, { memoNumber: r }, { from: r }, { to: r }, { vehicleNumber: r }, { ewayBillNumber: r }, { 'ewayBills.number': r }, { loadingPoints: r }, { unloadingPoints: r }, { loadingPoint: r }, { unloadingPoint: r }, { 'consignor.name': r }, { 'consignee.name': r }, { 'brokerSnapshot.name': r }, { 'brokerSnapshot.companyName': r }]; }
   for (const field of ['from', 'to', 'vehicleNumber', 'ewayBillNumber']) if (req.query[field]) q[field] = new RegExp(`^${escapeRegex(String(req.query[field]).trim())}$`, 'i');
   if (req.query.status === 'active') q.status = { $ne: 'completed' };
   else if (req.query.status) q.status = String(req.query.status);
@@ -348,7 +396,7 @@ function listQuery(req, now = new Date()) {
     if (requestedStatus && requestedStatus !== 'active' && typeof requestedStatus !== 'object') {
       q.$and = [...(q.$and || []), { status: requestedStatus }, ewayFilter];
       delete q.status;
-    } else Object.assign(q, ewayFilter);
+    } else q.$and = [...(q.$and || []), ewayFilter];
   }
   const fromDate = req.query.fromDate ? new Date(req.query.fromDate) : null; const toDate = req.query.toDate ? new Date(req.query.toDate) : null;
   if (fromDate && !Number.isNaN(fromDate.getTime())) q.createdAt = { $gte: fromDate };
@@ -410,7 +458,7 @@ async function updateLoad(req, res, next) {
     if (Object.keys(prepared.errors).length) return error(res, 400, 'Validation failed', prepared.errors);
     if (req.body.lrNumber && await Load.exists({ lrNumber: req.body.lrNumber.trim(), _id: { $ne: req.params.id } })) return error(res, 409, 'A load with this LR number already exists');
     const actor = identity(req);
-    const changes = buildUpdate(req.body, prepared.resolved, actor);
+    const changes = buildUpdate(req.body, prepared.resolved, actor, current);
     for (const field of ['loadedAt', 'unloadedAt']) if (req.body[field] !== undefined) changes[field] = req.body[field] === null || req.body[field] === '' ? null : resolveCorrectionTimestamp(req.body[field], current[field], field);
     const nextLoadedAt = changes.loadedAt === undefined ? current.loadedAt : changes.loadedAt;
     const nextUnloadedAt = changes.unloadedAt === undefined ? current.unloadedAt : changes.unloadedAt;

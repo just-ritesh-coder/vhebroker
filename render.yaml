@@ -61,10 +61,4 @@ services:
         sync: false
       - key: SMTP_FROM
         sync: false
-      - key: PROPOSAL_PDF_PATH
-        sync: false
-      - key: PROPOSAL_PDF_FILENAME
-        value: Veer-Hanuman-Express-Proposal.pdf
-      - key: PROPOSAL_EMAIL_SUBJECT
-        value: Veer Hanuman Express Business Proposal
 

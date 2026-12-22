@@ -15,11 +15,13 @@ import { downloadLoadPdf } from '../services/loadPdfService.mjs';
 import { buildLoadWhatsAppShare } from '../utils/loadWhatsApp.mjs';
 import { driverTelUri } from '../utils/driverPhone.mjs';
 import { canMarkLoadDelivered, loadRegisterStatus, loadStatusPresentation } from '../utils/loadWorkflow.mjs';
-import { MAX_LOAD_REMARK_LENGTH, createLoadRemarkRequestId, newestFirstRemarks, validateLoadRemark } from '../utils/loadRemarks.mjs';
+import { MAX_LOAD_REMARK_LENGTH, createLoadRemarkRequestId, latestLoadRemark, validateLoadRemark } from '../utils/loadRemarks.mjs';
 import { loadActivityEntries } from '../utils/loadActivity.mjs';
-import { formatIndiaDate, getEwayBillState } from '../utils/ewayBill.mjs';
+import { formatIndiaDate, getLoadEwayBillState } from '../utils/ewayBill.mjs';
+import { ewayBillsFromLoad } from '../utils/ewayBills.mjs';
 import LoadEntryForm from '../components/LoadEntryForm';
 import { loadCreatedTargetId } from '../utils/loadCreatedTarget.mjs';
+import { displayLoadPoints } from '../utils/loadPoints.mjs';
 
 const indiaDateTime = (value) => formatIndiaDate(value, { dateStyle: 'medium', timeStyle: 'short' });
 const indiaDate = (value) => formatIndiaDate(value, { dateStyle: 'medium' });
@@ -30,12 +32,12 @@ function LoadStatusBadge({ status }) {
 }
 
 function EwayBadge({ load }) {
-  const state = getEwayBillState(load.ewayBillNumber, load.ewayBillExpiresAt);
-  if (state.state === 'not_added') return <span className="text-slate-400">—</span>;
+  const bills = ewayBillsFromLoad(load).filter((bill) => String(bill.number || '').trim());
+  const state = getLoadEwayBillState(load);
+  if (state.state === 'not_added') return <span className="text-slate-400">Not Added</span>;
   const tones = { neutral: 'bg-slate-100 text-slate-600', success: 'bg-emerald-50 text-emerald-700', warning: 'bg-amber-50 text-amber-800', danger: 'bg-rose-50 text-rose-700' };
-  return <span className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${tones[state.tone]}`} title={load.ewayBillExpiresAt ? `Expires ${formatIndiaDate(load.ewayBillExpiresAt)}` : state.label}>{state.label}</span>;
+  return <span className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${tones[state.tone]}`} title={bills.map((bill) => `${bill.number} - Expires ${bill.expiryDate ? formatIndiaDate(bill.expiryDate) : 'Not Set'}`).join(' | ') || state.label}>{state.label}</span>;
 }
-
 function TransitionDialog({ load, onClose, onComplete, toast }) {
   const next = load.status === 'pending_loading' ? 'loaded' : load.status === 'loaded' ? 'in_transit' : 'completed';
   const isDelivery = next === 'completed';
@@ -59,15 +61,21 @@ function TransitionDialog({ load, onClose, onComplete, toast }) {
 function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onShare, onRemarkAdded, toast, downloading }) {
   const [remarkText, setRemarkText] = useState('');
   const [savingRemark, setSavingRemark] = useState(false);
+  const [remarkDialogOpen, setRemarkDialogOpen] = useState(false);
   const remarkSubmitLock = useRef(false);
   const remarkRequest = useRef(null);
   const broker = load.brokerSnapshot || {};
   const transitionAction = load.status === 'pending_loading' ? 'Mark Loaded' : load.status === 'loaded' ? 'Mark In Transit' : canMarkLoadDelivered(load) ? 'Mark as Delivered' : null;
-  const ewayState = getEwayBillState(load.ewayBillNumber, load.ewayBillExpiresAt);
+  const ewayBills = ewayBillsFromLoad(load).filter((bill) => String(bill.number || '').trim());
   const detail = (label, value) => <div className="min-w-0"><b className="text-slate-500">{label}</b><p className="break-words">{value || '—'}</p></div>;
   const remarkError = validateLoadRemark(remarkText);
-  const displayedRemarks = newestFirstRemarks(load.remarks);
+  const latestRemark = latestLoadRemark(load.remarks);
   const activityEntries = loadActivityEntries(load.history, load.remarks);
+
+  function openRemarkDialog() {
+    setRemarkText('');
+    setRemarkDialogOpen(true);
+  }
 
   async function submitRemark(event) {
     event.preventDefault();
@@ -81,7 +89,8 @@ function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onSh
       onRemarkAdded(updatedLoad);
       remarkRequest.current = null;
       setRemarkText('');
-      toast('Load update added successfully.', 'success');
+      setRemarkDialogOpen(false);
+      toast('Load remark added successfully.', 'success');
     } catch (error) {
       toast(error.message || 'Unable to add the Load update. Please try again.', 'error');
     } finally {
@@ -101,15 +110,18 @@ function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onSh
         <SecondaryButton onClick={() => onShare(load)}><MessageCircle className="w-4 h-4" /> Share on WhatsApp</SecondaryButton>
       </div>
     </div>
+    <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start sm:gap-4">
+      <div className="min-w-0"><b className="text-slate-500">Latest Remark</b><p className="mt-1 whitespace-pre-wrap break-words text-slate-800">{latestRemark?.text || 'No remark added'}</p></div>
+      <SecondaryButton className="min-h-11 shrink-0" onClick={openRemarkDialog}>{latestRemark ? 'Update Remark' : 'Add Remark'}</SecondaryButton>
+    </div>
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3 text-sm">
       <div><b className="text-slate-500">Status</b><p className="mt-1"><LoadStatusBadge status={load.status} /></p></div>{detail('Packages', load.packageQuantity == null ? '—' : `${load.packageQuantity} packages`)}
       {detail('Weight', load.weight == null ? '—' : `${load.weight} ${load.weightUnit || ''}`)}{detail('Consignor', load.consignor?.name)}
-      {detail('Consignor Contact', load.consignor?.contactNumber)}{detail('Loading Point', load.loadingPoint)}{detail('Consignee', load.consignee?.name)}
-      {detail('Consignee Contact', load.consignee?.contactNumber)}{detail('Unloading Point', load.unloadingPoint)}
+      {detail('Consignor Contact', load.consignor?.contactNumber)}{detail('Loading Points', displayLoadPoints(load, 'loadingPoints', 'loadingPoint'))}{detail('Consignee', load.consignee?.name)}
+      {detail('Consignee Contact', load.consignee?.contactNumber)}{detail('Unloading Points', displayLoadPoints(load, 'unloadingPoints', 'unloadingPoint'))}
       {detail('Vehicle Number', load.vehicleNumber)}{detail('Driver Mobile', load.driverMobile)}
       {detail('Broker Name', broker.name || broker.companyName || 'No Broker')}{detail('Broker Contact', broker.mobile)}
-      {detail('E-Way Bill Number', load.ewayBillNumber || 'Not Added')}
-      <div><b className="text-slate-500">E-Way Validity</b><p className="mt-1"><EwayBadge load={load} />{load.ewayBillExpiresAt && <span className="ml-2 text-slate-500">{formatIndiaDate(load.ewayBillExpiresAt)}</span>}</p></div>
+      <div className="min-w-0"><b className="text-slate-500">E-Way Bills</b>{ewayBills.length ? <ul className="mt-1 space-y-1">{ewayBills.map((bill, index) => <li key={`${bill.number}-${index}`} className="break-words">{bill.number} - Expires {bill.expiryDate ? formatIndiaDate(bill.expiryDate) : 'Not Set'}</li>)}</ul> : <p className="mt-1">Not Added</p>}<div className="mt-2"><EwayBadge load={load} /></div></div>
       {load.loadedAt && detail('Load Date', indiaDate(load.loadedAt))}{load.unloadedAt && detail('Delivery Date', indiaDate(load.unloadedAt))}
     </div>
     <section aria-labelledby="load-activity-heading" className="min-w-0"><h3 id="load-activity-heading" className="font-semibold border-b pb-2">Activity / History</h3>{activityEntries.length ? <ol aria-live="polite" className="mt-2 space-y-2">{activityEntries.map((item) => {
@@ -120,40 +132,20 @@ function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onSh
         {item.previousValue !== undefined && <p className="mt-1 text-xs text-slate-600">{item.previousValue ? indiaDate(item.previousValue) : 'Not set'} → {item.newValue ? indiaDate(item.newValue) : 'Cleared'}</p>}
       </li>;
     })}</ol> : <p className="text-xs text-slate-500 mt-2">No activity history available.</p>}</section>
-    <section aria-labelledby="load-remarks-heading" className="min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-      <div className="mb-3 border-b border-slate-200 pb-3">
-        <h3 id="load-remarks-heading" className="font-semibold text-slate-800">Load Updates / Remarks</h3>
-        <p className="mt-1 text-xs text-slate-500">Operational notes are saved with the Load record.</p>
-      </div>
-      <form onSubmit={submitRemark} className="space-y-2">
-        <label htmlFor="load-remark-text" className="block text-sm font-medium text-slate-700">Add an update</label>
-        <textarea
-          id="load-remark-text"
-          value={remarkText}
-          onChange={(event) => setRemarkText(event.target.value)}
-          maxLength={MAX_LOAD_REMARK_LENGTH}
-          rows={3}
-          placeholder="Add location, unloading, party or other operational update..."
-          aria-describedby="load-remark-count"
-          className="w-full min-w-0 max-w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-navy-500 focus:outline-none focus:ring-2 focus:ring-navy-200"
-        />
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span id="load-remark-count" className="text-xs text-slate-500">{remarkText.length}/{MAX_LOAD_REMARK_LENGTH}</span>
-          <PrimaryButton type="submit" disabled={savingRemark || Boolean(remarkError)} className="min-h-11">{savingRemark ? 'Adding…' : 'Add Update'}</PrimaryButton>
+    <Modal isOpen={remarkDialogOpen} title={latestRemark ? 'Update Remark' : 'Add Remark'} onClose={() => { if (!savingRemark) setRemarkDialogOpen(false); }} size="sm">
+      <form onSubmit={submitRemark} className="p-5 space-y-4">
+        <p className="text-sm text-slate-600">This adds a new remark to Activity. Existing remarks remain unchanged.</p>
+        <div>
+          <label htmlFor="load-remark-text" className="mb-1 block text-sm font-medium text-slate-700">Remark</label>
+          <textarea id="load-remark-text" value={remarkText} onChange={(event) => setRemarkText(event.target.value)} maxLength={MAX_LOAD_REMARK_LENGTH} rows={4} placeholder="Add a load update..." aria-describedby="load-remark-count" className="w-full min-w-0 max-w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:border-navy-500 focus:outline-none focus:ring-2 focus:ring-navy-200" />
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2"><span id="load-remark-count" className="text-xs text-slate-500">{remarkText.length}/{MAX_LOAD_REMARK_LENGTH}</span>{remarkText.length > 0 && remarkError && <p role="alert" className="text-xs text-rose-600">{remarkError}</p>}</div>
         </div>
-        {remarkText.length > 0 && remarkError && <p role="alert" className="text-xs text-rose-600">{remarkError}</p>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <SecondaryButton type="button" disabled={savingRemark} onClick={() => setRemarkDialogOpen(false)}>Cancel</SecondaryButton>
+          <PrimaryButton type="submit" disabled={savingRemark || Boolean(remarkError)} className="min-h-11">{savingRemark ? 'Saving...' : latestRemark ? 'Update Remark' : 'Add Remark'}</PrimaryButton>
+        </div>
       </form>
-      <div className="mt-4 space-y-3" aria-live="polite">
-        {displayedRemarks.length === 0 ? <p className="rounded-lg border border-dashed border-slate-300 bg-white px-3 py-4 text-sm text-slate-500">No load updates added yet.</p> : displayedRemarks.map((remark) => {
-          const role = remark.accountType === 'admin' ? 'Admin' : remark.accountType === 'employee' ? 'Employee' : '';
-          const actor = remark.displayName || (role || 'Team member');
-          return <article key={remark._id || `${remark.createdAt}-${remark.text}`} className="min-w-0 rounded-lg border border-slate-200 bg-white p-3">
-            <p className="whitespace-pre-wrap break-words text-sm text-slate-800">{remark.text}</p>
-            <p className="mt-2 flex flex-wrap gap-x-2 gap-y-1 text-xs text-slate-500"><span className="break-words font-medium text-slate-700">{actor}</span>{role && <span>· {role}</span>}<span>· {indiaDateTime(remark.createdAt)}</span></p>
-          </article>;
-        })}
-      </div>
-    </section>
+    </Modal>
     <LoadPrintSheet load={load} />
   </div>;
 }
@@ -297,7 +289,7 @@ export default function LoadManagementWorkflow() {
         </> : <>
           <td data-label="Vehicle" className="table-cell break-words">{load.vehicleNumber || '—'}</td>
           <td data-label="Status" className="table-cell"><LoadStatusBadge status={load.status} /></td>
-          <td data-label="E-Way Bill" className="table-cell"><span className="block max-w-48 truncate" title={load.ewayBillNumber || ''}>{load.ewayBillNumber || '—'}</span><EwayBadge load={load} /></td>
+          <td data-label="E-Way Bill" className="table-cell"><div className="max-w-48 space-y-1" title={ewayBillsFromLoad(load).map((bill) => bill.number).filter(Boolean).join(' | ')}>{ewayBillsFromLoad(load).length ? <><span className="block text-xs font-medium">{ewayBillsFromLoad(load).length} bill{ewayBillsFromLoad(load).length === 1 ? '' : 's'}</span>{ewayBillsFromLoad(load).slice(0, 2).map((bill, index) => <span key={`${bill.number}-${index}`} className="block truncate text-xs">{bill.number}</span>)}</> : <span className="text-slate-400">Not Added</span>}<EwayBadge load={load} /></div></td>
           <td data-label="Load Date" className="table-cell text-xs whitespace-nowrap">{load.loadedAt ? indiaDate(load.loadedAt) : '—'}</td>
         </>}
         <td data-label="Action" className="table-cell table-card-actions"><div className="flex flex-wrap gap-2"><SecondaryButton onClick={() => openLoad(load)}><Eye className="w-4 h-4" /> View</SecondaryButton><DriverCallLink number={load.driverMobile} />{!deliveredView && canMarkLoadDelivered(load) && <PrimaryButton onClick={() => setTransition(load)} className="min-h-10 px-3">Delivery</PrimaryButton>}</div></td>

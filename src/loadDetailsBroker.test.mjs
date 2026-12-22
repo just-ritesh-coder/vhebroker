@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { buildLoadEditPayload, loadToForm } from './utils/loadEdit.mjs';
+import { displayLoadPoints } from './utils/loadPoints.mjs';
 
 const source = readFileSync(new URL('./pages/LoadManagementWorkflow.jsx', import.meta.url), 'utf8');
 
@@ -49,4 +50,12 @@ test('historical main Broker references and custom Broker snapshots render from 
   assert.match(source, /const broker = load\.brokerSnapshot \|\| \{\}/);
   assert.match(source, /detail\('Broker Name', broker\.name \|\| broker\.companyName \|\| 'No Broker'\)/);
   assert.match(source, /load\.brokerSnapshot\?\.companyName \|\| load\.brokerSnapshot\?\.name/);
+});
+
+test('Load Details uses plural points in order and safely falls back to historical singular fields', () => {
+  assert.match(source, /detail\('Loading Points', displayLoadPoints\(load, 'loadingPoints', 'loadingPoint'\)\)/);
+  assert.match(source, /detail\('Unloading Points', displayLoadPoints\(load, 'unloadingPoints', 'unloadingPoint'\)\)/);
+  assert.equal(displayLoadPoints({ loadingPoints: ['Malad', 'Bhiwandi'] }, 'loadingPoints', 'loadingPoint'), 'Malad → Bhiwandi');
+  assert.equal(displayLoadPoints({ unloadingPoint: 'Old Gate' }, 'unloadingPoints', 'unloadingPoint'), 'Old Gate');
+  assert.equal(displayLoadPoints({ unloadingPoints: [] }, 'unloadingPoints', 'unloadingPoint'), '');
 });

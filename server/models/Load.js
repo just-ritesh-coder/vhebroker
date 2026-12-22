@@ -1,4 +1,11 @@
 const mongoose = require('mongoose');
+const { MAX_LOAD_POINTS, MAX_LOAD_POINT_LENGTH } = require('../utils/loadPoints');
+const { MAX_EWAY_BILLS } = require('../utils/ewayBills');
+
+const EwayBillSchema = new mongoose.Schema({
+  number: { type: String, required: true, trim: true },
+  expiryDate: { type: Date, required: true },
+}, { _id: false });
 
 const PartySnapshotSchema = new mongoose.Schema({
   party: { type: mongoose.Schema.Types.ObjectId, ref: 'Party', default: null },
@@ -46,12 +53,15 @@ const LoadSchema = new mongoose.Schema({
   consignee: { type: PartySnapshotSchema, default: () => ({}) },
   loadingPoint: { type: String, trim: true, default: '' },
   unloadingPoint: { type: String, trim: true, default: '' },
+  loadingPoints: { type: [{ type: String, trim: true, maxlength: MAX_LOAD_POINT_LENGTH }], default: [], validate: (points) => points.length <= MAX_LOAD_POINTS },
+  unloadingPoints: { type: [{ type: String, trim: true, maxlength: MAX_LOAD_POINT_LENGTH }], default: [], validate: (points) => points.length <= MAX_LOAD_POINTS },
   vehicleNumber: { type: String, trim: true, default: '' },
   driverMobile: { type: String, trim: true, default: '' },
   broker: { type: mongoose.Schema.Types.ObjectId, ref: 'Broker', default: null, index: true },
   brokerSnapshot: { type: BrokerSnapshotSchema, default: () => ({}) },
   ewayBillNumber: { type: String, trim: true, default: '' },
   ewayBillExpiresAt: { type: Date, default: null },
+  ewayBills: { type: [EwayBillSchema], default: [], validate: (bills) => bills.length <= MAX_EWAY_BILLS },
   loadedAt: { type: Date, default: null },
   unloadedAt: { type: Date, default: null },
   status: { type: String, enum: ['pending_loading', 'loaded', 'in_transit', 'completed'], default: 'pending_loading', index: true },

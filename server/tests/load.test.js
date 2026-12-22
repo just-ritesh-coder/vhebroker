@@ -4,6 +4,8 @@ const { Load, Party, Broker, LRParty, LRBroker, Vehicle, EmployeeBrokerUpdateLog
 const { validateBody, listQuery, listLoads, getLoad, addLoadRemark, markDelivered, updateStatus, parseDeliveryDateTime, parseIndiaDate, parseDeliveryDate, createLoad, updateLoad } = require('../controllers/loadController');
 const loadRoutes = require('../routes/loadRoutes');
 const { authenticateAny } = require('../middleware/auth');
+const { normalizeLoadPoints } = require('../utils/loadPoints');
+const { MAX_EWAY_BILLS, normalizeEwayBills } = require('../utils/ewayBills');
 
 const valid = { lrNumber: 'LR-1001', from: 'Bhiwandi', to: 'Lucknow', packageQuantity: 10, weight: 2.5, weightUnit: 'MT' };
 
@@ -15,6 +17,61 @@ test('Load schema defines optional trimmed string memoNumber with no uniqueness 
   assert.equal(path.options.trim, true);
   assert.equal(path.options.default, '');
   assert.equal(new Load(valid).memoNumber, '');
+});
+test('Load point schema stores canonical arrays while retaining singular compatibility fields', () => {
+  for (const field of ['loadingPoints', 'unloadingPoints']) {
+    const path = Load.schema.path(field);
+    assert.equal(path.instance, 'Array');
+    assert.equal(path.options.default.length, 0);
+    assert.ok(path.options.validate);
+  }
+  assert.equal(new Load(valid).loadingPoint, '');
+  assert.equal(new Load(valid).unloadingPoint, '');
+  const invalid = new Load({ ...valid, loadingPoints: ['A', 'B', 'C', 'D', 'E', 'F'] });
+  assert.ok(invalid.validateSync().errors.loadingPoints);
+});
+test('Load point API validation trims, ignores blank rows, deduplicates and preserves order', () => {
+  assert.deepEqual(normalizeLoadPoints([' Malad ', '', 'Bhiwandi', 'malad', 'Vashi']), { value: ['Malad', 'Bhiwandi', 'Vashi'] });
+  assert.deepEqual(validateBody({ ...valid, loadingPoints: [' Malad ', 'Bhiwandi'], unloadingPoints: ['Medak', 'Hyderabad'] }), {});
+});
+test('Load point API validation rejects malformed arrays, sixth points, non-text and long values', () => {
+  assert.ok(validateBody({ ...valid, loadingPoints: 'Malad' }).loadingPoints);
+  assert.ok(validateBody({ ...valid, unloadingPoints: ['1', '2', '3', '4', '5', '6'] }).unloadingPoints);
+  assert.ok(validateBody({ ...valid, loadingPoints: ['Malad', 5] }).loadingPoints);
+  assert.ok(validateBody({ ...valid, unloadingPoints: ['x'.repeat(201)] }).unloadingPoints);
+  assert.ok(validateBody({ ...valid, loadingPoint: 5 }).loadingPoint);
+});
+test('E-Way Bill schema stores ordered string-number/date pairs and keeps singular fields', () => {
+  assert.equal(Load.schema.path('ewayBills').instance, 'Array');
+  assert.ok(Load.schema.path('ewayBills').options.validate);
+  const bill = Load.schema.path('ewayBills').schema;
+  assert.equal(bill.path('number').instance, 'String');
+  assert.equal(bill.path('expiryDate').instance, 'Date');
+  assert.equal(new Load(valid).ewayBillNumber, '');
+  assert.equal(new Load(valid).ewayBillExpiresAt, null);
+  assert.equal(MAX_EWAY_BILLS, 10);
+});
+test('E-Way API normalization trims numbers, preserves order and ignores blank rows', () => {
+  const result = normalizeEwayBills([
+    { number: ' 001234567890 ', expiryDate: '2026-12-24' },
+    { number: '', expiryDate: '' },
+    { number: '987654321098', expiryDate: '2026-12-26' },
+  ]);
+  assert.equal(result.error, undefined);
+  assert.deepEqual(result.value.map((item) => item.number), ['001234567890', '987654321098']);
+  assert.deepEqual(result.value.map((item) => item.expiryDate.toISOString()), ['2026-12-24T18:29:59.999Z', '2026-12-26T18:29:59.999Z']);
+});
+test('E-Way API rejects malformed arrays, 11 bills, incomplete pairs, duplicates, invalid dates and number coercion', () => {
+  assert.ok(normalizeEwayBills('not-array').error);
+  assert.ok(normalizeEwayBills(Array.from({ length: 11 }, (_, index) => ({ number: String(index), expiryDate: '2026-12-24' }))).error);
+  assert.ok(normalizeEwayBills([{ number: '123', expiryDate: '' }]).error);
+  assert.ok(normalizeEwayBills([{ number: '', expiryDate: '2026-12-24' }]).error);
+  assert.ok(normalizeEwayBills([{ number: '00123', expiryDate: '2026-12-24' }, { number: ' 00123 ', expiryDate: '2026-12-25' }]).error);
+  assert.ok(normalizeEwayBills([{ number: 123, expiryDate: '2026-12-24' }]).error);
+  assert.ok(normalizeEwayBills([{ number: '123', expiryDate: '2026-02-30' }]).error);
+  assert.ok(normalizeEwayBills([{ number: '123', expiryDate: '2026-12-24', extra: true }]).error);
+  assert.ok(validateBody({ ...valid, ewayBills: [{ number: '123', expiryDate: '2026-12-24' }] }).ewayBills === undefined);
+  assert.ok(validateBody({ ...valid, ewayBills: [{ number: '123', expiryDate: '' }] }).ewayBills);
 });
 test('Load remark schema accepts an optional stable retry request ID for legacy compatibility', () => {
   const path = Load.schema.path('remarks').schema.path('requestId');
@@ -110,6 +167,82 @@ test('Load creation stores local party name/contact snapshots and syncs only LRP
   assert.equal(synced[0].filter.normalizedName, 'new sender');
   assert.equal(synced[0].update.$setOnInsert.normalizedContact, '9876543210');
   assert.equal('partyResolutions' in res.result().body, false);
+});
+
+test('Load creation stores ordered plural points and mirrors the first value to legacy fields', async (t) => {
+  t.mock.method(Load, 'exists', async () => false);
+  let persisted;
+  t.mock.method(Load, 'create', async (input) => { persisted = input; return { ...input, _id: loadId }; });
+  const responseValue = response();
+  await createLoad({ body: { ...valid, loadingPoints: [' Malad ', 'Bhiwandi'], unloadingPoints: ['Medak', '', 'Hyderabad'] }, identity: { id: loadId, accountType: 'employee' } }, responseValue, (error) => { throw error; });
+  assert.equal(responseValue.result().status, 201);
+  assert.deepEqual(persisted.loadingPoints, ['Malad', 'Bhiwandi']);
+  assert.deepEqual(persisted.unloadingPoints, ['Medak', 'Hyderabad']);
+  assert.equal(persisted.loadingPoint, 'Malad');
+  assert.equal(persisted.unloadingPoint, 'Medak');
+  assert.equal(persisted.status, 'pending_loading');
+  assert.equal(persisted.loadedAt, null);
+});
+
+test('Load creation stores ordered E-Way Bill pairs and mirrors the first bill to legacy fields', async (t) => {
+  t.mock.method(Load, 'exists', async () => false);
+  let persisted;
+  t.mock.method(Load, 'create', async (input) => { persisted = input; return { ...input, _id: loadId }; });
+  const res = response();
+  await createLoad({ body: { ...valid, ewayBills: [{ number: ' 001234567890 ', expiryDate: '2026-12-24' }, { number: '987654321098', expiryDate: '2026-12-26' }] }, identity: { id: loadId, accountType: 'employee' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.deepEqual(persisted.ewayBills.map((bill) => bill.number), ['001234567890', '987654321098']);
+  assert.equal(typeof persisted.ewayBills[0].number, 'string');
+  assert.equal(persisted.ewayBillNumber, '001234567890');
+  assert.equal(persisted.ewayBillExpiresAt.toISOString(), '2026-12-24T18:29:59.999Z');
+});
+
+test('legacy E-Way update can add a second bill and remains synchronized from the first array item', async (t) => {
+  const legacyExpiry = new Date('2026-12-24T18:29:59.999Z');
+  const current = { _id: loadId, status: 'pending_loading', loadedAt: null, unloadedAt: null, ewayBillNumber: '001234567890', ewayBillExpiresAt: legacyExpiry, history: [] };
+  let changes;
+  t.mock.method(Load, 'findById', async () => current);
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  const res = response();
+  await updateLoad({ params: { id: loadId }, body: { ewayBills: [{ number: '001234567890', expiryDate: legacyExpiry }, { number: '987654321098', expiryDate: '2026-12-26' }] }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.deepEqual(changes.ewayBills.map((bill) => bill.number), ['001234567890', '987654321098']);
+  assert.equal(changes.ewayBillNumber, '001234567890');
+  assert.equal(changes.ewayBillExpiresAt.toISOString(), legacyExpiry.toISOString());
+  assert.equal(changes.status, undefined);
+  assert.equal(changes.loadedAt, undefined);
+  assert.equal(changes.unloadedAt, undefined);
+});
+
+test('unrelated Edit Load saves omit E-Way data and preserve status and operational timestamps', async (t) => {
+  const current = { _id: loadId, status: 'in_transit', loadedAt: new Date('2026-12-24T02:00:00Z'), unloadedAt: null, ewayBillNumber: '00123', ewayBillExpiresAt: new Date('2026-12-24T18:29:59Z'), ewayBills: [{ number: '00123', expiryDate: new Date('2026-12-24T18:29:59Z') }], history: [] };
+  let changes;
+  t.mock.method(Load, 'findById', async () => current);
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  const res = response();
+  await updateLoad({ params: { id: loadId }, body: { from: 'Updated Origin' }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal('ewayBills' in changes, false);
+  assert.equal('ewayBillNumber' in changes, false);
+  assert.equal('ewayBillExpiresAt' in changes, false);
+  assert.equal('status' in changes, false);
+  assert.equal('loadedAt' in changes, false);
+  assert.equal('unloadedAt' in changes, false);
+});
+
+test('legacy singular point edits synchronize to one canonical array point', async (t) => {
+  const current = { _id: loadId, status: 'pending_loading', loadedAt: null, unloadedAt: null, history: [], loadingPoint: 'MALAD', unloadingPoint: 'MEDAK' };
+  let changes;
+  t.mock.method(Load, 'findById', async () => current);
+  t.mock.method(Load, 'findByIdAndUpdate', async (_id, update) => { changes = update; return { ...current, ...update }; });
+  const res = response();
+  await updateLoad({ params: { id: loadId }, body: { loadingPoint: 'Bhiwandi' }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.deepEqual(changes.loadingPoints, ['Bhiwandi']);
+  assert.equal(changes.loadingPoint, 'Bhiwandi');
+  assert.equal(changes.unloadingPoints, undefined);
+  assert.equal(changes.unloadedAt, undefined);
+  assert.equal(changes.status, undefined);
 });
 
 test('same normalized consignor and consignee reuse one LRParty upsert without touching main Party', async (t) => {
@@ -598,8 +731,10 @@ test('E-Way expiry list filter combines with normal Load search filters', () => 
   const now = new Date('2026-12-13T04:00:00.000Z');
   const query = listQuery({ query: { q: 'LR-10', ewayStatus: 'expiresToday' } }, now);
   assert.ok(query.$or);
-  assert.deepEqual(query.ewayBillExpiresAt, { $gte: now, $lt: new Date('2026-12-13T18:30:00.000Z') });
-  assert.deepEqual(query.ewayBillNumber, { $exists: true, $nin: ['', null] });
+  const expiryFilter = query.$and.find((filter) => filter.$or?.[0]?.ewayBillExpiresAt);
+  assert.deepEqual(expiryFilter.$or[0].ewayBillExpiresAt, { $gte: now, $lt: new Date('2026-12-13T18:30:00.000Z') });
+  assert.deepEqual(expiryFilter.$or[0].ewayBillNumber, { $exists: true, $nin: ['', null] });
+  assert.deepEqual(expiryFilter.$or[1].ewayBills.$elemMatch.expiryDate, expiryFilter.$or[0].ewayBillExpiresAt);
 });
 
 test('general Load search includes memoNumber', () => {
@@ -608,6 +743,13 @@ test('general Load search includes memoNumber', () => {
   const brokerQuery = listQuery({ query: { q: 'Shree Balaji Transport' } });
   assert.ok(brokerQuery.$or.some((condition) => condition['brokerSnapshot.name']?.test('Shree Balaji Transport')));
   assert.ok(brokerQuery.$or.some((condition) => condition['brokerSnapshot.companyName']?.test('Shree Balaji Transport')));
+});
+
+test('general Load search matches secondary plural points and legacy singular fields', () => {
+  const query = listQuery({ query: { q: 'Hyderabad' } });
+  for (const field of ['loadingPoints', 'unloadingPoints', 'loadingPoint', 'unloadingPoint']) {
+    assert.ok(query.$or.some((condition) => condition[field]?.test('Hyderabad')));
+  }
 });
 
 const loadId = '507f1f77bcf86cd799439011';

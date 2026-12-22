@@ -12,8 +12,7 @@ test('complete Load WhatsApp share targets broker and includes operational detai
   assert.equal(url.host, 'wa.me');
   assert.equal(url.pathname, '/919876543210');
   assert.match(decodeURIComponent(url.searchParams.get('text')), /Status: In Transit/);
-  assert.match(share.message, /E-Way Bill: EWB-123/);
-  assert.match(share.message, /Valid Till:/);
+  assert.match(share.message, /E-Way Bills:\n1\. EWB-123 - Exp: 14\/12\/2026/);
 });
 
 test('Load WhatsApp share includes a present memo next to LR and omits blank or historical memo values', () => {
@@ -68,4 +67,33 @@ test('dangling Broker and Party references share historical snapshot names and c
   assert.match(share.message, /Consignee: Snapshot Receiver/);
   assert.match(share.message, /Consignee Contact: 9222222222/);
   assert.doesNotMatch(share.message, /undefined|null/);
+});
+
+test('Load WhatsApp includes all plural loading and unloading points in user order', () => {
+  const share = buildLoadWhatsAppShare({
+    lrNumber: 'LR-POINTS', from: 'Origin', to: 'Destination', status: 'in_transit',
+    loadingPoints: ['Malad', 'Bhiwandi', 'Vashi'], unloadingPoints: ['Medak', 'Hyderabad'],
+  });
+  assert.match(share.message, /Loading: Malad → Bhiwandi → Vashi/);
+  assert.match(share.message, /Unloading: Medak → Hyderabad/);
+  assert.ok(share.message.indexOf('Loading:') < share.message.indexOf('Unloading:'));
+});
+
+test('Load WhatsApp keeps legacy single-point values and omits empty point lines', () => {
+  const historical = buildLoadWhatsAppShare({ lrNumber: 'LR-OLD', loadingPoint: 'Old Warehouse', unloadingPoint: 'Old Gate' });
+  assert.match(historical.message, /Loading: Old Warehouse/);
+  assert.match(historical.message, /Unloading: Old Gate/);
+  const empty = buildLoadWhatsAppShare({ lrNumber: 'LR-EMPTY', loadingPoints: [''], unloadingPoints: [] });
+  assert.doesNotMatch(empty.message, /Loading:|Unloading:|\[\]|undefined|null/);
+});
+
+test('Load WhatsApp includes every E-Way Bill in input order with its own expiry', () => {
+  const share = buildLoadWhatsAppShare({
+    lrNumber: 'LR-EWAY', from: 'Origin', to: 'Destination',
+    ewayBills: [
+      { number: '001234567890', expiryDate: '2026-12-24T18:29:59.999Z' },
+      { number: '987654321098', expiryDate: '2026-12-26T18:29:59.999Z' },
+    ],
+  });
+  assert.match(share.message, /E-Way Bills:\n1\. 001234567890 - Exp: 24\/12\/2026\n2\. 987654321098 - Exp: 26\/12\/2026/);
 });

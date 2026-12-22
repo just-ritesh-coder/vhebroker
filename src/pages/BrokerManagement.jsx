@@ -4,7 +4,7 @@ import {
   Plus, Eye, Pencil, Users, Truck, MapPin, MessageCircle,
   Weight, ChevronDown, ChevronUp, Power, AlertTriangle,
   Building2, Phone, FileText, Route, Filter, X, RotateCcw,
-  MoreVertical, Archive, Loader2, Trash2,
+  MoreVertical, Archive, Loader2, Trash2, PhoneCall,
 } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import StatCard from '../components/StatCard';
@@ -23,6 +23,7 @@ import { vehicleService } from '../services/vehicleService';
 import { brokerRoutesForForm, createBrokerRoute, removeBrokerRoute, routeCapabilityLabel, ROUTE_CAPACITY_UNITS, ROUTE_VEHICLE_TYPES, serializeBrokerRoutes, validateBrokerRoutes } from '../utils/brokerRoutes.mjs';
 import { openWhatsApp as launchWhatsApp } from '../services/platform.mjs';
 import { getWhatsAppEnquiryUrl } from '../utils/routeEnquiry.mjs';
+import { driverTelUri } from '../utils/driverPhone.mjs';
 import { summarizeRouteFleet } from '../utils/routeFleet.mjs';
 import { brokerPayload } from '../utils/brokerPayload.mjs';
 import {
@@ -1091,9 +1092,14 @@ export default function BrokerManagement() {
               <Pencil className="w-3.5 h-3.5" /> Edit Broker
             </button>}
             {selected && (
-              <button onClick={() => openWhatsApp(selected)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors shadow-sm">
-                <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
-              </button>
+              <>
+                {driverTelUri(selected.mobile) && <a href={driverTelUri(selected.mobile)} aria-label={`Call ${selected.company_name || selected.companyName || selected.contact_person || selected.contactPerson || 'broker'}`} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-navy-700 bg-white rounded-lg hover:bg-navy-50 transition-colors border border-navy-200">
+                  <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" /> Call
+                </a>}
+                <button onClick={() => openWhatsApp(selected)} className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 transition-colors shadow-sm">
+                  <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                </button>
+              </>
             )}
           </div>
           <SecondaryButton onClick={closeView}>Close</SecondaryButton>
@@ -1178,6 +1184,7 @@ function BrokerCard({
   const menuRef = useRef(null);
 
   const b = broker;
+  const callHref = driverTelUri(b.mobile);
   const hasFleet = !!fleet && Array.isArray(fleet.types) && fleet.types.length > 0;
   const routeCapabilities = (Array.isArray(b.routes) ? b.routes : [])
     .map((route) => ({ route, label: routeCapabilityLabel(route) }))
@@ -1301,6 +1308,13 @@ function BrokerCard({
           >
             <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
           </button>
+          {callHref && <a
+            href={callHref}
+            aria-label={`Call ${b.company_name || b.companyName || b.contact_person || b.contactPerson || 'broker'}`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-navy-700 bg-white rounded-lg hover:bg-navy-50 transition-colors border border-navy-200"
+          >
+            <PhoneCall className="w-3.5 h-3.5" aria-hidden="true" /> Call
+          </a>}
         </div>
 
         {/* â‹¯ Overflow Menu */}

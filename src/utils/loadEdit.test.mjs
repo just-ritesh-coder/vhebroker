@@ -5,6 +5,8 @@ import { buildLoadEditPayload, correctedIndiaTimestamp, loadToForm, validateLoad
 const record = {
   _id: 'load-id', status: 'completed', from: 'Bhiwandi', to: 'Lucknow', lrNumber: 'LR-42', memoNumber: 'VHE/26-27/145',
   packageQuantity: 10, weight: 2.5, weightUnit: 'MT',
+  loadingPoint: 'Old Loading', unloadingPoint: 'Old Unloading',
+  ewayBillNumber: '000123456789', ewayBillExpiresAt: '2026-12-24T18:29:00.000Z',
   consignor: { party: 'party-a', name: 'Party A', contactNumber: '9876543210' }, consignee: { party: null, name: 'Manual Receiver', contactNumber: '9123456789' },
   broker: 'broker-a', brokerSnapshot: { broker: 'broker-a', companyName: 'Broker A' },
   loadedAt: '2026-12-01T04:30:00.000Z', unloadedAt: '2026-12-01T10:00:00.000Z',
@@ -22,6 +24,9 @@ test('maps existing Load and linked/manual references into edit form', () => {
   assert.deepEqual(form.consignor, { party: 'party-a', name: 'Party A', contactNumber: '9876543210' });
   assert.deepEqual(form.consignee, { party: '', name: 'Manual Receiver', contactNumber: '9123456789' });
   assert.equal(form.broker, 'broker-a');
+  assert.deepEqual(form.loadingPoints, ['Old Loading']);
+  assert.deepEqual(form.unloadingPoints, ['Old Unloading']);
+  assert.deepEqual(form.ewayBills, [{ number: '000123456789', expiryDate: '2026-12-24' }]);
 });
 
 test('dangling Party and Broker references retain their Load snapshot labels in edit form', () => {
@@ -70,9 +75,52 @@ test('current operational timestamps map into the Admin correction form', () => 
 test('unrelated edits omit unchanged operational dates and preserve their exact timestamps', () => {
   const form = loadToForm(record);
   const payload = buildLoadEditPayload(form);
-  assert.deepEqual(Object.keys(payload).sort(), ['broker', 'consignee', 'consignor', 'driverMobile', 'ewayBillExpiresAt', 'ewayBillNumber', 'from', 'loadingPoint', 'lrNumber', 'memoNumber', 'packageQuantity', 'to', 'unloadingPoint', 'vehicleNumber', 'weight', 'weightUnit'].sort());
+  assert.deepEqual(Object.keys(payload).sort(), ['broker', 'consignee', 'consignor', 'driverMobile', 'from', 'loadingPoints', 'lrNumber', 'memoNumber', 'packageQuantity', 'to', 'unloadingPoints', 'vehicleNumber', 'weight', 'weightUnit'].sort());
+  assert.equal('ewayBills' in payload, false);
+  assert.deepEqual(payload.loadingPoints, ['Old Loading']);
+  assert.deepEqual(payload.unloadingPoints, ['Old Unloading']);
   for (const field of ['_id', 'createdBy', 'createdAt', 'history', 'status', 'brokerSnapshot', 'updatedBy']) assert.equal(field in payload, false);
   assert.equal(payload.memoNumber, 'VHE/26-27/145');
+});
+
+test('plural Load points hydrate and preserve user order in Edit Load payloads', () => {
+  const form = loadToForm({ ...record, loadingPoints: ['Malad', 'Bhiwandi'], unloadingPoints: ['Medak', 'Hyderabad'] });
+  assert.deepEqual(form.loadingPoints, ['Malad', 'Bhiwandi']);
+  assert.deepEqual(form.unloadingPoints, ['Medak', 'Hyderabad']);
+  assert.deepEqual(buildLoadEditPayload(form).loadingPoints, ['Malad', 'Bhiwandi']);
+  assert.deepEqual(buildLoadEditPayload(form).unloadingPoints, ['Medak', 'Hyderabad']);
+});
+
+test('legacy singular points remain editable and adding another point emits canonical arrays', () => {
+  const form = loadToForm({ ...record, loadingPoint: ' MALAD ', unloadingPoint: ' MEDAK ' });
+  form.loadingPoints.push('BHIWANDI');
+  form.unloadingPoints.push('HYDERABAD');
+  const payload = buildLoadEditPayload(form);
+  assert.deepEqual(payload.loadingPoints, ['MALAD', 'BHIWANDI']);
+  assert.deepEqual(payload.unloadingPoints, ['MEDAK', 'HYDERABAD']);
+  assert.equal('loadedAt' in payload, false);
+  assert.equal('unloadedAt' in payload, false);
+  assert.equal('status' in payload, false);
+});
+
+test('legacy singular E-Way Bill hydrates without changing an unrelated Edit Load payload', () => {
+  const legacy = loadToForm({ ...record, ewayBillNumber: '000123456789', ewayBillExpiresAt: '2026-12-24T18:29:59.999Z' });
+  assert.deepEqual(legacy.ewayBills, [{ number: '000123456789', expiryDate: '2026-12-24' }]);
+  assert.equal('ewayBills' in buildLoadEditPayload(legacy), false);
+});
+
+test('editing E-Way bills sends ordered string numbers and existing India end-of-day expiries', () => {
+  const form = loadToForm(record);
+  form.ewayBills = [
+    { number: '001234567890', expiryDate: '2026-12-24' },
+    { number: '987654321098', expiryDate: '2026-12-26' },
+  ];
+  assert.deepEqual(buildLoadEditPayload(form).ewayBills, [
+    { number: '001234567890', expiryDate: '2026-12-24T23:59:00+05:30' },
+    { number: '987654321098', expiryDate: '2026-12-26T23:59:00+05:30' },
+  ]);
+  form.ewayBills[1].number = form.ewayBills[0].number;
+  assert.match(validateLoadEdit(form, 'pending_loading').ewayBills, /unique/);
 });
 
 test('historical Loads without memoNumber map and edit as blank text', () => {

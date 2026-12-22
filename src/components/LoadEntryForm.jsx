@@ -8,8 +8,10 @@ import { lrPartyService } from '../services/lrPartyService';
 import { lrBrokerService } from '../services/lrBrokerService';
 import { loadService } from '../services/loadService';
 import { buildLoadEditPayload, loadToForm, validateLoadEdit } from '../utils/loadEdit.mjs';
+import { MAX_LOAD_POINTS, addLoadPoint, cleanLoadPoints, removeLoadPoint } from '../utils/loadPoints.mjs';
+import { MAX_EWAY_BILLS, addEwayBill, cleanEwayBills, removeEwayBill, validateEwayBills } from '../utils/ewayBills.mjs';
 
-const EMPTY = { from: '', to: '', lrNumber: '', memoNumber: '', packageQuantity: '', weight: '', weightUnit: 'KG', consignor: { party: null, name: '', contactNumber: '' }, loadingPoint: '', consignee: { party: null, name: '', contactNumber: '' }, unloadingPoint: '', vehicleNumber: '', driverMobile: '', lrBroker: { name: '', contactNumber: '' }, broker: '', brokerSnapshotOriginal: { name: '', companyName: '', mobile: '' }, brokerSnapshotChanged: false, ewayBillNumber: '', ewayBillExpiresAt: '', loadedAt: '', unloadedAt: '' };
+const EMPTY = { from: '', to: '', lrNumber: '', memoNumber: '', packageQuantity: '', weight: '', weightUnit: 'KG', consignor: { party: null, name: '', contactNumber: '' }, loadingPoints: [''], consignee: { party: null, name: '', contactNumber: '' }, unloadingPoints: [''], vehicleNumber: '', driverMobile: '', lrBroker: { name: '', contactNumber: '' }, broker: '', brokerSnapshotOriginal: { name: '', companyName: '', mobile: '' }, brokerSnapshotChanged: false, ewayBills: [{ number: '', expiryDate: '' }], loadedAt: '', unloadedAt: '' };
 const localTimestamp = (date, time, endOfDay = false) => date ? `${date}T${time || (endOfDay ? '23:59' : '00:00')}:00+05:30` : null;
 
 function LRPartyAutocomplete({ label, value, onChange, error, id }) {
@@ -80,7 +82,20 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
   const [form, setForm] = useState(EMPTY); const [errors, setErrors] = useState({}); const [saving, setSaving] = useState(false); const savingRef = useRef(false);
   useEffect(() => { if (isOpen) { setForm(load ? loadToForm(load) : EMPTY); setErrors({}); } }, [isOpen, load]);
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
-  function validateCreate() { const next = {}; for (const field of ['from', 'to', 'lrNumber']) if (!form[field].trim()) next[field] = 'Required'; if (form.packageQuantity !== '' && Number(form.packageQuantity) < 0) next.packageQuantity = 'Must be non-negative'; if (form.weight !== '' && Number(form.weight) < 0) next.weight = 'Must be non-negative'; if (form.driverMobile && !/^[6-9]\d{9}$/.test(form.driverMobile.replace(/\D/g, ''))) next.driverMobile = 'Enter a valid 10-digit mobile'; setErrors(next); return Object.keys(next).length === 0; }
+  const setPoint = (field, index, value) => setForm((current) => ({ ...current, [field]: current[field].map((point, pointIndex) => pointIndex === index ? value : point) }));
+  const addPoint = (field) => setForm((current) => ({ ...current, [field]: addLoadPoint(current[field]) }));
+  const removePoint = (field, index) => setForm((current) => ({ ...current, [field]: removeLoadPoint(current[field], index) }));
+  const setEwayBill = (index, key, value) => setForm((current) => ({ ...current, ewayBills: current.ewayBills.map((bill, billIndex) => billIndex === index ? { ...bill, [key]: value } : bill) }));
+  const addEwayBillRow = () => setForm((current) => ({ ...current, ewayBills: addEwayBill(current.ewayBills) }));
+  const removeEwayBillRow = (index) => setForm((current) => ({ ...current, ewayBills: removeEwayBill(current.ewayBills, index) }));
+  const pointList = (field, label, placeholder) => <div className="min-w-0 space-y-2">
+    {form[field].map((point, index) => <div key={`${field}-${index}`} className="flex min-w-0 items-end gap-2">
+      <div className="min-w-0 flex-1"><CityAutocomplete id={`load-entry-${field}-${index + 1}`} label={`${label} ${index + 1}`} placeholder={placeholder} value={point || ''} onChange={(value) => setPoint(field, index, value)} minChars={2} /></div>
+      {form[field].length > 1 && <button type="button" aria-label={`Remove ${label} ${index + 1}`} className="mb-0.5 min-h-11 shrink-0 rounded-lg px-3 text-sm font-medium text-slate-600 hover:bg-slate-100" onClick={() => removePoint(field, index)}>Remove</button>}
+    </div>)}
+    {form[field].length < MAX_LOAD_POINTS && <button type="button" className="min-h-11 rounded-lg px-2 text-sm font-semibold text-navy-700 hover:bg-slate-50" onClick={() => addPoint(field)}>+ Add Point</button>}
+  </div>;
+  function validateCreate() { const next = {}; for (const field of ['from', 'to', 'lrNumber']) if (!form[field].trim()) next[field] = 'Required'; if (form.packageQuantity !== '' && Number(form.packageQuantity) < 0) next.packageQuantity = 'Must be non-negative'; if (form.weight !== '' && Number(form.weight) < 0) next.weight = 'Must be non-negative'; if (form.driverMobile && !/^[6-9]\d{9}$/.test(form.driverMobile.replace(/\D/g, ''))) next.driverMobile = 'Enter a valid 10-digit mobile'; const ewayError = validateEwayBills(form.ewayBills); if (ewayError) next.ewayBills = ewayError; setErrors(next); return Object.keys(next).length === 0; }
   async function submit(event) {
     event.preventDefault();
     if (savingRef.current) return;
@@ -93,7 +108,7 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
         showToast('Load updated successfully.', 'success'); onClose(); onUpdated();
       } else {
         onCreateStarted?.();
-        const data = { from: form.from.trim(), to: form.to.trim(), lrNumber: form.lrNumber.trim(), memoNumber: form.memoNumber.trim(), packageQuantity: form.packageQuantity === '' ? undefined : Number(form.packageQuantity), weight: form.weight === '' ? undefined : Number(form.weight), weightUnit: form.weightUnit, consignor: { name: form.consignor.name.trim(), contactNumber: form.consignor.contactNumber.trim() }, loadingPoint: form.loadingPoint.trim(), consignee: { name: form.consignee.name.trim(), contactNumber: form.consignee.contactNumber.trim() }, unloadingPoint: form.unloadingPoint.trim(), vehicleNumber: form.vehicleNumber.trim(), driverMobile: form.driverMobile.replace(/\D/g, ''), lrBroker: { name: form.lrBroker.name.trim(), contactNumber: form.lrBroker.contactNumber.trim() }, ewayBillNumber: form.ewayBillNumber.trim(), ewayBillExpiresAt: form.ewayBillExpiresAt ? localTimestamp(form.ewayBillExpiresAt, '23:59', true) : undefined };
+        const data = { from: form.from.trim(), to: form.to.trim(), lrNumber: form.lrNumber.trim(), memoNumber: form.memoNumber.trim(), packageQuantity: form.packageQuantity === '' ? undefined : Number(form.packageQuantity), weight: form.weight === '' ? undefined : Number(form.weight), weightUnit: form.weightUnit, consignor: { name: form.consignor.name.trim(), contactNumber: form.consignor.contactNumber.trim() }, loadingPoints: cleanLoadPoints(form.loadingPoints), consignee: { name: form.consignee.name.trim(), contactNumber: form.consignee.contactNumber.trim() }, unloadingPoints: cleanLoadPoints(form.unloadingPoints), vehicleNumber: form.vehicleNumber.trim(), driverMobile: form.driverMobile.replace(/\D/g, ''), lrBroker: { name: form.lrBroker.name.trim(), contactNumber: form.lrBroker.contactNumber.trim() }, ewayBills: cleanEwayBills(form.ewayBills).map((bill) => ({ number: bill.number, expiryDate: localTimestamp(bill.expiryDate, '23:59', true) })) };
         const createdLoad = await loadService.create(data);
         showToast('Load entry created successfully.', 'success'); setForm(EMPTY); setErrors({}); onClose(); onCreated?.(createdLoad);
       }
@@ -122,11 +137,11 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
           </section>
           <section className="space-y-3 border-t border-slate-100 pt-4"><h3 className="text-sm font-semibold text-slate-800">Consignor &amp; Loading</h3><div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <LRPartyAutocomplete id="load-entry-consignor" label="Consignor Party Name" value={form.consignor} onChange={(value) => set('consignor', value)} error={errors.consignor} />
-            <CityAutocomplete id="load-entry-loading" label="Loading Point" placeholder="e.g. Bhiwandi Godown" value={form.loadingPoint} onChange={(value) => set('loadingPoint', value)} minChars={2} />
+            {pointList('loadingPoints', 'Loading Point', 'e.g. Bhiwandi Godown')}
           </div></section>
           <section className="space-y-3 border-t border-slate-100 pt-4"><h3 className="text-sm font-semibold text-slate-800">Consignee &amp; Unloading</h3><div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <LRPartyAutocomplete id="load-entry-consignee" label="Consignee Party Name" value={form.consignee} onChange={(value) => set('consignee', value)} error={errors.consignee} />
-            <CityAutocomplete id="load-entry-unloading" label="Unloading Point" placeholder="e.g. Bangalore" value={form.unloadingPoint} onChange={(value) => set('unloadingPoint', value)} minChars={2} />
+            {pointList('unloadingPoints', 'Unloading Point', 'e.g. Bangalore')}
           </div></section>
           <section className="space-y-3 border-t border-slate-100 pt-4"><h3 className="text-sm font-semibold text-slate-800">Vehicle Details</h3><div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <FormInput id="load-entry-vehicle" label="Vehicle Number" placeholder="KA-10-A-6789" value={form.vehicleNumber} onChange={(event) => set('vehicleNumber', event.target.value)} error={errors.vehicleNumber} />
@@ -135,9 +150,15 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
           <section className="space-y-3 border-t border-slate-100 pt-4"><div className="flex items-baseline justify-between"><h3 className="text-sm font-semibold text-slate-800">Broker</h3><span className="text-xs text-slate-500">Optional</span></div>
             <LRBrokerAutocomplete value={form.lrBroker} onChange={(value) => { set('lrBroker', value); if (editing) set('brokerSnapshotChanged', true); }} />
           </section>
-          <section className="space-y-3 border-t border-slate-100 pt-4"><h3 className="text-sm font-semibold text-slate-800">E-Way Bill &amp; Load Date</h3><div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <FormInput id="load-entry-eway" label="E-Way Bill Number" value={form.ewayBillNumber} onChange={(event) => set('ewayBillNumber', event.target.value)} />
-            <FormInput id="load-entry-eway-expiry" label="E-Way Bill Expiry" type="date" value={form.ewayBillExpiresAt} onChange={(event) => set('ewayBillExpiresAt', event.target.value)} />
+          <section className="space-y-3 border-t border-slate-100 pt-4"><h3 className="text-sm font-semibold text-slate-800">E-Way Bills &amp; Load Date</h3>
+            <div className="space-y-3">{form.ewayBills.map((bill, index) => <div key={`eway-${index}`} className="grid min-w-0 grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+              <FormInput id={`load-entry-eway-number-${index + 1}`} label={`E-Way Bill ${index + 1} Number`} type="text" inputMode="numeric" value={bill.number || ''} onChange={(event) => setEwayBill(index, 'number', event.target.value)} />
+              <FormInput id={`load-entry-eway-expiry-${index + 1}`} label="Expiry Date" type="date" value={bill.expiryDate || ''} onChange={(event) => setEwayBill(index, 'expiryDate', event.target.value)} />
+              {form.ewayBills.length > 1 && <button type="button" aria-label={`Remove E-Way Bill ${index + 1}`} className="mb-0.5 min-h-11 rounded-lg px-3 text-sm font-medium text-slate-600 hover:bg-slate-100" onClick={() => removeEwayBillRow(index)}>Remove</button>}
+            </div>)}</div>
+            {form.ewayBills.length < MAX_EWAY_BILLS && <button type="button" className="min-h-11 rounded-lg px-2 text-sm font-semibold text-navy-700 hover:bg-slate-50" onClick={addEwayBillRow}>+ Add E-Way Bill</button>}
+            {errors.ewayBills && <p className="text-xs text-red-500" role="alert">{errors.ewayBills}</p>}
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {editing && <FormInput id="load-entry-loaded-at" label="Loading Date" type="date" value={form.loadedAt || ''} onChange={(event) => set('loadedAt', event.target.value)} error={errors.loadedAt} />}
             {editing && <FormInput id="load-entry-unloaded-at" label="Delivery Date" type="date" value={form.unloadedAt || ''} onChange={(event) => set('unloadedAt', event.target.value)} error={errors.unloadedAt} />}
           </div></section>

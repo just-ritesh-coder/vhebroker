@@ -6,6 +6,7 @@ const ProposalEmailLogSchema = new mongoose.Schema(
     partyNameSnapshot: { type: String, trim: true, default: undefined },
     recipientEmail: { type: String, required: true, trim: true, lowercase: true },
     trigger: { type: String, enum: ['manual', 'scheduled'], required: true, index: true },
+    emailFormat: { type: String, enum: ['first_time', 'daily'], default: undefined },
     scheduledOccurrence: { type: String, default: null, index: true },
     timestamp: { type: Date, default: Date.now, index: true },
     status: { type: String, enum: ['sent', 'failed'], required: true, index: true },

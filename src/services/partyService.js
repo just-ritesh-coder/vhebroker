@@ -51,8 +51,8 @@ export const partyService = {
     const response = await request(`/parties/${id}/email-logs${query ? `?${query}` : ''}`);
     return response.data;
   },
-  async sendNow(id) {
-    const response = await request(`/parties/${id}/send-now`, { method: 'POST', body: JSON.stringify({}) });
+  async sendNow(id, emailFormat) {
+    const response = await request(`/parties/${id}/send-now`, { method: 'POST', body: JSON.stringify({ emailFormat }) });
     return response.data;
   },
 };

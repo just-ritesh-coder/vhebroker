@@ -1,8 +1,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Party, ProposalEmailLog } = require('../models');
-const { getParties, createParty, updatePartyStatus, updateProposalAutomation, getPartyEmailLogs, getPartyStats, checkPartyDuplicates } = require('../controllers/partyController');
+const { getParties, createParty, updatePartyStatus, updateProposalAutomation, getPartyEmailLogs, getPartyStats, checkPartyDuplicates, sendPartyProposal } = require('../controllers/partyController');
 const partyRoutes = require('../routes/partyRoutes');
+const proposalEmailService = require('../services/proposalEmailService');
+
+test('proposal email format is optional for historical logs and validates current semantic identifiers', () => {
+  const base = { party: '507f1f77bcf86cd799439011', recipientEmail: 'test@example.com', trigger: 'manual', status: 'sent' };
+  assert.equal(new ProposalEmailLog(base).validateSync(), undefined);
+  assert.equal(new ProposalEmailLog({ ...base, emailFormat: 'first_time' }).validateSync(), undefined);
+  assert.equal(new ProposalEmailLog({ ...base, emailFormat: 'daily' }).validateSync(), undefined);
+  assert.match(new ProposalEmailLog({ ...base, emailFormat: 'other' }).validateSync().message, /emailFormat/);
+});
 
 function response() {
   let statusCode = 200;
@@ -13,6 +22,73 @@ function response() {
     result() { return { status: statusCode, body }; },
   };
 }
+
+test('manual proposal send validates the semantic format and logs the format used', async (t) => {
+  const originalDryRun = process.env.PROPOSAL_EMAIL_DRY_RUN;
+  t.after(() => { if (originalDryRun === undefined) delete process.env.PROPOSAL_EMAIL_DRY_RUN; else process.env.PROPOSAL_EMAIL_DRY_RUN = originalDryRun; });
+  process.env.PROPOSAL_EMAIL_DRY_RUN = 'false';
+  const party = { _id: '507f1f77bcf86cd799439011', companyName: 'Test Co', contactPerson: 'Test Contact', email: 'test@example.com' };
+  const sent = []; const logs = [];
+  t.mock.method(Party, 'findById', async () => party);
+  t.mock.method(Party, 'findByIdAndUpdate', async () => party);
+  t.mock.method(proposalEmailService, 'sendProposalEmail', async ({ emailFormat }) => { sent.push(emailFormat); return { provider: 'mock', messageId: `mock-${emailFormat}` }; });
+  t.mock.method(ProposalEmailLog, 'create', async (entry) => { logs.push(entry); return entry; });
+
+  for (const [accountType, emailFormat] of [['admin', 'first_time'], ['admin', 'daily'], ['employee', 'daily']]) {
+    const res = response();
+    await sendPartyProposal({ params: { id: party._id }, body: { emailFormat }, identity: { accountType } }, res, (error) => { throw error; });
+    assert.equal(res.result().status, 200);
+  }
+  assert.deepEqual(sent, ['first_time', 'daily', 'daily']);
+  assert.deepEqual(logs.map((entry) => entry.emailFormat), ['first_time', 'daily', 'daily']);
+  assert.ok(logs.every((entry) => entry.trigger === 'manual' && entry.status === 'sent'));
+});
+
+test('manual send rejects unknown formats, arbitrary attachment input, and Employee first-time format', async (t) => {
+  const originalDryRun = process.env.PROPOSAL_EMAIL_DRY_RUN;
+  t.after(() => { if (originalDryRun === undefined) delete process.env.PROPOSAL_EMAIL_DRY_RUN; else process.env.PROPOSAL_EMAIL_DRY_RUN = originalDryRun; });
+  process.env.PROPOSAL_EMAIL_DRY_RUN = 'false';
+  t.mock.method(proposalEmailService, 'sendProposalEmail', () => assert.fail('invalid or unauthorized requests must not send'));
+  for (const [identity, body, expectedStatus] of [
+    [{ accountType: 'admin' }, { emailFormat: 'other' }, 400],
+    [{ accountType: 'admin' }, { emailFormat: 'daily', attachments: ['C:\\secret.pdf'] }, 400],
+    [{ accountType: 'employee' }, { emailFormat: 'first_time' }, 403],
+  ]) {
+    const res = response();
+    await sendPartyProposal({ params: { id: '507f1f77bcf86cd799439011' }, body, identity }, res, (error) => { throw error; });
+    assert.equal(res.result().status, expectedStatus);
+  }
+});
+
+test('manual send preserves dry-run protection and never calls the provider', async (t) => {
+  const originalDryRun = process.env.PROPOSAL_EMAIL_DRY_RUN;
+  t.after(() => { if (originalDryRun === undefined) delete process.env.PROPOSAL_EMAIL_DRY_RUN; else process.env.PROPOSAL_EMAIL_DRY_RUN = originalDryRun; });
+  process.env.PROPOSAL_EMAIL_DRY_RUN = 'true';
+  const party = { _id: '507f1f77bcf86cd799439011', companyName: 'Test Co', email: 'test@example.com' };
+  t.mock.method(Party, 'findById', async () => party);
+  t.mock.method(proposalEmailService, 'sendProposalEmail', () => assert.fail('dry-run must block send'));
+  const res = response();
+  await sendPartyProposal({ params: { id: party._id }, body: { emailFormat: 'daily' }, identity: { accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 503);
+});
+
+test('manual attachment failure is logged with its selected format and a path-free actionable reason', async (t) => {
+  const originalDryRun = process.env.PROPOSAL_EMAIL_DRY_RUN;
+  t.after(() => { if (originalDryRun === undefined) delete process.env.PROPOSAL_EMAIL_DRY_RUN; else process.env.PROPOSAL_EMAIL_DRY_RUN = originalDryRun; });
+  process.env.PROPOSAL_EMAIL_DRY_RUN = 'false';
+  const party = { _id: '507f1f77bcf86cd799439011', companyName: 'Test Co', email: 'test@example.com' };
+  let log;
+  t.mock.method(Party, 'findById', async () => party);
+  t.mock.method(Party, 'findByIdAndUpdate', async () => party);
+  t.mock.method(proposalEmailService, 'sendProposalEmail', async () => { throw Object.assign(new Error('local path unavailable'), { code: 'EMAIL_ATTACHMENT_UNAVAILABLE' }); });
+  t.mock.method(ProposalEmailLog, 'create', async (entry) => { log = entry; return entry; });
+  const res = response();
+  await sendPartyProposal({ params: { id: party._id }, body: { emailFormat: 'first_time' }, identity: { accountType: 'admin' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 502);
+  assert.equal(log.emailFormat, 'first_time');
+  assert.match(log.failureReason, /EMAIL_ATTACHMENT_UNAVAILABLE/);
+  assert.doesNotMatch(log.failureReason, /local path unavailable|[A-Z]:\\/);
+});
 
 test('lists parties with search, status and pagination', async (t) => {
   let receivedQuery;

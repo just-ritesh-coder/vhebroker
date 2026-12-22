@@ -24,12 +24,12 @@ function createSmtpProvider({ env = process.env } = {}) {
   const from = required(env, 'SMTP_FROM');
   return {
     name: 'smtp',
-    async send({ to, subject, text, headers, attachments }) {
+    async send({ to, subject, text, html, headers, attachments }) {
       const smtpAttachments = (attachments || []).map((attachment) => ({
         ...attachment,
         content: Buffer.from(String(attachment.content || ''), 'base64'),
       }));
-      const info = await transport.sendMail({ from, to, subject, text, headers, attachments: smtpAttachments });
+      const info = await transport.sendMail({ from, to, subject, text, html, headers, attachments: smtpAttachments });
       return { success: true, provider: 'smtp', messageId: String(info?.messageId || '') };
     },
   };
@@ -48,7 +48,7 @@ function createBrevoProvider({ env = process.env, fetchImpl = globalThis.fetch, 
 
   return {
     name: 'brevo',
-    async send({ to, subject, text, headers, attachments }) {
+    async send({ to, subject, text, html, headers, attachments }) {
       if (!EMAIL_RE.test(String(to || '').trim())) {
         throw Object.assign(new Error('Recipient email is invalid'), { code: 'INVALID_RECIPIENT_EMAIL' });
       }
@@ -64,6 +64,7 @@ function createBrevoProvider({ env = process.env, fetchImpl = globalThis.fetch, 
             to: [{ email: String(to).trim() }],
             subject,
             textContent: text,
+            htmlContent: html,
             ...(headers ? { headers } : {}),
             attachment: (attachments || []).map((attachment) => ({ name: attachment.filename, content: attachment.content })),
           }),

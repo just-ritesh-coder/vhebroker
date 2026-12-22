@@ -27,12 +27,17 @@ test('New Load route and operational points use string-valued shared autocomplet
   for (const [id, key] of [
     ['load-entry-from', 'from'],
     ['load-entry-to', 'to'],
-    ['load-entry-loading', 'loadingPoint'],
-    ['load-entry-unloading', 'unloadingPoint'],
   ]) {
     assert.match(form, new RegExp(`<CityAutocomplete id="${id}"[^>]*value=\\{form\\.${key}\\}`));
     assert.match(form, new RegExp(`set\\('${key}', value\\)`));
   }
+  assert.match(form, /<CityAutocomplete id=\{`load-entry-\$\{field\}-\$\{index \+ 1\}`\} label=\{`\$\{label\} \$\{index \+ 1\}`\}/);
+  assert.match(form, /pointList\('loadingPoints', 'Loading Point'/);
+  assert.match(form, /pointList\('unloadingPoints', 'Unloading Point'/);
+  assert.match(form, /loadingPoints: \[''\]/);
+  assert.match(form, /unloadingPoints: \[''\]/);
+  assert.match(form, /MAX_LOAD_POINTS/);
+  assert.match(form, /\+ Add Point/);
 });
 
 test('Broker and Party cities use autocomplete while their addresses remain regular text inputs', () => {

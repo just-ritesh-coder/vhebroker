@@ -12,10 +12,15 @@ function indiaDayBounds(now = new Date()) {
 function ewayExpiryFilter(status, now = new Date()) {
   const { start, end } = indiaDayBounds(now);
   const number = { $exists: true, $nin: ['', null] };
-  if (status === 'expired') return { ewayBillNumber: number, ewayBillExpiresAt: { $lt: now } };
-  if (status === 'expiresToday') return { ewayBillNumber: number, ewayBillExpiresAt: { $gte: new Date(Math.max(now.getTime(), start.getTime())), $lt: end } };
-  if (status === 'expiringSoon') return { ewayBillNumber: number, ewayBillExpiresAt: { $gte: end, $lte: new Date(now.getTime() + WARNING_MS) } };
-  return null;
+  let expiry;
+  if (status === 'expired') expiry = { $lt: now };
+  else if (status === 'expiresToday') expiry = { $gte: new Date(Math.max(now.getTime(), start.getTime())), $lt: end };
+  else if (status === 'expiringSoon') expiry = { $gte: end, $lte: new Date(now.getTime() + WARNING_MS) };
+  else return null;
+  return { $or: [
+    { ewayBillNumber: number, ewayBillExpiresAt: expiry },
+    { ewayBills: { $elemMatch: { number, expiryDate: expiry } } },
+  ] };
 }
 
 function activeEwayFilter(status, now = new Date()) {

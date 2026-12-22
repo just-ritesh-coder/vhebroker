@@ -135,12 +135,14 @@ export default function PartyManagement() {
   const [logsLoading, setLogsLoading] = useState(false);
   const [sendingNow, setSendingNow] = useState(false);
   const [confirmingSend, setConfirmingSend] = useState(null);
+  const [emailFormat, setEmailFormat] = useState('first_time');
   const [permanentDeleteTarget, setPermanentDeleteTarget] = useState(null);
   const [permanentDeleteStep, setPermanentDeleteStep] = useState(1);
   const [permanentDeleteConfirmation, setPermanentDeleteConfirmation] = useState('');
   const [permanentDeleteError, setPermanentDeleteError] = useState('');
   const [permanentDeleteLoading, setPermanentDeleteLoading] = useState(false);
   const permanentDeleteInFlight = useRef(false);
+  const sendInFlight = useRef(false);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [saving, setSaving] = useState(false);
   const [searchParams] = useSearchParams();
@@ -275,16 +277,20 @@ export default function PartyManagement() {
       showToast('Email address required', 'error');
       return;
     }
-    if (!sendingNow) setConfirmingSend(party);
+    if (!sendingNow) {
+      setEmailFormat(isAdmin ? 'first_time' : 'daily');
+      setConfirmingSend(party);
+    }
   }
 
   async function confirmSend() {
     const party = confirmingSend;
-    if (!party || sendingNow) return;
+    if (!party || sendingNow || sendInFlight.current || !['first_time', 'daily'].includes(emailFormat)) return;
+    sendInFlight.current = true;
     const partyId = party._id || party.id;
     setSendingNow(true);
     try {
-      await partyService.sendNow(partyId);
+      await partyService.sendNow(partyId, emailFormat);
       const [profile, activity] = await Promise.all([
         partyService.getById(partyId),
         partyService.emailLogs(partyId),
@@ -295,9 +301,9 @@ export default function PartyManagement() {
         setLogs(activity?.logs || []);
       }
       setConfirmingSend(null);
-      showToast(`Proposal sent successfully to ${party.email}`, 'success');
+      showToast(`${emailFormat === 'first_time' ? 'First-Time / Introduction' : 'Daily'} email sent successfully to ${party.email}`, 'success');
     } catch (err) { showToast(err.message || 'Failed to send proposal email', 'error'); }
-    finally { setSendingNow(false); }
+    finally { sendInFlight.current = false; setSendingNow(false); }
   }
 
   return (
@@ -360,7 +366,7 @@ export default function PartyManagement() {
               </div>
               <div className="border-t border-slate-100 pt-4">
                 <h4 className="text-sm font-semibold text-slate-700">Proposal Email Activity</h4>
-                {logsLoading ? <p className="text-xs text-slate-500 mt-3">Loading activity…</p> : logs.length === 0 ? <p className="text-xs text-slate-500 mt-3">No proposal email activity yet.</p> : <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">{logs.map((log) => <div key={log._id} className="flex items-start justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs"><div><p className="font-semibold text-slate-700">{formatAutomationDate(log.timestamp)} — <span className={log.status === 'sent' ? 'text-emerald-700' : 'text-rose-700'}>{log.status === 'sent' ? 'Sent' : 'Failed'}</span></p><p className="text-slate-500">{log.trigger === 'scheduled' ? 'Scheduled' : 'Manual'} · {log.recipientEmail}</p>{log.failureReason && <p className="text-rose-600 mt-0.5">{log.failureReason}</p>}</div></div>)}</div>}
+                {logsLoading ? <p className="text-xs text-slate-500 mt-3">Loading activity…</p> : logs.length === 0 ? <p className="text-xs text-slate-500 mt-3">No proposal email activity yet.</p> : <div className="mt-3 space-y-2 max-h-48 overflow-y-auto">{logs.map((log) => <div key={log._id} className="flex items-start justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-xs"><div><p className="font-semibold text-slate-700">{formatAutomationDate(log.timestamp)} — <span className={log.status === 'sent' ? 'text-emerald-700' : 'text-rose-700'}>{log.status === 'sent' ? 'Sent' : 'Failed'}</span></p><p className="text-slate-500">{log.trigger === 'scheduled' ? 'Scheduled' : 'Manual'}{log.emailFormat ? ` · ${log.emailFormat === 'first_time' ? 'First-Time / Introduction' : 'Daily'}` : ''} · {log.recipientEmail}</p>{log.failureReason && <p className="text-rose-600 mt-0.5">{log.failureReason}</p>}</div></div>)}</div>}
               </div>
               {viewing.notes && <div className="min-w-0 border-t border-slate-100 pt-4"><p className="text-xs font-semibold uppercase text-slate-400">Notes</p><p className="mt-1 break-words whitespace-pre-wrap text-sm text-slate-700 [overflow-wrap:anywhere]">{viewing.notes}</p></div>}
               {!isEmployee && <div className="flex flex-wrap justify-between gap-2">{isAdmin && <DangerButton className="min-h-11" onClick={() => requestPermanentDelete(viewing)}><Trash2 className="w-4 h-4 shrink-0" /> Permanently Delete</DangerButton>}<SecondaryButton className="min-h-11" onClick={() => { setViewing(null); openEdit(viewing); }}><Pencil className="w-4 h-4" /> Edit</SecondaryButton></div>}
@@ -392,13 +398,24 @@ export default function PartyManagement() {
           </div>
         </div>}
       </Modal>
-      <Modal isOpen={Boolean(confirmingSend)} onClose={() => { if (!sendingNow) setConfirmingSend(null); }} title="Send Proposal" size="sm">
+      <Modal isOpen={Boolean(confirmingSend)} onClose={() => { if (!sendingNow) setConfirmingSend(null); }} title="Select Email Format" size="sm">
         <div className="p-6 space-y-4">
-          <p className="text-sm text-slate-600">Send proposal to <strong className="text-slate-800">{confirmingSend?.email}</strong>?</p>
+          <p className="text-sm text-slate-600">Send to <strong className="text-slate-800">{confirmingSend?.email}</strong>?</p>
           {confirmingSend?.companyName && <p className="text-xs text-slate-500">Company: {confirmingSend.companyName}</p>}
+          <fieldset disabled={sendingNow} className="space-y-2">
+            <legend className="mb-2 text-sm font-semibold text-slate-700">Choose the email format</legend>
+            {isAdmin && <label className={`flex cursor-pointer gap-3 rounded-lg border p-3 ${emailFormat === 'first_time' ? 'border-navy-500 bg-navy-50' : 'border-slate-200'}`}>
+              <input type="radio" name="party-email-format" value="first_time" checked={emailFormat === 'first_time'} onChange={() => setEmailFormat('first_time')} className="mt-1" />
+              <span><span className="block text-sm font-semibold text-slate-800">Format 1 - First-Time / Introduction</span><span className="mt-1 block text-xs text-slate-600">Company Profile + GST + Udyam + PAN + Cancelled Cheque</span></span>
+            </label>}
+            <label className={`flex cursor-pointer gap-3 rounded-lg border p-3 ${emailFormat === 'daily' ? 'border-navy-500 bg-navy-50' : 'border-slate-200'}`}>
+              <input type="radio" name="party-email-format" value="daily" checked={emailFormat === 'daily'} onChange={() => setEmailFormat('daily')} className="mt-1" />
+              <span><span className="block text-sm font-semibold text-slate-800">Format 2 - Daily Email</span><span className="mt-1 block text-xs text-slate-600">Company Profile only</span></span>
+            </label>
+          </fieldset>
           <div className="flex justify-end gap-2">
             <SecondaryButton disabled={sendingNow} onClick={() => setConfirmingSend(null)}>Cancel</SecondaryButton>
-            <PrimaryButton disabled={sendingNow} onClick={confirmSend}>{sendingNow ? 'Sending…' : 'Send Proposal'}</PrimaryButton>
+            <PrimaryButton disabled={sendingNow || !emailFormat} onClick={confirmSend}>{sendingNow ? 'Sending…' : 'Send Email'}</PrimaryButton>
           </div>
         </div>
       </Modal>

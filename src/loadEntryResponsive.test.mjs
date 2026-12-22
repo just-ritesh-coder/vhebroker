@@ -17,5 +17,10 @@ test('New and Edit Load share the responsive structured form layout', () => {
   assert.doesNotMatch(form, /Broker selection mode|Existing Broker|Custom Broker/);
   assert.match(form, /lg:grid-cols-3/);
   assert.match(form, /load-form-footer sticky bottom-0/);
+  assert.match(form, /min-h-11 shrink-0/);
+  assert.match(form, /form\[field\]\.map/);
+  assert.match(form, /\+ Add Point/);
+  assert.match(form, /\+ Add E-Way Bill/);
+  assert.match(form, /grid-cols-1 items-end gap-2 sm:grid-cols-\[minmax\(0,1fr\)_minmax\(0,1fr\)_auto\]/);
   assert.doesNotMatch(form, /load-entry-(?:load|unload)-time/);
 });

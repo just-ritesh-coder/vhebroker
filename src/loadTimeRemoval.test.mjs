@@ -16,7 +16,7 @@ test('New Load has no manual operational date and correction dates are edit-only
   assert.doesNotMatch(form, /id="load-entry-date"|loadDate: form\.loadDate/);
   assert.match(form, /\{editing && <FormInput id="load-entry-loaded-at"/);
   assert.match(form, /\{editing && <FormInput id="load-entry-unloaded-at"/);
-  for (const value of ['load-entry-memo', 'load-entry-loading', 'load-entry-unloading', 'load-entry-eway', 'load-entry-vehicle']) assert.ok(form.includes(value));
+  for (const value of ['load-entry-memo', 'load-entry-${field}-${index + 1}', 'load-entry-eway-number-${index + 1}', 'load-entry-eway-expiry-${index + 1}', 'load-entry-vehicle']) assert.ok(form.includes(value));
   assert.match(form, /<CityAutocomplete id="load-entry-from"/);
   assert.match(form, /<CityAutocomplete id="load-entry-to"/);
 });
@@ -70,6 +70,7 @@ test('timestamps remain authoritative in schema and transitions, and admin updat
 
 test('Load history and manual remark timestamps remain user-visible activity dates', () => {
   assert.match(workflow, /indiaDateTime\(item\.occurredAt\)/);
-  assert.match(workflow, /indiaDateTime\(remark\.createdAt\)/);
-  assert.match(workflow, /Load Updates \/ Remarks/);
+  assert.match(workflow, /const activityEntries = loadActivityEntries\(load\.history, load\.remarks\)/);
+  assert.match(workflow, /Added by: \{actor\}/);
+  assert.doesNotMatch(workflow, /Load Updates \/ Remarks/);
 });

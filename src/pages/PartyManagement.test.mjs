@@ -79,6 +79,24 @@ test('Party proposal activity, automation indicators, and Change #7 dependency d
   assert.match(page, /Linked records: \$\{summary\}/);
 });
 
+test('manual Party email requires a visible format choice and blocks duplicate submission', () => {
+  assert.match(page, /title="Select Email Format"/);
+  assert.match(page, /Format 1 - First-Time \/ Introduction/);
+  assert.match(page, /Company Profile \+ GST \+ Udyam \+ PAN \+ Cancelled Cheque/);
+  assert.match(page, /Format 2 - Daily Email/);
+  assert.match(page, /Company Profile only/);
+  assert.match(page, /sendInFlight\.current \|\| !\['first_time', 'daily'\]\.includes\(emailFormat\)/);
+  assert.match(page, /partyService\.sendNow\(partyId, emailFormat\)/);
+  assert.match(mainPartyService, /async sendNow\(id, emailFormat\)[\s\S]*JSON\.stringify\(\{ emailFormat \}\)/);
+  assert.doesNotMatch(page, /attachments\s*:|filePath|filename\s*:/i);
+  assert.match(page, /setEmailFormat\(isAdmin \? 'first_time' : 'daily'\)/);
+  assert.match(page, /\{isAdmin && <label[\s\S]*?value="first_time"/);
+});
+
+test('email history displays format labels when present and keeps legacy rows readable', () => {
+  assert.match(page, /log\.emailFormat \? ` · \$\{log\.emailFormat === 'first_time' \? 'First-Time \/ Introduction' : 'Daily'\}` : ''/);
+});
+
 test('Party navigation closes the mobile drawer, and the drawer does not offset main content', () => {
   assert.match(sidebar, /to: '\/parties',\s+icon: Building2,\s+label: 'Party Management'/);
   assert.match(sidebar, /onClick=\{onNavigate\}/);

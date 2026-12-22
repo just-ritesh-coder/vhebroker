@@ -44,7 +44,7 @@ test('partial load PDF leaves optional fields neutral and still generates', asyn
   const pdf = await createLoadPdf(partial, now);
   assert.ok(Buffer.from(pdf.output('arraybuffer')).length > 1000);
   const sections = getLoadDocumentSections(partial, now);
-  assert.equal(sections.find((section) => section.title === 'E-Way Bill').rows[1][1], 'Not Added');
+  assert.deepEqual(sections.find((section) => section.title === 'E-Way Bills').rows, [['E-Way Bills', 'Not Added']]);
   assert.equal(sections.find((section) => section.title === 'Load Reference').rows[1][1], '—');
   assert.ok(sections.flatMap((section) => section.rows.flat()).every((item) => !/undefined|null|Invalid Date/.test(item)));
 });
@@ -89,4 +89,37 @@ test('historical document uses snapshots when every master reference is dangling
 test('load PDF filenames sanitize LR and route characters', () => {
   assert.equal(sanitizeLoadPdfFilename(load), 'LR-LR-646-Test-Bhiwandi-Dock-Bangalore.pdf');
   assert.equal(sanitizeLoadPdfFilename({}), 'LR-Load-Origin-Destination.pdf');
+});
+
+test('Load document and Print sections render plural points in order and legacy singles cleanly', () => {
+  const multiple = getLoadDocumentSections({
+    lrNumber: '651', from: 'Origin', to: 'Destination', status: 'loaded',
+    loadingPoints: ['Malad', 'Bhiwandi', 'Vashi'], unloadingPoints: ['Medak', 'Hyderabad'],
+  }, now);
+  const consignor = multiple.find((section) => section.title === 'Consignor');
+  const consignee = multiple.find((section) => section.title === 'Consignee');
+  assert.deepEqual(consignor.rows.at(-1), ['Loading Points', 'Malad → Bhiwandi → Vashi']);
+  assert.deepEqual(consignee.rows.at(-1), ['Unloading Points', 'Medak → Hyderabad']);
+  const historical = getLoadDocumentSections({ lrNumber: '652', loadingPoint: 'Old Warehouse', unloadingPoint: 'Old Gate' }, now);
+  assert.equal(historical.find((section) => section.title === 'Consignor').rows.at(-1)[1], 'Old Warehouse');
+  assert.equal(historical.find((section) => section.title === 'Consignee').rows.at(-1)[1], 'Old Gate');
+  const empty = getLoadDocumentSections({ lrNumber: '653', loadingPoint: '', unloadingPoints: [] }, now);
+  assert.equal(empty.find((section) => section.title === 'Consignor').rows.at(-1)[1], '—');
+  assert.equal(empty.find((section) => section.title === 'Consignee').rows.at(-1)[1], '—');
+});
+
+test('Load PDF and Print sections show every E-Way Bill and individual expiry in order', async () => {
+  const sections = getLoadDocumentSections({
+    lrNumber: '654', status: 'loaded',
+    ewayBills: [
+      { number: '001234567890', expiryDate: '2026-12-24T18:29:59.999Z' },
+      { number: '987654321098', expiryDate: '2026-12-26T18:29:59.999Z' },
+    ],
+  }, now);
+  assert.deepEqual(sections.find((section) => section.title === 'E-Way Bills').rows, [
+    ['E-Way Bill 1', '001234567890 - Expiry: 24 Dec 2026'],
+    ['E-Way Bill 2', '987654321098 - Expiry: 26 Dec 2026'],
+  ]);
+  const pdf = await createLoadPdf({ lrNumber: '654', ewayBillNumber: '001234567890', ewayBillExpiresAt: '2026-12-24T18:29:59.999Z' }, now);
+  assert.ok(Buffer.from(pdf.output('arraybuffer')).length > 1000);
 });

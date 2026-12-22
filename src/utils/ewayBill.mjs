@@ -1,5 +1,6 @@
 const INDIA = 'Asia/Kolkata';
 const WARNING_MS = 48 * 60 * 60 * 1000;
+import { ewayBillsFromLoad } from './ewayBills.mjs';
 
 function parseExpiry(value) {
   if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -31,6 +32,14 @@ export function getEwayBillState(number, expiresAt, now = new Date()) {
   if (expiry >= start && expiry < end) return { state: 'expiresToday', label: 'Expires Today', tone: 'warning' };
   if (expiry.getTime() <= now.getTime() + WARNING_MS) return { state: 'expiringSoon', label: 'Expiring Soon', tone: 'warning' };
   return { state: 'valid', label: 'Valid', tone: 'success' };
+}
+
+export function getLoadEwayBillState(load, now = new Date()) {
+  const bills = ewayBillsFromLoad(load).filter((bill) => String(bill.number || '').trim());
+  if (!bills.length) return getEwayBillState('', null, now);
+  const priority = ['expired', 'expiresToday', 'expiringSoon', 'unknown', 'valid'];
+  const states = bills.map((bill) => getEwayBillState(bill.number, bill.expiryDate, now));
+  return priority.map((state) => states.find((item) => item.state === state)).find(Boolean) || states[0];
 }
 
 export function formatIndiaDate(value, options = { dateStyle: 'medium' }) {

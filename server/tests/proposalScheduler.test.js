@@ -45,6 +45,7 @@ test('claims one due party, sends once, increments count and schedules next occu
   assert.equal(result.sent, 1);
   assert.equal(result.failed, 0);
   assert.equal(sendEmail.mock.calls.length, 1);
+  assert.equal(sendEmail.mock.calls[0].arguments[0].emailFormat, 'daily');
   assert.equal(updates.length, 2);
   assert.equal(updates[0].update.$set['proposalAutomation.lastResult'], 'pending');
   assert.equal(updates[1].update.$inc['proposalAutomation.emailsSent'], 1);
@@ -53,6 +54,7 @@ test('claims one due party, sends once, increments count and schedules next occu
   assert.equal(logs[0].partyNameSnapshot, party.companyName);
   assert.equal(logs[0].recipientEmail, party.email);
   assert.equal(logs[0].status, 'sent');
+  assert.equal(logs[0].emailFormat, 'daily');
 });
 
 test('records SMTP failure without incrementing emails', async (t) => {
@@ -73,6 +75,7 @@ test('records SMTP failure without incrementing emails', async (t) => {
   assert.equal(logs[0].partyNameSnapshot, party.companyName);
   assert.equal(logs[0].recipientEmail, party.email);
   assert.equal(logs[0].status, 'failed');
+  assert.equal(logs[0].emailFormat, 'daily');
 });
 
 test('scheduled invalid-email failure keeps the available Party-name snapshot in its history log', async () => {
@@ -92,6 +95,7 @@ test('scheduled invalid-email failure keeps the available Party-name snapshot in
   assert.equal(logs[0].partyNameSnapshot, party.companyName);
   assert.equal(logs[0].recipientEmail, party.email);
   assert.equal(logs[0].failureReason, 'INVALID_PARTY_EMAIL');
+  assert.equal(logs[0].emailFormat, 'daily');
 });
 
 test('queries only active, enabled and due parties and skips duplicate occurrence', async (t) => {
