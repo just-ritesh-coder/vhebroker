@@ -24,9 +24,11 @@ test('New Load has a business date separate from operational correction dates', 
 });
 
 test('Admin Load Edit exposes operational timestamps while historical records still map safely', () => {
-  assert.match(form, /id="load-entry-business-date"/);
-  assert.match(form, /id="load-entry-loaded-at" label="Loading Date" type="date"/);
-  assert.match(form, /id="load-entry-unloaded-at" label="Delivery Date" type="date"/);
+  assert.match(form, /id="load-entry-business-date" label="Load Date" type="date" value=\{form\.loadDate \|\| ''\} onChange=\{\(event\) => set\('loadDate', event\.target\.value\)\}/);
+  assert.match(form, /id="load-entry-loaded-at" label="Actual Loading Date" type="date" value=\{form\.loadedAt \|\| ''\} onChange=\{\(event\) => set\('loadedAt', event\.target\.value\)\}/);
+  assert.match(form, /id="load-entry-unloaded-at" label="Delivery Date" type="date" value=\{form\.unloadedAt \|\| ''\} onChange=\{\(event\) => set\('unloadedAt', event\.target\.value\)\}/);
+  assert.match(form, /LR \/ business date/);
+  assert.match(form, /E-Way Bills &amp; Operational Dates/);
   assert.match(edit, /loadedAt|unloadedAt/);
   assert.match(form, /loadService\.update\(load\._id \|\| load\.id, buildLoadEditPayload\(form\)\)/);
 });

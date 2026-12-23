@@ -1,7 +1,10 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { MapPin, X } from 'lucide-react';
 import { INDIAN_LOCATIONS } from '../data/sampleData';
+import { INDIA_DISTRICT_LOCATIONS } from '../data/indiaDistrictLocations.mjs';
 import { scheduleLocationSearch, searchIndianLocations } from '../utils/locationSearch.mjs';
+
+const EMPTY_EXTRA_PLACES = Object.freeze([]);
 
 /**
  * CityAutocomplete
@@ -17,7 +20,7 @@ export default function CityAutocomplete({
   required = false,
   error = '',
   className = '',
-  extraPlaces = [],
+  extraPlaces = EMPTY_EXTRA_PLACES,
   minChars = 0,
   debounceMs = 0,
   disabled = false,
@@ -30,7 +33,7 @@ export default function CityAutocomplete({
 
   // Combine static locations with any extra dynamic places
   const allLocations = useMemo(() => {
-    const list = [...INDIAN_LOCATIONS];
+    const list = [...INDIAN_LOCATIONS, ...INDIA_DISTRICT_LOCATIONS, { city: 'Bengaluru', state: 'Karnataka' }];
     if (Array.isArray(extraPlaces) && extraPlaces.length > 0) {
       const existing = new Set(list.map((l) => l.city.toLowerCase()));
       extraPlaces.forEach((p) => {
@@ -190,7 +193,7 @@ export default function CityAutocomplete({
                 </div>
                 {loc.state && (
                   <span className="text-[10px] text-slate-400 font-normal ml-2 flex-shrink-0 bg-slate-100 px-1.5 py-0.5 rounded">
-                    {loc.state}
+                    {loc.district ? `${loc.district} District, ${loc.state}` : loc.state}
                   </span>
                 )}
               </button>

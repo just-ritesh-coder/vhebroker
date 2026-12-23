@@ -20,7 +20,12 @@ import { useAuth } from '../context/AuthContext';
 import usePullToRefresh from '../hooks/usePullToRefresh';
 import { brokerService } from '../services/brokerService';
 import { vehicleService } from '../services/vehicleService';
-import { brokerRoutesForForm, createBrokerRoute, removeBrokerRoute, routeCapabilityLabel, ROUTE_CAPACITY_UNITS, ROUTE_VEHICLE_TYPES, serializeBrokerRoutes, validateBrokerRoutes } from '../utils/brokerRoutes.mjs';
+import {
+  addBrokerCapability, addBrokerDestination, addBrokerRouteGroup, brokerRoutesForForm, createBrokerDestination,
+  createBrokerRoute, createBrokerRouteGroup, removeBrokerCapability, removeBrokerDestination,
+  removeBrokerRouteGroup, routeCapabilityLabel, ROUTE_CAPACITY_UNITS, ROUTE_VEHICLE_TYPES,
+  serializeBrokerRoutes, validateBrokerRoutes,
+} from '../utils/brokerRoutes.mjs';
 import { openWhatsApp as launchWhatsApp } from '../services/platform.mjs';
 import { getWhatsAppEnquiryUrl } from '../utils/routeEnquiry.mjs';
 import { driverTelUri } from '../utils/driverPhone.mjs';
@@ -1414,19 +1419,31 @@ function FleetMiniStat({ icon, label, value, highlight }) {
 function BrokerForm({ form, setField, errors, stateOptions, canSetStatus = true }) {
   const capabilityId = useId();
   const nextRouteRow = useRef(0);
-  const routes = Array.isArray(form.routes) ? form.routes : [];
-  const changeRoute = (rowId, field, value) => {
-    setField('routes', routes.map((route) => route._rowId === rowId ? {
-      ...route, [field]: value,
+  const routeGroups = Array.isArray(form.routes) ? form.routes : [];
+  const routeCount = routeGroups.reduce((total, group) => total + group.destinations.reduce((groupTotal, destination) => groupTotal + destination.capabilities.length, 0), 0);
+  const nextRouteId = () => `draft-${nextRouteRow.current++}`;
+  const changeOrigin = (groupId, value) => setField('routes', routeGroups.map((group) => group._groupId === groupId ? { ...group, from: value } : group));
+  const changeDestination = (groupId, destinationId, value) => setField('routes', routeGroups.map((group) => group._groupId !== groupId ? group : {
+    ...group, destinations: group.destinations.map((destination) => destination._destinationId === destinationId ? { ...destination, to: value } : destination),
+  }));
+  const changeCapability = (groupId, destinationId, rowId, field, value) => setField('routes', routeGroups.map((group) => group._groupId !== groupId ? group : {
+    ...group, destinations: group.destinations.map((destination) => destination._destinationId !== destinationId ? destination : {
+      ...destination, capabilities: destination.capabilities.map((route) => route._rowId === rowId ? {
+        ...route, [field]: value,
       ...(field === 'vehicleType' && value !== 'Container' ? { containerDetails: '' } : {}),
       ...(field === 'vehicleType' && value === 'Container' && route.vehicleType !== 'Container' ? { containerDetails: '' } : {}),
-    } : route));
+      } : route),
+    }),
+  }));
+  const fieldError = (rowId, field) => errors[`route-${rowId}-${field}`];
+  const addOrigin = () => setField('routes', addBrokerRouteGroup(routeGroups, createBrokerRouteGroup(nextRouteId())));
+  const addDestination = (groupId) => {
+    const id = nextRouteId();
+    setField('routes', addBrokerDestination(routeGroups, groupId, createBrokerDestination(`${id}-destination`, `${id}-capability`)));
   };
-  const handleAddRoute = () => {
-    setField('routes', [...routes, createBrokerRoute(`draft-${nextRouteRow.current++}`)]);
-  };
-  const handleRemoveRoute = (rowId) => {
-    setField('routes', removeBrokerRoute(routes, rowId));
+  const addCapability = (groupId, destinationId) => {
+    const id = nextRouteId();
+    setField('routes', addBrokerCapability(routeGroups, groupId, destinationId, createBrokerRoute(`${id}-capability`)));
   };
 
   return (
@@ -1449,53 +1466,84 @@ function BrokerForm({ form, setField, errors, stateOptions, canSetStatus = true 
             Service Route Capabilities
           </label>
           <span className="text-[11px] text-slate-400">
-            {routes.length} configured
+            {routeCount} configured
           </span>
         </div>
         <p className="text-[11px] text-slate-500 mb-3">
           Add each corridor with the vehicle type and capacity this broker can arrange. Vehicle details are optional.
         </p>
         <div className="space-y-3">
-          {routes.map((route, index) => {
-            const rowId = route._rowId ?? `route-${index}`;
-            const fieldError = (field) => errors[`route-${rowId}-${field}`];
-            return <fieldset key={rowId} style={{ zIndex: routes.length - index }}
-              className="relative grid min-w-0 grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3 sm:grid-cols-2">
-              <legend className="px-1 text-xs font-semibold text-slate-700">Route {index + 1}</legend>
-              <CityAutocomplete id={`${capabilityId}-${rowId}-from`} label="From" required value={route.from}
-                placeholder="Search or type origin" minChars={2} debounceMs={180} className="min-w-0"
-                error={fieldError('from')} onChange={(value) => changeRoute(rowId, 'from', value)} />
-              <CityAutocomplete id={`${capabilityId}-${rowId}-to`} label="To" required value={route.to}
-                placeholder="Search or type destination" minChars={2} debounceMs={180} className="min-w-0"
-                error={fieldError('to')} onChange={(value) => changeRoute(rowId, 'to', value)} />
-              <FormSelect id={`${capabilityId}-${rowId}-vehicle`} label="Vehicle Type" options={ROUTE_VEHICLE_OPTIONS}
-                placeholder="Select vehicle type" value={route.vehicleType}
-                onChange={(event) => changeRoute(rowId, 'vehicleType', event.target.value)} />
-              {route.vehicleType === 'Other' && <FormInput id={`${capabilityId}-${rowId}-custom-type`} label="Custom Vehicle Type" maxLength={100}
-                placeholder="e.g. Refrigerated Truck" value={route.customVehicleType || ''}
-                error={fieldError('customVehicleType')} onChange={(event) => changeRoute(rowId, 'customVehicleType', event.target.value)} />}
-              {route.vehicleType === 'Container' && <FormInput id={`${capabilityId}-${rowId}-container-details`} label="Container Details" type="text" maxLength={200}
-                placeholder="e.g. 32 Feet Single Axle" value={route.containerDetails || ''}
-                error={fieldError('containerDetails')} onChange={(event) => changeRoute(rowId, 'containerDetails', event.target.value)} />}
-              <FormInput id={`${capabilityId}-${rowId}-capacity`} label="Capacity" type="text" maxLength={50}
-                placeholder="e.g. 15-20, Up to 25, Any" value={route.capacity || ''}
-                error={fieldError('capacity')} onChange={(event) => changeRoute(rowId, 'capacity', event.target.value)} />
-              <FormSelect id={`${capabilityId}-${rowId}-unit`} label="Unit" options={ROUTE_UNIT_OPTIONS}
-                placeholder="Select unit" value={route.capacityUnit || ''}
-                error={fieldError('capacityUnit')} onChange={(event) => changeRoute(rowId, 'capacityUnit', event.target.value)} />
-              <div className="flex items-end justify-end sm:col-span-2">
-                <button type="button" onClick={() => handleRemoveRoute(rowId)}
-                  className="btn-secondary min-h-11 px-3" aria-label={`Remove route ${index + 1}`}>
-                  <X className="mr-1 inline h-4 w-4" /> Remove Route
+          {routeGroups.map((group, groupIndex) => {
+            const allCapabilities = group.destinations.flatMap((destination) => destination.capabilities);
+            const originError = allCapabilities.map((route) => fieldError(route._rowId, 'from')).find(Boolean);
+            return <section key={group._groupId} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 sm:p-4">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <CityAutocomplete id={`${capabilityId}-${group._groupId}-from`} label={`From City ${groupIndex + 1}`} required value={group.from}
+                  placeholder="Search or type origin" minChars={2} debounceMs={180} className="min-w-0 flex-1"
+                  error={originError} onChange={(value) => changeOrigin(group._groupId, value)} />
+                <button type="button" onClick={() => setField('routes', removeBrokerRouteGroup(routeGroups, group._groupId))}
+                  className="btn-secondary min-h-11 px-3" aria-label={`Remove From City ${groupIndex + 1}`}>
+                  <X className="mr-1 inline h-4 w-4" /> Remove From City
                 </button>
               </div>
-            </fieldset>;
+              <div className="mt-3 space-y-3 border-l-2 border-navy-100 pl-3 sm:pl-4">
+                {group.destinations.map((destination, destinationIndex) => {
+                  const destinationError = destination.capabilities.map((route) => fieldError(route._rowId, 'to')).find(Boolean);
+                  return <section key={destination._destinationId} className="rounded-lg border border-slate-200 bg-white p-3">
+                    <div className="flex flex-wrap items-end justify-between gap-2">
+                      <CityAutocomplete id={`${capabilityId}-${group._groupId}-${destination._destinationId}-to`} label={`Destination ${destinationIndex + 1}`} required value={destination.to}
+                        placeholder="Search or type destination" minChars={2} debounceMs={180} className="min-w-0 flex-1"
+                        error={destinationError} onChange={(value) => changeDestination(group._groupId, destination._destinationId, value)} />
+                      <button type="button" onClick={() => setField('routes', removeBrokerDestination(routeGroups, group._groupId, destination._destinationId))}
+                        className="btn-secondary min-h-11 px-3" aria-label={`Remove destination ${destinationIndex + 1} from origin ${groupIndex + 1}`}>
+                        <X className="mr-1 inline h-4 w-4" /> Remove Destination
+                      </button>
+                    </div>
+                    <div className="mt-3 space-y-2">
+                      {destination.capabilities.map((route, capabilityIndex) => {
+                        const rowId = route._rowId;
+                        return <fieldset key={rowId} className="grid min-w-0 grid-cols-1 gap-3 rounded-lg border border-slate-100 bg-slate-50 p-3 sm:grid-cols-2">
+                          <legend className="px-1 text-xs font-semibold text-slate-700">Capability {capabilityIndex + 1}</legend>
+                          <FormSelect id={`${capabilityId}-${rowId}-vehicle`} label="Vehicle Type" options={ROUTE_VEHICLE_OPTIONS}
+                            placeholder="Select vehicle type" value={route.vehicleType}
+                            onChange={(event) => changeCapability(group._groupId, destination._destinationId, rowId, 'vehicleType', event.target.value)} />
+                          {route.vehicleType === 'Other' && <FormInput id={`${capabilityId}-${rowId}-custom-type`} label="Custom Vehicle Type" maxLength={100}
+                            placeholder="e.g. Refrigerated Truck" value={route.customVehicleType || ''}
+                            error={fieldError(rowId, 'customVehicleType')} onChange={(event) => changeCapability(group._groupId, destination._destinationId, rowId, 'customVehicleType', event.target.value)} />}
+                          {route.vehicleType === 'Container' && <FormInput id={`${capabilityId}-${rowId}-container-details`} label="Container Details" type="text" maxLength={200}
+                            placeholder="e.g. 32 Feet Single Axle" value={route.containerDetails || ''}
+                            error={fieldError(rowId, 'containerDetails')} onChange={(event) => changeCapability(group._groupId, destination._destinationId, rowId, 'containerDetails', event.target.value)} />}
+                          <FormInput id={`${capabilityId}-${rowId}-capacity`} label="Capacity" type="text" maxLength={50}
+                            placeholder="e.g. 15-20, Up to 25, Any" value={route.capacity || ''}
+                            error={fieldError(rowId, 'capacity')} onChange={(event) => changeCapability(group._groupId, destination._destinationId, rowId, 'capacity', event.target.value)} />
+                          <FormSelect id={`${capabilityId}-${rowId}-unit`} label="Unit" options={ROUTE_UNIT_OPTIONS}
+                            placeholder="Select unit" value={route.capacityUnit || ''}
+                            error={fieldError(rowId, 'capacityUnit')} onChange={(event) => changeCapability(group._groupId, destination._destinationId, rowId, 'capacityUnit', event.target.value)} />
+                          <div className="flex justify-end sm:col-span-2">
+                            <button type="button" onClick={() => setField('routes', removeBrokerCapability(routeGroups, group._groupId, destination._destinationId, rowId))}
+                              className="btn-secondary min-h-11 px-3" aria-label={`Remove capability ${capabilityIndex + 1} from destination ${destinationIndex + 1}`}>
+                              <X className="mr-1 inline h-4 w-4" /> Remove Capability
+                            </button>
+                          </div>
+                        </fieldset>;
+                      })}
+                    </div>
+                    <SecondaryButton type="button" className="mt-2 min-h-10" onClick={() => addCapability(group._groupId, destination._destinationId)}>
+                      <Plus className="w-3.5 h-3.5" /> Add Capability
+                    </SecondaryButton>
+                  </section>;
+                })}
+              </div>
+              <SecondaryButton type="button" className="mt-3 min-h-10" onClick={() => addDestination(group._groupId)}>
+                <Plus className="w-3.5 h-3.5" /> Add Destination
+              </SecondaryButton>
+            </section>;
           })}
         </div>
         {errors.routes && <p role="alert" className="mt-2 text-xs text-rose-600">{errors.routes}</p>}
-        {routes.length === 0 && <p className="text-xs text-slate-400 italic mt-2">No service routes added yet.</p>}
-        <SecondaryButton className="mt-3" onClick={handleAddRoute}>
-          <Plus className="w-3.5 h-3.5" /> Add Route
+        {routeGroups.length === 0 && <p className="text-xs text-slate-400 italic mt-2">No service routes added yet.</p>}
+        <SecondaryButton type="button" className="mt-3" onClick={addOrigin}>
+          <Plus className="w-3.5 h-3.5" /> Add Another From City
         </SecondaryButton>
       </div>
     </div>

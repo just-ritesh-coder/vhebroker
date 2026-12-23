@@ -4,6 +4,7 @@ import { buildLoadEditPayload, correctedIndiaTimestamp, loadToForm, validateLoad
 
 const record = {
   _id: 'load-id', status: 'completed', from: 'Bhiwandi', to: 'Lucknow', lrNumber: 'LR-42', memoNumber: 'VHE/26-27/145',
+  loadDate: '2026-11-30',
   packageQuantity: 10, weight: 2.5, weightUnit: 'MT',
   loadingPoint: 'Old Loading', unloadingPoint: 'Old Unloading',
   ewayBillNumber: '000123456789', ewayBillExpiresAt: '2026-12-24T18:29:00.000Z',
@@ -94,10 +95,32 @@ test('current operational timestamps map into the Admin correction form', () => 
   assert.equal(form.unloadedAt, '2026-12-01');
 });
 
+test('Load Date, Actual Loading Date, and Delivery Date edits stay bound to separate properties', () => {
+  const original = loadToForm(record);
+
+  const businessDateForm = { ...original, loadDate: '2026-12-01' };
+  const businessDatePayload = buildLoadEditPayload(businessDateForm);
+  assert.equal(businessDatePayload.loadDate, '2026-12-01');
+  assert.equal('loadedAt' in businessDatePayload, false);
+  assert.equal('unloadedAt' in businessDatePayload, false);
+
+  const loadingDateForm = { ...original, loadedAt: '2026-12-02' };
+  const loadingDatePayload = buildLoadEditPayload(loadingDateForm);
+  assert.equal(loadingDatePayload.loadDate, original.loadDate);
+  assert.equal(loadingDatePayload.loadedAt, '2026-12-02T04:30:00.000Z');
+  assert.equal('unloadedAt' in loadingDatePayload, false);
+
+  const deliveryDateForm = { ...original, unloadedAt: '2026-12-03' };
+  const deliveryDatePayload = buildLoadEditPayload(deliveryDateForm);
+  assert.equal(deliveryDatePayload.loadDate, original.loadDate);
+  assert.equal('loadedAt' in deliveryDatePayload, false);
+  assert.equal(deliveryDatePayload.unloadedAt, '2026-12-03T10:00:00.000Z');
+});
+
 test('unrelated edits omit unchanged operational dates and preserve their exact timestamps', () => {
   const form = loadToForm(record);
   const payload = buildLoadEditPayload(form);
-  assert.deepEqual(Object.keys(payload).sort(), ['broker', 'consignee', 'consignees', 'consignor', 'consignors', 'driverMobile', 'from', 'loadingPoints', 'lrNumber', 'memoNumber', 'packageQuantity', 'to', 'unloadingPoints', 'vehicleNumber', 'weight', 'weightUnit'].sort());
+  assert.deepEqual(Object.keys(payload).sort(), ['broker', 'consignee', 'consignees', 'consignor', 'consignors', 'driverMobile', 'from', 'loadDate', 'loadingPoints', 'lrNumber', 'memoNumber', 'packageQuantity', 'to', 'unloadingPoints', 'vehicleNumber', 'weight', 'weightUnit'].sort());
   assert.equal('ewayBills' in payload, false);
   assert.deepEqual(payload.loadingPoints, ['Old Loading']);
   assert.deepEqual(payload.unloadingPoints, ['Old Unloading']);

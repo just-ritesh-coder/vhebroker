@@ -142,7 +142,7 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
           <p className="text-sm text-slate-500">{editing ? 'Correct load details. Operational status changes remain in the load workflow.' : 'Enter LR, party, vehicle and loading details.'}</p>
           <section className="space-y-3"><h3 className="text-sm font-semibold text-slate-800">Route &amp; LR Details</h3>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <FormInput id="load-entry-business-date" label="Load Date" type="date" value={form.loadDate || ''} onChange={(event) => set('loadDate', event.target.value)} error={errors.loadDate} />
+            <div><FormInput id="load-entry-business-date" label="Load Date" type="date" value={form.loadDate || ''} onChange={(event) => set('loadDate', event.target.value)} error={errors.loadDate} />{editing && <p className="mt-1 text-xs text-slate-500">LR / business date</p>}</div>
               <CityAutocomplete id="load-entry-from" label="From" required value={form.from} onChange={(value) => set('from', value)} error={errors.from} />
               <CityAutocomplete id="load-entry-to" label="To" required value={form.to} onChange={(value) => set('to', value)} error={errors.to} />
               <FormInput id="load-entry-lr" label="LR Number" required value={form.lrNumber} onChange={(event) => set('lrNumber', event.target.value)} error={errors.lrNumber} />
@@ -166,7 +166,7 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
           <section className="space-y-3 border-t border-slate-100 pt-4"><div className="flex items-baseline justify-between"><h3 className="text-sm font-semibold text-slate-800">Broker</h3><span className="text-xs text-slate-500">Optional</span></div>
             <LRBrokerAutocomplete value={form.lrBroker} onChange={(value) => { set('lrBroker', value); if (editing) set('brokerSnapshotChanged', true); }} />
           </section>
-          <section className="space-y-3 border-t border-slate-100 pt-4"><h3 className="text-sm font-semibold text-slate-800">E-Way Bills &amp; Load Date</h3>
+          <section className="space-y-3 border-t border-slate-100 pt-4"><h3 className="text-sm font-semibold text-slate-800">E-Way Bills &amp; Operational Dates</h3>
             <div className="space-y-3">{form.ewayBills.map((bill, index) => <div key={`eway-${index}`} className="grid min-w-0 grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
               <FormInput id={`load-entry-eway-number-${index + 1}`} label={`E-Way Bill ${index + 1} Number`} type="text" inputMode="numeric" value={bill.number || ''} onChange={(event) => setEwayBill(index, 'number', event.target.value)} />
               <FormInput id={`load-entry-eway-expiry-${index + 1}`} label="Expiry Date" type="date" value={bill.expiryDate || ''} onChange={(event) => setEwayBill(index, 'expiryDate', event.target.value)} />
@@ -175,7 +175,7 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
             {form.ewayBills.length < MAX_EWAY_BILLS && <button type="button" className="min-h-11 rounded-lg px-2 text-sm font-semibold text-navy-700 hover:bg-slate-50" onClick={addEwayBillRow}>+ Add E-Way Bill</button>}
             {errors.ewayBills && <p className="text-xs text-red-500" role="alert">{errors.ewayBills}</p>}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {editing && <FormInput id="load-entry-loaded-at" label="Loading Date" type="date" value={form.loadedAt || ''} onChange={(event) => set('loadedAt', event.target.value)} error={errors.loadedAt} />}
+            {editing && <FormInput id="load-entry-loaded-at" label="Actual Loading Date" type="date" value={form.loadedAt || ''} onChange={(event) => set('loadedAt', event.target.value)} error={errors.loadedAt} />}
             {editing && <FormInput id="load-entry-unloaded-at" label="Delivery Date" type="date" value={form.unloadedAt || ''} onChange={(event) => set('unloadedAt', event.target.value)} error={errors.unloadedAt} />}
           </div></section>
         </div>
