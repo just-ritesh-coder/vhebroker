@@ -23,9 +23,17 @@ import LoadEntryForm from '../components/LoadEntryForm';
 import { loadCreatedTargetId } from '../utils/loadCreatedTarget.mjs';
 import { displayLoadPoints } from '../utils/loadPoints.mjs';
 import { loadPartiesFromRecord } from '../utils/loadParties.mjs';
+import { openOrDownloadPod } from '../services/podDocumentService.mjs';
 
 const indiaDateTime = (value) => formatIndiaDate(value, { dateStyle: 'medium', timeStyle: 'short' });
 const indiaDate = (value) => formatIndiaDate(value, { dateStyle: 'medium' });
+const businessDate = (value) => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '—';
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+    ? new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(date) : '—';
+};
 
 function LoadStatusBadge({ status }) {
   const presentation = loadStatusPresentation(status);
@@ -59,11 +67,12 @@ function TransitionDialog({ load, onClose, onComplete, toast }) {
   return <Modal isOpen title={isDelivery ? 'Mark as Delivered' : next === 'loaded' ? 'Mark Loaded' : 'Mark In Transit'} onClose={saving ? () => {} : onClose} size="sm"><form onSubmit={submit} className="p-5 space-y-4"><p className="text-sm text-slate-600">{isDelivery ? 'Confirm delivery. The current server time will be recorded.' : next === 'loaded' ? 'Confirm that loading is complete.' : 'Confirm that this load has entered transit.'}</p><div className="flex flex-wrap justify-end gap-2"><SecondaryButton type="button" onClick={onClose} disabled={saving}>Cancel</SecondaryButton><PrimaryButton type="submit" disabled={saving}>{saving ? 'Saving…' : isDelivery ? 'Mark as Delivered' : 'Confirm'}</PrimaryButton></div></form></Modal>;
 }
 
-function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onShare, onRemarkAdded, toast, downloading }) {
+function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onShare, onRemarkAdded, onLoadChanged, toast, downloading }) {
   const [remarkText, setRemarkText] = useState('');
   const [savingRemark, setSavingRemark] = useState(false);
   const [remarkDialogOpen, setRemarkDialogOpen] = useState(false);
   const remarkSubmitLock = useRef(false);
+  const podUploadLock = useRef(false);
   const remarkRequest = useRef(null);
   const broker = load.brokerSnapshot || {};
   const transitionAction = load.status === 'pending_loading' ? 'Mark Loaded' : load.status === 'loaded' ? 'Mark In Transit' : canMarkLoadDelivered(load) ? 'Mark as Delivered' : null;
@@ -102,6 +111,20 @@ function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onSh
       setSavingRemark(false);
     }
   }
+  async function uploadPods(event) {
+    const files = Array.from(event.target.files || []); event.target.value = '';
+    if (!files.length || podUploadLock.current) return;
+    podUploadLock.current = true;
+    try {
+      let completed = 0;
+      for (const file of files) { await loadService.uploadPod(load._id || load.id, file); completed += 1; }
+      toast(completed === 1 ? 'POD uploaded successfully.' : `${completed} POD documents uploaded.`, 'success');
+      onLoadChanged(await loadService.getById(load._id || load.id));
+    } catch (error) {
+      toast(error.message || 'Unable to upload POD. Some selected files may already have uploaded.', 'error');
+      onLoadChanged(await loadService.getById(load._id || load.id).catch(() => load));
+    } finally { podUploadLock.current = false; }
+  }
   return <div className="p-5 space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
     <div><p className="text-xs text-slate-500">Route</p><p className="font-semibold break-words">{load.from || '—'} → {load.to || '—'}</p><p className="text-sm text-slate-600">LR: <strong>{load.lrNumber || '—'}</strong></p>{load.memoNumber != null && String(load.memoNumber).trim() !== '' && <p className="text-sm text-slate-600">Memo No.: <strong className="break-all">{String(load.memoNumber)}</strong></p>}</div>
@@ -126,8 +149,12 @@ function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onSh
       {detail('Vehicle Number', load.vehicleNumber)}{detail('Driver Mobile', load.driverMobile)}
       {detail('Broker Name', broker.name || broker.companyName || 'No Broker')}{detail('Broker Contact', broker.mobile)}
       <div className="min-w-0"><b className="text-slate-500">E-Way Bills</b>{ewayBills.length ? <ul className="mt-1 space-y-1">{ewayBills.map((bill, index) => <li key={`${bill.number}-${index}`} className="break-words">{bill.number} - Expires {bill.expiryDate ? formatIndiaDate(bill.expiryDate) : 'Not Set'}</li>)}</ul> : <p className="mt-1">Not Added</p>}<div className="mt-2"><EwayBadge load={load} /></div></div>
-      {load.loadedAt && detail('Load Date', indiaDate(load.loadedAt))}{load.unloadedAt && detail('Delivery Date', indiaDate(load.unloadedAt))}
+      {detail('Load Date', businessDate(load.loadDate))}{load.loadedAt && detail('Loaded At', indiaDate(load.loadedAt))}{load.unloadedAt && detail('Delivery Date', indiaDate(load.unloadedAt))}
     </div>
+    {load.status === 'completed' && <section aria-labelledby="pod-documents-heading" className="min-w-0 rounded-lg border border-slate-200 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2"><h3 id="pod-documents-heading" className="font-semibold">POD Documents</h3><label className={`inline-flex min-h-10 items-center rounded-lg px-3 text-sm font-semibold text-white ${podUploadLock.current ? 'bg-slate-400' : 'cursor-pointer bg-navy-600'}`}>Upload POD<input type="file" className="sr-only" multiple disabled={podUploadLock.current} accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" onChange={uploadPods} /></label></div>
+      {load.podDocuments?.length ? <ul className="mt-3 divide-y divide-slate-100">{load.podDocuments.map((pod) => <li key={pod.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm"><div className="min-w-0"><p className="break-all font-medium">{pod.originalFilename}</p><p className="text-xs text-slate-500">{pod.contentType} · {(pod.size / (1024 * 1024)).toFixed(2)} MB · {pod.uploadedAt ? indiaDateTime(pod.uploadedAt) : '—'} · {pod.displayName || (pod.accountType === 'admin' ? 'Admin' : 'Employee')}</p></div><div className="flex flex-wrap gap-2"><SecondaryButton onClick={() => openOrDownloadPod(load._id || load.id, pod.id, 'view').catch((error) => toast(error.message || 'Unable to open POD.', 'error'))}>View</SecondaryButton><SecondaryButton onClick={() => openOrDownloadPod(load._id || load.id, pod.id, 'download').catch((error) => toast(error.message || 'Unable to download POD.', 'error'))}>Download</SecondaryButton>{isAdmin && <SecondaryButton onClick={async () => { if (!window.confirm(`Delete ${pod.originalFilename}?`)) return; try { await loadService.deletePod(load._id || load.id, pod.id); toast('POD deleted.', 'success'); onLoadChanged(await loadService.getById(load._id || load.id)); } catch (error) { toast(error.message || 'Unable to delete POD.', 'error'); } }}>Delete</SecondaryButton>}</div></li>)}</ul> : <p className="mt-2 text-sm text-slate-500">No POD documents uploaded.</p>}
+    </section>}
     <section aria-labelledby="load-activity-heading" className="min-w-0"><h3 id="load-activity-heading" className="font-semibold border-b pb-2">Activity / History</h3>{activityEntries.length ? <ol aria-live="polite" className="mt-2 ml-2 border-l border-slate-200">{activityEntries.map((item) => {
       const presentation = loadActivityPresentation(item);
       const metadata = [presentation.actor, presentation.role, presentation.legacyTime || (presentation.occurredAt && indiaDateTime(presentation.occurredAt))].filter(Boolean);
@@ -248,8 +275,8 @@ export default function LoadManagementWorkflow() {
 
   const deliveredView = registerView === 'delivered';
   const columns = deliveredView
-    ? ['LR No.', 'Route', 'Consignor', 'Consignee', 'Vehicle No.', 'Driver / Contact', 'Broker', 'Load Date', 'Latest Remark', 'Delivery Date', 'Action']
-    : ['LR', 'Route', 'Vehicle', 'Status', 'E-Way Bill', 'Loaded', 'Latest Remark', 'Action'];
+    ? ['LR No.', 'Route', 'Consignor', 'Consignee', 'Vehicle No.', 'Driver / Contact', 'Broker', 'Load Date', 'Loaded At', 'Latest Remark', 'Delivery Date', 'Action']
+    : ['LR', 'Route', 'Vehicle', 'Status', 'E-Way Bill', 'Load Date', 'Loaded At', 'Latest Remark', 'Action'];
 
   return <div className="max-w-[1400px] mx-auto">
     <PageHeader title="LR / Load Management" subtitle="Operational consignment workflow" actions={sectionTab === 'loads' ? <PrimaryButton onClick={() => { setCreatedLoadId(''); setEntry(true); }}><Package className="w-4 h-4" /> New Load Entry</PrimaryButton> : null} />
@@ -290,21 +317,23 @@ export default function LoadManagementWorkflow() {
           <td data-label="Vehicle No." className="table-cell break-words">{load.vehicleNumber || '—'}</td>
           <td data-label="Driver / Contact" className="table-cell break-words">{load.driverMobile || '—'}</td>
           <td data-label="Broker" className="table-cell break-words">{load.brokerSnapshot?.companyName || load.brokerSnapshot?.name || '—'}</td>
-          <td data-label="Load Date" className="table-cell text-xs">{load.loadedAt ? indiaDate(load.loadedAt) : '—'}</td>
+          <td data-label="Load Date" className="table-cell text-xs">{businessDate(load.loadDate)}</td>
+          <td data-label="Loaded At" className="table-cell text-xs">{load.loadedAt ? indiaDate(load.loadedAt) : '—'}</td>
           <td data-label="Latest Remark" className="table-cell"><span className="block max-w-40 truncate text-sm" title={latestLoadRemark(load.remarks)?.text || ''}>{latestLoadRemark(load.remarks)?.text || '—'}</span></td>
           <td data-label="Delivery Date" className="table-cell text-xs">{load.unloadedAt ? indiaDate(load.unloadedAt) : '—'}</td>
         </> : <>
           <td data-label="Vehicle" className="table-cell break-words">{load.vehicleNumber || '—'}</td>
           <td data-label="Status" className="table-cell"><LoadStatusBadge status={load.status} /></td>
           <td data-label="E-Way Bill" className="table-cell"><div className="max-w-48 space-y-1" title={ewayBillsFromLoad(load).map((bill) => bill.number).filter(Boolean).join(' | ')}>{ewayBillsFromLoad(load).length ? <><span className="block text-xs font-medium">{ewayBillsFromLoad(load).length} bill{ewayBillsFromLoad(load).length === 1 ? '' : 's'}</span>{ewayBillsFromLoad(load).slice(0, 2).map((bill, index) => <span key={`${bill.number}-${index}`} className="block truncate text-xs">{bill.number}</span>)}</> : <span className="text-slate-400">Not Added</span>}<EwayBadge load={load} /></div></td>
-          <td data-label="Load Date" className="table-cell text-xs whitespace-nowrap">{load.loadedAt ? indiaDate(load.loadedAt) : '—'}</td>
+          <td data-label="Load Date" className="table-cell text-xs">{businessDate(load.loadDate)}</td>
+          <td data-label="Loaded At" className="table-cell text-xs whitespace-nowrap">{load.loadedAt ? indiaDate(load.loadedAt) : '—'}</td>
           <td data-label="Latest Remark" className="table-cell"><span className="block max-w-40 truncate text-sm" title={latestLoadRemark(load.remarks)?.text || ''}>{latestLoadRemark(load.remarks)?.text || '—'}</span></td>
         </>}
         <td data-label="Action" className="table-cell table-card-actions"><div className="flex flex-wrap gap-2"><SecondaryButton onClick={() => openLoad(load)}><Eye className="w-4 h-4" /> View</SecondaryButton><DriverCallLink number={load.driverMobile} />{!deliveredView && canMarkLoadDelivered(load) && <PrimaryButton onClick={() => setTransition(load)} className="min-h-10 px-3">Delivery</PrimaryButton>}</div></td>
       </tr>)}</tbody></table></div>}
       {!loading && !error && total > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3"><span className="text-xs text-slate-500">Page {page} of {pages}</span><div className="flex gap-2"><SecondaryButton disabled={page <= 1} onClick={() => setPage((value) => value - 1)}><ChevronLeft className="w-4 h-4" /> Previous</SecondaryButton><SecondaryButton disabled={page >= pages} onClick={() => setPage((value) => value + 1)}>Next <ChevronRight className="w-4 h-4" /></SecondaryButton></div></div>}
     </div>
-    <Modal isOpen={Boolean(selected)} title={selected ? `Load ${selected.lrNumber}` : 'Load Details'} onClose={() => setSelected(null)} size="lg">{selected && <LoadDetails load={selected} isAdmin={isAdmin} onEdit={setEditLoad} onTransition={setTransition} onPdf={handlePdf} onPrint={() => window.print()} onShare={startShare} onRemarkAdded={setSelected} toast={toast} downloading={downloading} />}</Modal>
+    <Modal isOpen={Boolean(selected)} title={selected ? `Load ${selected.lrNumber}` : 'Load Details'} onClose={() => setSelected(null)} size="lg">{selected && <LoadDetails load={selected} isAdmin={isAdmin} onEdit={setEditLoad} onTransition={setTransition} onPdf={handlePdf} onPrint={() => window.print()} onShare={startShare} onRemarkAdded={setSelected} onLoadChanged={setSelected} toast={toast} downloading={downloading} />}</Modal>
     {transition && <TransitionDialog load={transition} toast={toast} onClose={() => setTransition(null)} onComplete={async () => { setTransition(null); await refreshDetails(); }} />}
     <LoadEntryForm isOpen={entry} onClose={() => setEntry(false)} onCreateStarted={() => setCreatedLoadId('')} onCreated={rememberCreatedLoad} showToast={toast} />
     {isAdmin && <LoadEntryForm isOpen={Boolean(editLoad)} load={editLoad} onClose={() => setEditLoad(null)} onUpdated={refreshDetails} showToast={toast} />}

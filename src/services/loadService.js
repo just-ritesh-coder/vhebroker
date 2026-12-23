@@ -19,4 +19,11 @@ export const loadService = {
   async setStatus(id, status, data = {}) { const response = await request(`/loads/${id}/status`, { method: 'PATCH', body: JSON.stringify({ ...data, status }) }); return response.data; },
   async markDelivered(id) { const response = await request(`/loads/${id}/delivered`, { method: 'PATCH', body: JSON.stringify({}) }); return response.data; },
   async addRemark(id, text, requestId) { const { endpoint, options } = createLoadRemarkRequest(id, text, requestId); const response = await request(endpoint, options); return response.data; },
+  async uploadPod(id, file) {
+    const contentBase64 = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onerror = () => reject(new Error('Unable to read selected file.')); reader.onload = () => resolve(String(reader.result || '').split(',')[1] || ''); reader.readAsDataURL(file); });
+    const response = await request(`/loads/${id}/pods`, { method: 'POST', headers: { 'Content-Type': 'application/vnd.vhe.pod+json' }, body: JSON.stringify({ filename: file.name, contentType: file.type, contentBase64 }) });
+    return response.data;
+  },
+  async getPodContent(id, podId) { const response = await request(`/loads/${id}/pods/${encodeURIComponent(podId)}/content`); return response.data; },
+  async deletePod(id, podId) { const response = await request(`/loads/${id}/pods/${encodeURIComponent(podId)}`, { method: 'DELETE' }); return response; },
 };

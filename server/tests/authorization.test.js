@@ -73,6 +73,13 @@ test('mutating business routes retain server-side admin enforcement', () => {
   assert.equal(routeMiddlewareNames(loadRoutes, '/:id/status', 'patch').includes('requireAdmin'), false);
 });
 
+test('POD routes require authenticated business access and controller enforces Admin-only deletion', () => {
+  assert.ok(loadRoutes.stack.some((entry) => entry.name === 'authenticateAny'));
+  assert.equal(routeMiddlewareNames(loadRoutes, '/:id/pods', 'post').includes('requireAdmin'), false);
+  assert.equal(routeMiddlewareNames(loadRoutes, '/:id/pods/:podId/content', 'get').includes('requireAdmin'), false);
+  assert.match(require('../controllers/podController').remove.toString(), /req\.identity\.accountType !== 'admin'/);
+});
+
 test('employee create endpoints reject protected status mass assignment', async () => {
   let res = response();
   await createBroker({ employee: { _id: 'employee-1' }, body: { companyName: 'New Broker', mobile: '9876543210', status: 'inactive' } }, res, (error) => { throw error; });

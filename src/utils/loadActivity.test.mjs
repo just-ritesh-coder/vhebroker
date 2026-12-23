@@ -23,6 +23,15 @@ test('Activity combines system events and each saved remark exactly once, newest
   assert.deepEqual(entries.filter((entry) => entry.kind === 'remark').map((entry) => entry.activityId), ['remark:remark-a', 'remark:remark-b']);
 });
 
+test('POD events remain system activity and never become Latest Remark', () => {
+  const history = [{ event: 'pod_uploaded', podFilename: 'delivery.pdf', displayName: 'Ravi', accountType: 'employee', at: '2026-12-18T12:00:00Z' }];
+  const entries = loadActivityEntries(history, []);
+  assert.equal(loadActivityPresentation(entries[0]).title, 'POD Uploaded');
+  assert.equal(loadActivityPresentation(entries[0]).text, 'delivery.pdf');
+  assert.equal(entries[0].kind, 'system');
+  assert.equal(entries.filter((entry) => entry.kind === 'remark').length, 0);
+});
+
 test('Remark Activity retains actor, server timestamp, and multiline/special text as plain text data', () => {
   const remark = { _id: 'remark-1', text: '<script>\nDriver reached Nashik & called', createdBy: 'employee-id', displayName: 'Ritesh', accountType: 'employee', createdAt: '2026-12-18T15:05:00.000Z' };
   const [activity] = loadActivityEntries([], [remark]);

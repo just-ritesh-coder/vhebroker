@@ -1,6 +1,6 @@
 {
   "name": "transport-broker-desktop",
-  "version": "1.1.15",
+  "version": "1.1.16",
   "description": "Veer Hanuman Express — Transport Broker Management System",
   "main": "electron/main.js",
   "author": "Veer Hanuman Express",

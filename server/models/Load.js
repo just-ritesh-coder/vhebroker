@@ -31,6 +31,8 @@ const LoadHistorySchema = new mongoose.Schema({
   displayName: { type: String, trim: true, default: '' },
   previousValue: { type: Date, default: undefined },
   newValue: { type: Date, default: undefined },
+  podId: { type: String, default: undefined },
+  podFilename: { type: String, default: undefined },
 }, { _id: true });
 
 const LoadRemarkSchema = new mongoose.Schema({
@@ -42,9 +44,23 @@ const LoadRemarkSchema = new mongoose.Schema({
   accountType: { type: String, enum: ['admin', 'employee'], required: true },
 }, { _id: true });
 
+const PodDocumentSchema = new mongoose.Schema({
+  id: { type: String, required: true, trim: true },
+  objectKey: { type: String, required: true, select: false },
+  deletingToken: { type: String, select: false, default: undefined },
+  originalFilename: { type: String, required: true, trim: true, maxlength: 180 },
+  contentType: { type: String, required: true, enum: ['application/pdf', 'image/jpeg', 'image/png'] },
+  size: { type: Number, required: true, min: 1, max: 5 * 1024 * 1024 },
+  uploadedAt: { type: Date, required: true, default: Date.now },
+  uploadedBy: { type: mongoose.Schema.Types.ObjectId, required: true },
+  accountType: { type: String, enum: ['admin', 'employee'], required: true },
+  displayName: { type: String, trim: true, default: '' },
+}, { _id: false });
+
 const LoadSchema = new mongoose.Schema({
   lrNumber: { type: String, required: true, trim: true },
   memoNumber: { type: String, trim: true, default: '' },
+  loadDate: { type: String, match: /^\d{4}-\d{2}-\d{2}$/ },
   from: { type: String, required: true, trim: true },
   to: { type: String, required: true, trim: true },
   packageQuantity: { type: Number, min: 0, default: null },
@@ -74,6 +90,7 @@ const LoadSchema = new mongoose.Schema({
   updatedByAccountType: { type: String, enum: ['admin', 'employee'], required: true },
   history: { type: [LoadHistorySchema], default: [] },
   remarks: { type: [LoadRemarkSchema], default: [] },
+  podDocuments: { type: [PodDocumentSchema], default: [] },
 }, { timestamps: true });
 
 LoadSchema.index({ lrNumber: 1 });

@@ -51,6 +51,13 @@ function parseIndiaDate(value) {
   return new Date(utc - (5 * 60 + 30) * 60 * 1000);
 }
 
+function isValidLoadDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
 function indiaCalendarDate(value) {
   if (!value) return '';
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(value));
@@ -136,7 +143,7 @@ function validateBody(body = {}, partial = false) {
       else if (body[singular].trim().length > MAX_LOAD_POINT_LENGTH) errors[singular] = `${singular} must be ${MAX_LOAD_POINT_LENGTH} characters or fewer`;
     }
   }
-  if (body.loadDate !== undefined && body.loadDate !== '' && !parseIndiaDate(body.loadDate)) errors.loadDate = 'Must be a valid date';
+  if ((!partial || body.loadDate !== undefined) && !isValidLoadDate(body.loadDate)) errors.loadDate = 'Must be a valid date';
   for (const field of ['packageQuantity', 'weight']) if (body[field] !== undefined && body[field] !== null && (typeof body[field] !== 'number' || !Number.isFinite(body[field]) || body[field] < 0)) errors[field] = `${field} must be a non-negative number`;
   if (body.weightUnit !== undefined && !['KG', 'MT'].includes(body.weightUnit)) errors.weightUnit = 'Weight unit must be KG or MT';
   if (body.status !== undefined && !STATUSES.includes(body.status)) errors.status = 'Invalid load status';
@@ -278,7 +285,7 @@ async function resolveBroker(value, currentLoad) {
 
 function buildUpdate(body, resolved, actor, currentLoad = null) {
   const update = {};
-  for (const field of ['lrNumber', 'memoNumber', 'from', 'to', 'packageQuantity', 'weight', 'weightUnit']) if (body[field] !== undefined) update[field] = typeof body[field] === 'string' ? body[field].trim() : body[field];
+  for (const field of ['lrNumber', 'memoNumber', 'from', 'to', 'packageQuantity', 'weight', 'weightUnit', 'loadDate']) if (body[field] !== undefined) update[field] = typeof body[field] === 'string' ? body[field].trim() : body[field];
   if (body.ewayBills !== undefined || body.ewayBillNumber !== undefined || body.ewayBillExpiresAt !== undefined || !currentLoad) {
     const source = body.ewayBills !== undefined ? body.ewayBills : [{
       number: body.ewayBillNumber !== undefined ? body.ewayBillNumber : currentLoad?.ewayBillNumber || '',
@@ -363,7 +370,7 @@ async function prepare(req, partial = false, currentLoad = null) {
 async function createLoad(req, res, next) {
   let createdLoadId = null; let createdLRParties = []; let createdLRBrokers = [];
   try {
-    if (['loadDate', 'loadedAt', 'unloadedAt', 'status'].some((field) => req.body?.[field] !== undefined)) return error(res, 400, 'New Loads start as Pending Loading. Use the status workflow to record operational dates.');
+    if (['loadedAt', 'unloadedAt', 'status'].some((field) => req.body?.[field] !== undefined)) return error(res, 400, 'New Loads start as Pending Loading. Use the status workflow to record operational dates.');
     const prepared = await prepare(req);
     if (Object.keys(prepared.errors).length) return error(res, 400, 'Validation failed', prepared.errors);
     const lrNumber = req.body.lrNumber.trim();

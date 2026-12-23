@@ -22,7 +22,7 @@ export function loadActivityEntries(history, remarks) {
     }).map(({ entry }) => entry);
 }
 
-const ACTION_LABELS = { created: 'Created', edited: 'Edited', marked_loaded: 'Marked Loaded', marked_in_transit: 'Marked In Transit', completed: 'Marked Delivered', marked_delivered: 'Marked Delivered', load_date_corrected: 'Loading Date Corrected', delivery_date_corrected: 'Delivery Date Corrected' };
+const ACTION_LABELS = { created: 'Created', edited: 'Edited', marked_loaded: 'Marked Loaded', marked_in_transit: 'Marked In Transit', completed: 'Marked Delivered', marked_delivered: 'Marked Delivered', load_date_corrected: 'Loading Date Corrected', delivery_date_corrected: 'Delivery Date Corrected', pod_uploaded: 'POD Uploaded', pod_deleted: 'POD Deleted' };
 export function loadActivityPresentation(item) {
   const legacy = typeof item?.displayText === 'string' ? item.displayText : typeof item?.description === 'string' ? item.description : '';
   let event = String(item?.event || '').trim();
@@ -43,5 +43,5 @@ export function loadActivityPresentation(item) {
   const key = event.toLowerCase().replace(/\s+/g, '_');
   const title = ACTION_LABELS[key] || (event ? event.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()) : 'Activity');
   const accountType = item?.accountType === 'admin' ? 'Admin' : item?.accountType === 'employee' ? 'Employee' : '';
-  return { title, text: item?.kind === 'remark' ? item.text || '' : '', actor: displayName || (item?.userName && typeof item.userName === 'string' ? item.userName : ''), role: accountType, occurredAt, legacyTime, previousValue: item?.previousValue, newValue: item?.newValue };
+  return { title, text: item?.kind === 'remark' ? item.text || '' : key.startsWith('pod_') ? item?.podFilename || '' : '', actor: displayName || (item?.userName && typeof item.userName === 'string' ? item.userName : ''), role: accountType, occurredAt, legacyTime, previousValue: item?.previousValue, newValue: item?.newValue };
 }

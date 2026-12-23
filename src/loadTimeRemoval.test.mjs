@@ -12,8 +12,10 @@ const share = read('./utils/loadWhatsApp.mjs');
 const schema = read('../server/models/Load.js');
 const controller = read('../server/controllers/loadController.js');
 
-test('New Load has no manual operational date and correction dates are edit-only', () => {
-  assert.doesNotMatch(form, /id="load-entry-date"|loadDate: form\.loadDate/);
+test('New Load has a business date separate from operational correction dates', () => {
+  assert.match(form, /id="load-entry-business-date" label="Load Date" type="date"/);
+  assert.match(form, /loadDate: form\.loadDate/);
+  assert.match(form, /localDateInputValue\(\)/);
   assert.match(form, /\{editing && <FormInput id="load-entry-loaded-at"/);
   assert.match(form, /\{editing && <FormInput id="load-entry-unloaded-at"/);
   for (const value of ['load-entry-memo', 'load-entry-${field}-${index + 1}', 'load-entry-eway-number-${index + 1}', 'load-entry-eway-expiry-${index + 1}', 'load-entry-vehicle']) assert.ok(form.includes(value));
@@ -22,7 +24,7 @@ test('New Load has no manual operational date and correction dates are edit-only
 });
 
 test('Admin Load Edit exposes operational timestamps while historical records still map safely', () => {
-  assert.doesNotMatch(form, /id="load-entry-date"/);
+  assert.match(form, /id="load-entry-business-date"/);
   assert.match(form, /id="load-entry-loaded-at" label="Loading Date" type="date"/);
   assert.match(form, /id="load-entry-unloaded-at" label="Delivery Date" type="date"/);
   assert.match(edit, /loadedAt|unloadedAt/);
@@ -30,10 +32,11 @@ test('Admin Load Edit exposes operational timestamps while historical records st
 });
 
 test('Load Details and registers show dates only and keep the existing status workflow', () => {
-  assert.match(workflow, /detail\('Load Date', indiaDate\(load\.loadedAt\)\)/);
+  assert.match(workflow, /detail\('Load Date', businessDate\(load\.loadDate\)\)/);
+  assert.match(workflow, /detail\('Loaded At', indiaDate\(load\.loadedAt\)\)/);
   assert.match(workflow, /detail\('Delivery Date', indiaDate\(load\.unloadedAt\)\)/);
-  assert.doesNotMatch(workflow, /detail\('Loaded At'|detail\('Delivered At'|detail\('Unloaded At'|Date \/ Time/);
-  assert.match(workflow, /'Load Date', 'Latest Remark', 'Delivery Date', 'Action'/);
+  assert.doesNotMatch(workflow, /detail\('Delivered At'|detail\('Unloaded At'|Date \/ Time/);
+  assert.match(workflow, /'Load Date', 'Loaded At', 'Latest Remark', 'Delivery Date', 'Action'/);
   assert.match(workflow, /const next = load\.status === 'pending_loading' \? 'loaded' : load\.status === 'loaded' \? 'in_transit' : 'completed'/);
   assert.match(workflow, /loadService\.setStatus\(load\._id \|\| load\.id, next\)/);
   assert.doesNotMatch(workflow, /transition-delivery-date|indiaDateDefault/);
@@ -42,9 +45,10 @@ test('Load Details and registers show dates only and keep the existing status wo
 });
 
 test('PDF and WhatsApp retain date-only delivery data and omit operational time labels', () => {
-  assert.match(pdf, /\['Load Date', formatIndiaDate\(load\.loadedAt, \{ dateStyle: 'medium' \}\)\]/);
+  assert.match(pdf, /\['Load Date', businessDate\(load\.loadDate\)\]/);
+  assert.match(pdf, /\['Loaded At', formatIndiaDate\(load\.loadedAt, \{ dateStyle: 'medium' \}\)\]/);
   assert.match(pdf, /\['Delivery Date', formatIndiaDate\(load\.unloadedAt, \{ dateStyle: 'medium' \}\)\]/);
-  assert.doesNotMatch(pdf, /Loaded At|Unloaded At|Operational Timing/);
+  assert.doesNotMatch(pdf, /Unloaded At|Operational Timing/);
   const datesSection = pdf.slice(pdf.indexOf('const operationalDates'), pdf.indexOf('return [', pdf.indexOf('const operationalDates')));
   assert.doesNotMatch(datesSection, /timeStyle/);
   assert.match(share, /`Delivery Date: \$\{formatIndiaDate\(load\.unloadedAt, \{ dateStyle: 'medium' \}\)\}`/);

@@ -24,7 +24,7 @@ test('View Load appears only for successful creation and opens details through t
 test('form reset is separate from created identity; a later attempt clears the old target before creating', () => {
   assert.match(form, /onCreateStarted\?\.\(\);/);
   assert.match(form, /const createdLoad = await loadService\.create\(data\)/);
-  assert.match(form, /setForm\(EMPTY\); setErrors\(\{\}\); onClose\(\); onCreated\?\.\(createdLoad\)/);
+  assert.match(form, /setForm\(createEmptyForm\(\)\); setErrors\(\{\}\); onClose\(\); onCreated\?\.\(createdLoad\)/);
   assert.match(workflow, /onCreateStarted=\{\(\) => setCreatedLoadId\(''\)\}/);
   assert.match(workflow, /onCreated=\{rememberCreatedLoad\}/);
   assert.match(workflow, /setCreatedLoadId\(loadCreatedTargetId\(load\)\)/);

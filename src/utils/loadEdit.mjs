@@ -48,7 +48,7 @@ export function loadToForm(load) {
   const storedEwayBills = ewayBillsFromLoad(load).map((bill) => ({ ...bill, expiryDate: inputDate(bill.expiryDate) }));
   const ewayBills = storedEwayBills.length ? storedEwayBills : [{ number: '', expiryDate: '' }];
   return {
-    from: load.from || '', to: load.to || '', lrNumber: load.lrNumber || '', memoNumber: load.memoNumber || '',
+    from: load.from || '', to: load.to || '', lrNumber: load.lrNumber || '', memoNumber: load.memoNumber || '', loadDate: typeof load.loadDate === 'string' ? load.loadDate : '',
     packageQuantity: load.packageQuantity ?? '', weight: load.weight ?? '', weightUnit: load.weightUnit || 'KG',
     consignors: loadPartiesFromRecord(load, 'consignor', { keepEmpty: true }),
     loadingPoints: loadPointsFromRecord(load, 'loadingPoints', 'loadingPoint'),
@@ -72,6 +72,7 @@ function localTimestamp(date, time, endOfDay = false) {
 export function validateLoadEdit(form, status) {
   const errors = {};
   for (const field of ['from', 'to', 'lrNumber']) if (!form[field].trim()) errors[field] = 'Required';
+  if (form.loadDate && !/^\d{4}-\d{2}-\d{2}$/.test(form.loadDate)) errors.loadDate = 'Enter a valid date';
   if (form.packageQuantity !== '' && (Number.isNaN(Number(form.packageQuantity)) || Number(form.packageQuantity) < 0)) errors.packageQuantity = 'Must be non-negative';
   if (form.weight !== '' && (Number.isNaN(Number(form.weight)) || Number(form.weight) < 0)) errors.weight = 'Must be non-negative';
   if (form.driverMobile && !/^[6-9]\d{9}$/.test(form.driverMobile.replace(/\D/g, ''))) errors.driverMobile = 'Enter a valid 10-digit mobile';
@@ -101,6 +102,7 @@ export function buildLoadEditPayload(form) {
   const firstConsignee = consignees[0] || { party: null, name: '', contactNumber: '' };
   return {
     from: form.from.trim(), to: form.to.trim(), lrNumber: form.lrNumber.trim(), memoNumber: (form.memoNumber || '').trim(),
+    ...(form.loadDate ? { loadDate: form.loadDate } : {}),
     packageQuantity: form.packageQuantity === '' ? null : Number(form.packageQuantity),
     weight: form.weight === '' ? null : Number(form.weight), weightUnit: form.weightUnit,
     consignors,

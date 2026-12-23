@@ -7,7 +7,7 @@ const { authenticateAny } = require('../middleware/auth');
 const { normalizeLoadPoints } = require('../utils/loadPoints');
 const { MAX_EWAY_BILLS, normalizeEwayBills } = require('../utils/ewayBills');
 
-const valid = { lrNumber: 'LR-1001', from: 'Bhiwandi', to: 'Lucknow', packageQuantity: 10, weight: 2.5, weightUnit: 'MT' };
+const valid = { lrNumber: 'LR-1001', from: 'Bhiwandi', to: 'Lucknow', loadDate: '2026-12-14', packageQuantity: 10, weight: 2.5, weightUnit: 'MT' };
 
 test('accepts a valid load payload', () => assert.deepEqual(validateBody(valid), {}));
 test('Load schema defines optional trimmed string memoNumber with no uniqueness requirement', () => {
@@ -123,6 +123,8 @@ test('Load create trims and persists custom memoNumber, and accepts a missing me
   await createLoad(req, res, (error) => { throw error; });
   assert.equal(res.result().status, 201);
   assert.equal(persisted.memoNumber, 'VHE/26-27/145');
+  assert.equal(persisted.loadDate, '2026-12-14');
+  assert.equal('createdAt' in persisted, false);
 
   const withoutMemo = response();
   await createLoad({ body: valid, identity: { id: loadId, accountType: 'admin' } }, withoutMemo, (error) => { throw error; });
@@ -130,21 +132,30 @@ test('Load create trims and persists custom memoNumber, and accepts a missing me
   assert.equal('memoNumber' in persisted, false);
 });
 
-test('New Load creation rejects manual operational dates or statuses', async (t) => {
+test('New Load creation rejects missing business date and manual lifecycle dates or statuses', async (t) => {
   let writes = 0;
   t.mock.method(Load, 'create', async () => { writes += 1; return {}; });
-  for (const fields of [{ loadDate: '2026-12-14' }, { loadedAt: '2026-12-14T11:00:00Z' }, { unloadedAt: '2026-12-14T11:00:00Z' }, { status: 'loaded' }]) {
+  for (const body of [{ ...valid, loadDate: undefined }, { ...valid, loadDate: '2026-02-30' }, { ...valid, loadedAt: '2026-12-14T11:00:00Z' }, { ...valid, unloadedAt: '2026-12-14T11:00:00Z' }, { ...valid, status: 'loaded' }]) {
     const res = response();
-    await createLoad({ body: { ...valid, ...fields }, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
+    await createLoad({ body, identity: { id: loadId, accountType: 'admin' } }, res, (error) => { throw error; });
     assert.equal(res.result().status, 400);
   }
   assert.equal(writes, 0);
 });
 
-test('Load Date input validates the calendar and is stored at the India date boundary', () => {
+test('Load Date is validated and persisted as a date-only value without UTC conversion', async (t) => {
   assert.equal(parseIndiaDate('2026-12-14').toISOString(), '2026-12-13T18:30:00.000Z');
   assert.equal(parseIndiaDate('2026-02-30'), null);
   assert.equal(validateBody({ ...valid, loadDate: '2026-02-30' }).loadDate, 'Must be a valid date');
+  t.mock.method(Load, 'exists', async () => false);
+  let persisted;
+  t.mock.method(Load, 'create', async (data) => { persisted = data; return { ...data, _id: loadId }; });
+  const res = response();
+  await createLoad({ body: { ...valid, loadedAt: undefined, unloadedAt: undefined, status: undefined }, identity: { id: loadId, accountType: 'employee' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 201);
+  assert.equal(persisted.loadDate, '2026-12-14');
+  assert.equal(persisted.loadedAt, null);
+  assert.equal(persisted.unloadedAt, null);
 });
 
 test('Load creation stores local party name/contact snapshots and syncs only LRParty', async (t) => {

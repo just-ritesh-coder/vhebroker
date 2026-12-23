@@ -11,8 +11,9 @@ import { buildLoadEditPayload, loadToForm, validateLoadEdit } from '../utils/loa
 import { MAX_LOAD_POINTS, addLoadPoint, cleanLoadPoints, removeLoadPoint } from '../utils/loadPoints.mjs';
 import { MAX_EWAY_BILLS, addEwayBill, cleanEwayBills, removeEwayBill, validateEwayBills } from '../utils/ewayBills.mjs';
 import { MAX_LOAD_PARTIES, cleanLoadParties, duplicateLoadPartyIndexes, emptyLoadParty } from '../utils/loadParties.mjs';
+import { localDateInputValue } from '../utils/dateInput.mjs';
 
-const EMPTY = { from: '', to: '', lrNumber: '', memoNumber: '', packageQuantity: '', weight: '', weightUnit: 'KG', consignors: [emptyLoadParty()], loadingPoints: [''], consignees: [emptyLoadParty()], unloadingPoints: [''], vehicleNumber: '', driverMobile: '', lrBroker: { name: '', contactNumber: '' }, broker: '', brokerSnapshotOriginal: { name: '', companyName: '', mobile: '' }, brokerSnapshotChanged: false, ewayBills: [{ number: '', expiryDate: '' }], loadedAt: '', unloadedAt: '' };
+const createEmptyForm = () => ({ from: '', to: '', lrNumber: '', memoNumber: '', loadDate: localDateInputValue(), packageQuantity: '', weight: '', weightUnit: 'KG', consignors: [emptyLoadParty()], loadingPoints: [''], consignees: [emptyLoadParty()], unloadingPoints: [''], vehicleNumber: '', driverMobile: '', lrBroker: { name: '', contactNumber: '' }, broker: '', brokerSnapshotOriginal: { name: '', companyName: '', mobile: '' }, brokerSnapshotChanged: false, ewayBills: [{ number: '', expiryDate: '' }], loadedAt: '', unloadedAt: '' });
 const localTimestamp = (date, time, endOfDay = false) => date ? `${date}T${time || (endOfDay ? '23:59' : '00:00')}:00+05:30` : null;
 
 function LRPartyAutocomplete({ label, value, onChange, error, id, excludedPartyIds = [] }) {
@@ -81,8 +82,8 @@ function LRBrokerAutocomplete({ value, onChange }) {
 
 export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStarted, onUpdated, showToast, load = null }) {
   const editing = Boolean(load);
-  const [form, setForm] = useState(EMPTY); const [errors, setErrors] = useState({}); const [saving, setSaving] = useState(false); const savingRef = useRef(false);
-  useEffect(() => { if (isOpen) { setForm(load ? loadToForm(load) : EMPTY); setErrors({}); } }, [isOpen, load]);
+  const [form, setForm] = useState(createEmptyForm); const [errors, setErrors] = useState({}); const [saving, setSaving] = useState(false); const savingRef = useRef(false);
+  useEffect(() => { if (isOpen) { setForm(load ? loadToForm(load) : createEmptyForm()); setErrors({}); } }, [isOpen, load]);
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   const setParty = (field, index, value) => setForm((current) => ({ ...current, [field]: current[field].map((party, row) => row === index ? value : party) }));
   const addParty = (field) => setForm((current) => current[field].length >= MAX_LOAD_PARTIES ? current : ({ ...current, [field]: [...current[field], emptyLoadParty()] }));
@@ -108,7 +109,7 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
       <LRPartyAutocomplete id={`load-entry-${role.toLowerCase()}-${index + 1}`} label={rows.length > 1 ? `${role} ${index + 1} Party Name` : `${role} Party Name`} value={party} onChange={(value) => setParty(field, index, value)} error={duplicateRows.has(index) ? 'Select each saved Party only once' : ''} excludedPartyIds={rows.filter((_, row) => row !== index).map((entry) => String(entry.party || '')).filter(Boolean)} />
     </div>)}{rows.length < MAX_LOAD_PARTIES && <button type="button" className="min-h-11 rounded-lg px-2 text-sm font-semibold text-navy-700 hover:bg-slate-50" onClick={() => addParty(field)}>+ Add Party</button>}</div>;
   };
-  function validateCreate() { const next = {}; for (const field of ['from', 'to', 'lrNumber']) if (!form[field].trim()) next[field] = 'Required'; if (form.packageQuantity !== '' && Number(form.packageQuantity) < 0) next.packageQuantity = 'Must be non-negative'; if (form.weight !== '' && Number(form.weight) < 0) next.weight = 'Must be non-negative'; if (form.driverMobile && !/^[6-9]\d{9}$/.test(form.driverMobile.replace(/\D/g, ''))) next.driverMobile = 'Enter a valid 10-digit mobile'; for (const field of ['consignors', 'consignees']) if (duplicateLoadPartyIndexes(form[field]).length) next[field] = 'Select each saved Party only once'; const ewayError = validateEwayBills(form.ewayBills); if (ewayError) next.ewayBills = ewayError; setErrors(next); return Object.keys(next).length === 0; }
+  function validateCreate() { const next = {}; for (const field of ['from', 'to', 'lrNumber']) if (!form[field].trim()) next[field] = 'Required'; if (!/^\d{4}-\d{2}-\d{2}$/.test(form.loadDate || '')) next.loadDate = 'Required'; if (form.packageQuantity !== '' && Number(form.packageQuantity) < 0) next.packageQuantity = 'Must be non-negative'; if (form.weight !== '' && Number(form.weight) < 0) next.weight = 'Must be non-negative'; if (form.driverMobile && !/^[6-9]\d{9}$/.test(form.driverMobile.replace(/\D/g, ''))) next.driverMobile = 'Enter a valid 10-digit mobile'; for (const field of ['consignors', 'consignees']) if (duplicateLoadPartyIndexes(form[field]).length) next[field] = 'Select each saved Party only once'; const ewayError = validateEwayBills(form.ewayBills); if (ewayError) next.ewayBills = ewayError; setErrors(next); return Object.keys(next).length === 0; }
   async function submit(event) {
     event.preventDefault();
     if (savingRef.current) return;
@@ -122,9 +123,9 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
       } else {
         onCreateStarted?.();
         const consignors = cleanLoadParties(form.consignors); const consignees = cleanLoadParties(form.consignees);
-        const data = { from: form.from.trim(), to: form.to.trim(), lrNumber: form.lrNumber.trim(), memoNumber: form.memoNumber.trim(), packageQuantity: form.packageQuantity === '' ? undefined : Number(form.packageQuantity), weight: form.weight === '' ? undefined : Number(form.weight), weightUnit: form.weightUnit, consignors, consignor: consignors[0] || emptyLoadParty(), loadingPoints: cleanLoadPoints(form.loadingPoints), consignees, consignee: consignees[0] || emptyLoadParty(), unloadingPoints: cleanLoadPoints(form.unloadingPoints), vehicleNumber: form.vehicleNumber.trim(), driverMobile: form.driverMobile.replace(/\D/g, ''), lrBroker: { name: form.lrBroker.name.trim(), contactNumber: form.lrBroker.contactNumber.trim() }, ewayBills: cleanEwayBills(form.ewayBills).map((bill) => ({ number: bill.number, expiryDate: localTimestamp(bill.expiryDate, '23:59', true) })) };
+        const data = { from: form.from.trim(), to: form.to.trim(), lrNumber: form.lrNumber.trim(), memoNumber: form.memoNumber.trim(), loadDate: form.loadDate, packageQuantity: form.packageQuantity === '' ? undefined : Number(form.packageQuantity), weight: form.weight === '' ? undefined : Number(form.weight), weightUnit: form.weightUnit, consignors, consignor: consignors[0] || emptyLoadParty(), loadingPoints: cleanLoadPoints(form.loadingPoints), consignees, consignee: consignees[0] || emptyLoadParty(), unloadingPoints: cleanLoadPoints(form.unloadingPoints), vehicleNumber: form.vehicleNumber.trim(), driverMobile: form.driverMobile.replace(/\D/g, ''), lrBroker: { name: form.lrBroker.name.trim(), contactNumber: form.lrBroker.contactNumber.trim() }, ewayBills: cleanEwayBills(form.ewayBills).map((bill) => ({ number: bill.number, expiryDate: localTimestamp(bill.expiryDate, '23:59', true) })) };
         const createdLoad = await loadService.create(data);
-        showToast('Load entry created successfully.', 'success'); setForm(EMPTY); setErrors({}); onClose(); onCreated?.(createdLoad);
+        showToast('Load entry created successfully.', 'success'); setForm(createEmptyForm()); setErrors({}); onClose(); onCreated?.(createdLoad);
       }
     } catch (err) {
       const details = err.data?.error?.details || {};
@@ -141,6 +142,7 @@ export default function LoadEntryForm({ isOpen, onClose, onCreated, onCreateStar
           <p className="text-sm text-slate-500">{editing ? 'Correct load details. Operational status changes remain in the load workflow.' : 'Enter LR, party, vehicle and loading details.'}</p>
           <section className="space-y-3"><h3 className="text-sm font-semibold text-slate-800">Route &amp; LR Details</h3>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <FormInput id="load-entry-business-date" label="Load Date" type="date" value={form.loadDate || ''} onChange={(event) => set('loadDate', event.target.value)} error={errors.loadDate} />
               <CityAutocomplete id="load-entry-from" label="From" required value={form.from} onChange={(value) => set('from', value)} error={errors.from} />
               <CityAutocomplete id="load-entry-to" label="To" required value={form.to} onChange={(value) => set('to', value)} error={errors.to} />
               <FormInput id="load-entry-lr" label="LR Number" required value={form.lrNumber} onChange={(event) => set('lrNumber', event.target.value)} error={errors.lrNumber} />

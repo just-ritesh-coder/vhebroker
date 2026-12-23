@@ -15,7 +15,7 @@ test('New Load places an unrestricted optional Memo Number immediately after LR 
   assert.match(form, /id="load-entry-memo" label="Memo Number" value=\{form\.memoNumber\} onChange=\{\(event\) => set\('memoNumber', event\.target\.value\)\}/);
   assert.match(form, /memoNumber: ''/);
   assert.match(form, /memoNumber: form\.memoNumber\.trim\(\)/);
-  assert.match(form, /setForm\(EMPTY\)/);
+  assert.match(form, /setForm\(createEmptyForm\(\)\)/);
 });
 
 test('Load details and both registers display a present memo without rendering absent values', () => {

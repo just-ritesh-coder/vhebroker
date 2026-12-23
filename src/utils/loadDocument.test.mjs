@@ -10,7 +10,7 @@ const load = {
   consignee: { name: 'Receiver Pvt Ltd', contactNumber: '9123456789' }, loadingPoint: 'Warehouse 1', unloadingPoint: 'Gate 2',
   vehicleNumber: 'KA-10-A-6789', driverMobile: '9876543210', brokerSnapshot: { name: 'Broker Contact', companyName: 'Old Snapshot Co', mobile: '9123456789' },
   ewayBillNumber: 'EWB-123', ewayBillExpiresAt: '2026-12-14T04:00:00.000Z', status: 'in_transit',
-  loadedAt: '2026-12-01T04:30:00.000Z', history: [{ password: 'never include' }],
+  loadDate: '2026-11-30', loadedAt: '2026-12-01T04:30:00.000Z', history: [{ password: 'never include' }],
 };
 
 test('load PDF keeps operational dates without exposing Loaded At or Unloaded At times', async () => {
@@ -25,8 +25,8 @@ test('load PDF keeps operational dates without exposing Loaded At or Unloaded At
   assert.match(text, /In Transit/);
   assert.match(text, /13 Dec 2026/);
   assert.match(sections.find((section) => section.title === 'Vehicle').rows[0][1], /KA-10-A-6789/);
-  assert.deepEqual(sections.find((section) => section.title === 'Operational Dates').rows[0], ['Load Date', '1 Dec 2026']);
-  assert.doesNotMatch(text, /Loaded At|Unloaded At|Operational Timing|10:00 am/);
+  assert.deepEqual(sections.find((section) => section.title === 'Operational Dates').rows, [['Load Date', '30 Nov 2026'], ['Loaded At', '1 Dec 2026']]);
+  assert.doesNotMatch(text, /Unloaded At|Operational Timing|10:00 am/);
   assert.doesNotMatch(text, /private-record-id|password|undefined|null/);
   const pdf = await createLoadPdf(load, now);
   const buffer = Buffer.from(pdf.output('arraybuffer'));
