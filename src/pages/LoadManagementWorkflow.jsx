@@ -24,7 +24,6 @@ import { loadCreatedTargetId } from '../utils/loadCreatedTarget.mjs';
 import { displayLoadPoints } from '../utils/loadPoints.mjs';
 import { loadPartiesFromRecord } from '../utils/loadParties.mjs';
 import { openOrDownloadPod } from '../services/podDocumentService.mjs';
-import { markDeliveredAndOfferPod } from '../utils/deliveryPodPrompt.mjs';
 
 const indiaDateTime = (value) => formatIndiaDate(value, { dateStyle: 'medium', timeStyle: 'short' });
 const indiaDate = (value) => formatIndiaDate(value, { dateStyle: 'medium' });
@@ -48,25 +47,46 @@ function EwayBadge({ load }) {
   const tones = { neutral: 'bg-slate-100 text-slate-600', success: 'bg-emerald-50 text-emerald-700', warning: 'bg-amber-50 text-amber-800', danger: 'bg-rose-50 text-rose-700' };
   return <span className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${tones[state.tone]}`} title={bills.map((bill) => `${bill.number} - Expires ${bill.expiryDate ? formatIndiaDate(bill.expiryDate) : 'Not Set'}`).join(' | ') || state.label}>{state.label}</span>;
 }
-function TransitionDialog({ load, onClose, onComplete, toast }) {
+function TransitionDialog({ load, onClose, onComplete, onUploadPods, toast }) {
   const next = load.status === 'pending_loading' ? 'loaded' : load.status === 'loaded' ? 'in_transit' : 'completed';
   const isDelivery = next === 'completed';
   const [saving, setSaving] = useState(false);
+  const [deliveryStep, setDeliveryStep] = useState('confirm');
+  const [stagedPods, setStagedPods] = useState([]);
   const submitLock = useRef(false);
-  async function submit(event) {
+  async function submitOtherStatus(event) {
     event.preventDefault(); if (submitLock.current) return; submitLock.current = true; setSaving(true);
     try {
-      const response = isDelivery
-        ? await markDeliveredAndOfferPod({ loadId: load._id || load.id, markDelivered: (id) => loadService.markDelivered(id), onDelivered: (completedLoad) => onComplete(completedLoad, true) })
-        : await loadService.setStatus(load._id || load.id, next);
-      toast(isDelivery ? 'Load marked as delivered.' : next === 'in_transit' ? 'Load is now in transit.' : 'Load marked as loaded.', 'success');
-      if (!isDelivery) onComplete(response, false);
+      const response = await loadService.setStatus(load._id || load.id, next);
+      toast(next === 'in_transit' ? 'Load is now in transit.' : 'Load marked as loaded.', 'success');
+      onComplete(response, false);
     } catch (error) {
       toast(error.status === 409 ? 'This load was already delivered or changed by another user. Latest details have been refreshed.' : (error.message || 'Unable to update load.'), 'error');
       if (error.status === 409) onComplete();
     } finally { submitLock.current = false; setSaving(false); }
   }
-  return <Modal isOpen title={isDelivery ? 'Mark as Delivered' : next === 'loaded' ? 'Mark Loaded' : 'Mark In Transit'} onClose={saving ? () => {} : onClose} size="sm"><form onSubmit={submit} className="p-5 space-y-4"><p className="text-sm text-slate-600">{isDelivery ? 'Confirm delivery. The current server time will be recorded.' : next === 'loaded' ? 'Confirm that loading is complete.' : 'Confirm that this load has entered transit.'}</p><div className="flex flex-wrap justify-end gap-2"><SecondaryButton type="button" onClick={onClose} disabled={saving}>Cancel</SecondaryButton><PrimaryButton type="submit" disabled={saving}>{saving ? 'Saving…' : isDelivery ? 'Mark as Delivered' : 'Confirm'}</PrimaryButton></div></form></Modal>;
+  async function completeDelivery(withPods) {
+    if (submitLock.current) return; submitLock.current = true; setSaving(true);
+    let response;
+    try {
+      response = await loadService.markDelivered(load._id || load.id);
+    } catch (error) {
+      toast(error.status === 409 ? 'This load was already delivered or changed by another user. Latest details have been refreshed.' : (error.message || 'Unable to update load.'), 'error');
+      if (error.status === 409) onComplete();
+      submitLock.current = false; setSaving(false); return;
+    }
+    onComplete(response, false);
+    try {
+      if (withPods && stagedPods.length) await onUploadPods(response, stagedPods, { deliveryCompleted: true });
+      else toast('Load marked as delivered.', 'success');
+    } catch (error) {
+      toast(`Delivery completed, but POD upload failed. You can upload it later from Load Details. ${error.message || ''}`, 'error');
+    } finally { submitLock.current = false; setSaving(false); }
+  }
+  const title = isDelivery ? (deliveryStep === 'confirm' ? 'Delivery Confirmation' : 'Proof of Delivery') : next === 'loaded' ? 'Mark Loaded' : 'Mark In Transit';
+  return <Modal isOpen title={title} onClose={saving ? () => {} : onClose} size="sm">
+    {isDelivery ? deliveryStep === 'confirm' ? <div className="space-y-4 p-5"><p className="text-sm text-slate-600">Confirm delivery. The current server time will be recorded when you complete delivery.</p><div className="flex flex-wrap justify-end gap-2"><SecondaryButton type="button" onClick={onClose}>Cancel</SecondaryButton><PrimaryButton type="button" onClick={() => setDeliveryStep('pod')}>Continue to POD</PrimaryButton></div></div> : <div className="space-y-4 p-5"><p className="text-sm text-slate-600">Upload one or more Proof of Delivery files, or complete delivery without POD. Files are uploaded after delivery is completed.</p><label className="inline-flex min-h-10 cursor-pointer items-center rounded-lg border border-slate-300 px-3 text-sm font-medium">Upload POD<input type="file" className="sr-only" multiple disabled={saving} accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" onChange={(event) => setStagedPods(Array.from(event.target.files || []))} /></label>{stagedPods.length > 0 && <ul aria-label="Selected POD files" className="list-inside list-disc text-sm text-slate-700">{stagedPods.map((file, index) => <li key={`${file.name}-${index}`} className="break-all">{file.name}</li>)}</ul>}<div className="flex flex-wrap justify-end gap-2"><SecondaryButton type="button" onClick={() => setDeliveryStep('confirm')} disabled={saving}>Back</SecondaryButton><SecondaryButton type="button" disabled={saving} onClick={() => completeDelivery(false)}>{saving ? 'Completing…' : 'Complete Without POD'}</SecondaryButton><PrimaryButton type="button" disabled={saving} onClick={() => completeDelivery(true)}>{saving ? 'Completing…' : 'Complete Delivery'}</PrimaryButton></div></div> : <form onSubmit={submitOtherStatus} className="p-5 space-y-4"><p className="text-sm text-slate-600">{next === 'loaded' ? 'Confirm that loading is complete.' : 'Confirm that this load has entered transit.'}</p><div className="flex flex-wrap justify-end gap-2"><SecondaryButton type="button" onClick={onClose} disabled={saving}>Cancel</SecondaryButton><PrimaryButton type="submit" disabled={saving}>{saving ? 'Saving…' : 'Confirm'}</PrimaryButton></div></form>}
+  </Modal>;
 }
 
 function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onShare, onRemarkAdded, onLoadChanged, onUploadPods, podUploading, toast, downloading }) {
@@ -197,8 +217,8 @@ export default function LoadManagementWorkflow() {
   const [search, setSearch] = useState(''); const [ewayFilter, setEwayFilter] = useState(''); const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0); const [pages, setPages] = useState(1); const [stats, setStats] = useState({});
   const [loading, setLoading] = useState(true); const [downloading, setDownloading] = useState(false); const [error, setError] = useState(''); const [refresh, setRefresh] = useState(0);
-  const [postDeliveryLoad, setPostDeliveryLoad] = useState(null); const [podUploading, setPodUploading] = useState(false);
-  const podUploadLock = useRef(false); const postDeliveryFileInput = useRef(null);
+  const [podUploading, setPodUploading] = useState(false);
+  const podUploadLock = useRef(false);
 
   useEffect(() => {
     let live = true;
@@ -243,30 +263,32 @@ export default function LoadManagementWorkflow() {
     setRefresh((value) => value + 1);
   }
 
-  async function uploadPods(load, event) {
-    const files = Array.from(event.target.files || []); event.target.value = '';
+  async function uploadPodFiles(load, files, { deliveryCompleted = false } = {}) {
     if (!files.length || podUploadLock.current) return;
     podUploadLock.current = true; setPodUploading(true);
     const loadId = load._id || load.id;
     try {
       let completed = 0;
       for (const file of files) { await loadService.uploadPod(loadId, file); completed += 1; }
-      toast(completed === 1 ? 'POD uploaded successfully.' : `${completed} POD documents uploaded.`, 'success');
-      const updatedLoad = await loadService.getById(loadId);
+      toast(deliveryCompleted ? (completed === 1 ? 'Delivery completed and POD uploaded successfully.' : `Delivery completed and ${completed} POD documents uploaded.`) : (completed === 1 ? 'POD uploaded successfully.' : `${completed} POD documents uploaded.`), 'success');
+      const updatedLoad = await loadService.getById(loadId).catch(() => null);
       if (String(selected?._id || selected?.id || '') === String(loadId)) setSelected(updatedLoad);
-      setPostDeliveryLoad((current) => String(current?._id || current?.id || '') === String(loadId) ? null : current);
       setRefresh((value) => value + 1);
     } catch (error) {
-      toast(error.message || 'Unable to upload POD. Some selected files may already have uploaded.', 'error');
+      toast(deliveryCompleted ? `Delivery completed, but POD upload failed. You can upload it later from Load Details. ${error.message || ''}` : (error.message || 'Unable to upload POD. Some selected files may already have uploaded.'), 'error');
       const updatedLoad = await loadService.getById(loadId).catch(() => load);
       if (String(selected?._id || selected?.id || '') === String(loadId)) setSelected(updatedLoad);
       setRefresh((value) => value + 1);
     } finally { podUploadLock.current = false; setPodUploading(false); }
   }
 
+  function uploadPods(load, event) {
+    const files = Array.from(event.target.files || []); event.target.value = '';
+    return uploadPodFiles(load, files);
+  }
+
   function handleTransitionComplete(response, delivered = false) {
     setTransition(null);
-    if (delivered && response) setPostDeliveryLoad(response);
     void refreshDetails();
   }
 
@@ -350,10 +372,7 @@ export default function LoadManagementWorkflow() {
       {!loading && !error && total > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3"><span className="text-xs text-slate-500">Page {page} of {pages}</span><div className="flex gap-2"><SecondaryButton disabled={page <= 1} onClick={() => setPage((value) => value - 1)}><ChevronLeft className="w-4 h-4" /> Previous</SecondaryButton><SecondaryButton disabled={page >= pages} onClick={() => setPage((value) => value + 1)}>Next <ChevronRight className="w-4 h-4" /></SecondaryButton></div></div>}
     </div>
     <Modal isOpen={Boolean(selected)} title={selected ? `Load ${selected.lrNumber}` : 'Load Details'} onClose={() => setSelected(null)} size="lg">{selected && <LoadDetails load={selected} isAdmin={isAdmin} onEdit={setEditLoad} onTransition={setTransition} onPdf={handlePdf} onPrint={() => window.print()} onShare={startShare} onRemarkAdded={setSelected} onLoadChanged={setSelected} onUploadPods={uploadPods} podUploading={podUploading} toast={toast} downloading={downloading} />}</Modal>
-    {transition && <TransitionDialog load={transition} toast={toast} onClose={() => setTransition(null)} onComplete={handleTransitionComplete} />}
-    <Modal isOpen={Boolean(postDeliveryLoad)} title="Delivery Completed" onClose={() => setPostDeliveryLoad(null)} size="sm">
-      {postDeliveryLoad && <div className="space-y-4 p-5"><p className="text-sm text-slate-600">The Load is now delivered. Would you like to upload Proof of Delivery?</p><input ref={postDeliveryFileInput} type="file" className="sr-only" multiple disabled={podUploading} accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png" onChange={(event) => uploadPods(postDeliveryLoad, event)} /><div className="flex flex-wrap justify-end gap-2"><SecondaryButton type="button" disabled={podUploading} onClick={() => setPostDeliveryLoad(null)}>Complete Without POD</SecondaryButton><PrimaryButton type="button" disabled={podUploading} onClick={() => postDeliveryFileInput.current?.click()}>{podUploading ? 'Uploading…' : 'Upload POD Now'}</PrimaryButton></div></div>}
-    </Modal>
+    {transition && <TransitionDialog load={transition} toast={toast} onClose={() => setTransition(null)} onComplete={handleTransitionComplete} onUploadPods={uploadPodFiles} />}
     <LoadEntryForm isOpen={entry} onClose={() => setEntry(false)} onCreateStarted={() => setCreatedLoadId('')} onCreated={rememberCreatedLoad} showToast={toast} />
     {isAdmin && <LoadEntryForm isOpen={Boolean(editLoad)} load={editLoad} onClose={() => setEditLoad(null)} onUpdated={refreshDetails} showToast={toast} />}
     <Modal isOpen={Boolean(share)} title="WhatsApp Click-to-Chat" onClose={() => setShare(null)} size="md">{share && <div className="p-5 space-y-4"><p className="text-sm text-slate-600">Recipient: <strong>{share.recipient}</strong>. Review the message, then continue to WhatsApp and send it yourself.</p><pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm font-sans text-slate-800">{share.message}</pre><div className="flex justify-end gap-2"><SecondaryButton onClick={() => setShare(null)}>Cancel</SecondaryButton><PrimaryButton onClick={confirmShare}><MessageCircle className="w-4 h-4" /> Open WhatsApp</PrimaryButton></div></div>}</Modal>
