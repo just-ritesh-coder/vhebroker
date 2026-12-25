@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const { Admin, Employee } = require('../models');
+const { normalizeSectionPermissions, requireSectionAccess } = require('../config/sectionPermissions');
 
 async function authenticateAny(req, res, next) {
   try {
@@ -15,7 +16,7 @@ async function authenticateAny(req, res, next) {
       const employee = await Employee.findById(decoded.id);
       if (!employee || employee.status !== 'active' || Number(decoded.tokenVersion || 0) !== Number(employee.tokenVersion || 0)) return res.status(401).json({ success: false, error: { message: 'Invalid employee session', statusCode: 401 } });
       req.employee = employee;
-      req.identity = { id: employee._id, name: employee.name, username: employee.username, email: employee.email || '', accountType: 'employee', canManageBrokers: employee.canManageBrokers === true, lastLoginAt: employee.lastLoginAt };
+      req.identity = { id: employee._id, name: employee.name, username: employee.username, email: employee.email || '', accountType: 'employee', canManageBrokers: employee.canManageBrokers === true, sectionPermissions: normalizeSectionPermissions(employee.sectionPermissions), lastLoginAt: employee.lastLoginAt };
       return next();
     }
     const admin = await Admin.findById(decoded.id);
@@ -130,8 +131,9 @@ module.exports = {
   },
   requireBrokerManagement: (req, res, next) => {
     if (req.admin) return next();
-    if (req.employee?.status === 'active' && req.employee.canManageBrokers === true) return next();
+    if (req.employee?.status === 'active' && (req.employee.canManageBrokers === true || normalizeSectionPermissions(req.employee.sectionPermissions).includes('broker_management'))) return next();
     return res.status(403).json({ success: false, error: { message: 'Broker Management permission is required.', statusCode: 403 } });
   },
+  requireSectionAccess,
 };
 

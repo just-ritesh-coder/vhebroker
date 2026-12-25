@@ -21,16 +21,19 @@ import usePullToRefresh from '../hooks/usePullToRefresh';
 import { brokerService } from '../services/brokerService';
 import { vehicleService } from '../services/vehicleService';
 import {
-  addBrokerCapability, addBrokerDestination, addBrokerRouteGroup, brokerRoutesForForm, createBrokerDestination,
-  createBrokerRoute, createBrokerRouteGroup, removeBrokerCapability, removeBrokerDestination,
-  removeBrokerRouteGroup, routeCapabilityLabel, ROUTE_CAPACITY_UNITS, ROUTE_VEHICLE_TYPES,
-  serializeBrokerRoutes, validateBrokerRoutes,
+  brokerRoutesForForm, canonicalCityName, createBrokerRoute, isCapabilityConfigured,
+  removeBrokerCapability, removeQuickBrokerRoute, routeCapabilityLabel, ROUTE_CAPACITY_UNITS,
+  ROUTE_VEHICLE_TYPES, routeHasConfiguredCapabilities, serializeBrokerRoutes, suggestDestinationState,
+  updateQuickBrokerRoute, updateRouteCapability, upsertQuickBrokerRoute, upsertRouteCapability,
+  validateBrokerRoutes,
 } from '../utils/brokerRoutes.mjs';
 import { openWhatsApp as launchWhatsApp } from '../services/platform.mjs';
 import { getWhatsAppEnquiryUrl } from '../utils/routeEnquiry.mjs';
 import { driverTelUri } from '../utils/driverPhone.mjs';
 import { summarizeRouteFleet } from '../utils/routeFleet.mjs';
 import { brokerPayload } from '../utils/brokerPayload.mjs';
+import { BROKER_FORM_SECTIONS, firstInvalidBrokerSection, brokerErrorSection } from '../utils/brokerFormSections.mjs';
+import './BrokerForm.css';
 import {
   INDIAN_STATES, INDIAN_CITIES, VEHICLE_TYPES,
 } from '../data/sampleData';
@@ -72,10 +75,10 @@ function formatApiErrorMessage(err, fallback = 'Validation failed') {
 
 export default function BrokerManagement() {
   const showToast = useContext(ToastContext);
-  const { accountType, user } = useAuth();
+  const { accountType, user, hasSectionWriteAccess = () => false } = useAuth();
   const isEmployee = accountType === 'employee';
   const isAdmin = accountType === 'admin';
-  const canManageBrokers = isAdmin || (isEmployee && user?.canManageBrokers === true);
+  const canManageBrokers = isAdmin || (isEmployee && (user?.canManageBrokers === true || hasSectionWriteAccess('broker_management')));
 
   // â”€â”€ Server-side Broker Data State â”€â”€
   const [brokers, setBrokers] = useState([]);
@@ -88,6 +91,8 @@ export default function BrokerManagement() {
   const refreshBrokers = () => setRefreshVersion(version => version + 1);
   const resultsStart = useRef(null);
   const [submitting, setSubmitting] = useState(false);
+  const brokerSaveInFlight = useRef(false);
+  const capabilityDraftRef = useRef(false);
   const permanentDeleteInFlight = useRef(false);
   const [apiError, setApiError] = useState(null);
   const [archivedConflictId, setArchivedConflictId] = useState(null);
@@ -373,14 +378,18 @@ export default function BrokerManagement() {
 
   // â”€â”€ Create & Update Handlers â”€â”€
   async function handleAdd() {
-    if (submitting) return;
+    if (submitting || brokerSaveInFlight.current) return;
     const e = validate(form);
+    if (capabilityDraftRef.current && !e.vehicleCapabilities) {
+      e.vehicleCapabilities = 'You have an unfinished vehicle capability draft. Click Add Capability or Update Capability, or clear the fields before saving.';
+    }
     if (Object.keys(e).length) {
       setErrors(e);
       setApiError('Please correct the highlighted broker details before saving.');
       return;
     }
 
+    brokerSaveInFlight.current = true;
     setSubmitting(true);
     setApiError(null);
     setArchivedConflictId(null);
@@ -402,14 +411,20 @@ export default function BrokerManagement() {
         ? err.message
         : formatApiErrorMessage(err, 'Failed to save broker'));
     } finally {
+      brokerSaveInFlight.current = false;
       setSubmitting(false);
     }
   }
 
   async function handleEdit() {
+    if (submitting || brokerSaveInFlight.current) return;
     const e = validate(form);
+    if (capabilityDraftRef.current && !e.vehicleCapabilities) {
+      e.vehicleCapabilities = 'You have an unfinished vehicle capability draft. Click Add Capability or Update Capability, or clear the fields before saving.';
+    }
     if (Object.keys(e).length) { setErrors(e); return; }
 
+    brokerSaveInFlight.current = true;
     setSubmitting(true);
     setApiError(null);
     setArchivedConflictId(null);
@@ -429,6 +444,7 @@ export default function BrokerManagement() {
       setApiError(err.message || 'Failed to update broker');
       if (err.status === 403) refreshBrokers();
     } finally {
+      brokerSaveInFlight.current = false;
       setSubmitting(false);
     }
   }
@@ -929,8 +945,8 @@ export default function BrokerManagement() {
             )}
           </div>
         )}
-        <BrokerForm form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} canSetStatus={!isEmployee} />
-        <div className="modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
+        <BrokerForm form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} canSetStatus={!isEmployee} capabilityDraftRef={capabilityDraftRef} />
+        <div className="broker-editor-actions modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <SecondaryButton disabled={submitting} onClick={() => setAddModal(false)}>Cancel</SecondaryButton>
           <PrimaryButton disabled={submitting} onClick={handleAdd}>
             {submitting ? 'Saving...' : 'Save Broker'}
@@ -958,11 +974,11 @@ export default function BrokerManagement() {
             )}
           </div>
         )}
-        <BrokerForm form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} canSetStatus={!isEmployee} />
-        <div className="modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
+        <BrokerForm form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} canSetStatus={!isEmployee} capabilityDraftRef={capabilityDraftRef} />
+        <div className="broker-editor-actions modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <SecondaryButton disabled={submitting} onClick={() => setEditModal(false)}>Cancel</SecondaryButton>
           <PrimaryButton disabled={submitting} onClick={handleEdit}>
-            {submitting ? 'Updating...' : 'Update Broker'}
+            {submitting ? 'Saving...' : 'Save Broker'}
           </PrimaryButton>
         </div>
       </Modal>
@@ -1416,38 +1432,322 @@ function FleetMiniStat({ icon, label, value, highlight }) {
 }
 
 // â”€â”€ Broker Add/Edit Form â”€â”€
-function BrokerForm({ form, setField, errors, stateOptions, canSetStatus = true }) {
+export function BrokerForm({ form, setField, errors, stateOptions, canSetStatus = true, capabilityDraftRef }) {
   const capabilityId = useId();
+  const [section, setSection] = useState('basic');
+  const editorRef = useRef(null);
+  const sectionIcons = { basic: Building2, routes: Route, capabilities: Truck, notes: Pencil };
+  useEffect(() => {
+    const invalid = firstInvalidBrokerSection(errors);
+    if (invalid) {
+      setSection(invalid);
+      editorRef.current?.querySelector(`[data-section-tab="${invalid}"]`)?.focus();
+    }
+  }, [errors]);
+  const selectSection = (id) => {
+    setSection(id);
+    editorRef.current?.querySelector(`[data-section-tab="${id}"]`)?.focus();
+  };
   const nextRouteRow = useRef(0);
   const routeGroups = Array.isArray(form.routes) ? form.routes : [];
-  const routeCount = routeGroups.reduce((total, group) => total + group.destinations.reduce((groupTotal, destination) => groupTotal + destination.capabilities.length, 0), 0);
   const nextRouteId = () => `draft-${nextRouteRow.current++}`;
-  const changeOrigin = (groupId, value) => setField('routes', routeGroups.map((group) => group._groupId === groupId ? { ...group, from: value } : group));
-  const changeDestination = (groupId, destinationId, value) => setField('routes', routeGroups.map((group) => group._groupId !== groupId ? group : {
-    ...group, destinations: group.destinations.map((destination) => destination._destinationId === destinationId ? { ...destination, to: value } : destination),
-  }));
-  const changeCapability = (groupId, destinationId, rowId, field, value) => setField('routes', routeGroups.map((group) => group._groupId !== groupId ? group : {
-    ...group, destinations: group.destinations.map((destination) => destination._destinationId !== destinationId ? destination : {
-      ...destination, capabilities: destination.capabilities.map((route) => route._rowId === rowId ? {
-        ...route, [field]: value,
-      ...(field === 'vehicleType' && value !== 'Container' ? { containerDetails: '' } : {}),
-      ...(field === 'vehicleType' && value === 'Container' && route.vehicleType !== 'Container' ? { containerDetails: '' } : {}),
-      } : route),
-    }),
-  }));
+  const [draftFrom, setDraftFrom] = useState(() => routeGroups[0]?.from || 'Bhiwandi');
+  const [draftTo, setDraftTo] = useState('');
+  const [draftState, setDraftState] = useState('');
+  const [draftStateHint, setDraftStateHint] = useState('');
+  const [draftErrors, setDraftErrors] = useState({});
+  const [editingRoute, setEditingRoute] = useState(null);
+  const [pendingRemove, setPendingRemove] = useState(null);
+  const [draftStatesByDest, setDraftStatesByDest] = useState({});
+
+  const [selectedCapGroupId, setSelectedCapGroupId] = useState('');
+  const [selectedCapDestId, setSelectedCapDestId] = useState('');
+  const [capDraft, setCapDraft] = useState(() => createBrokerRoute('cap-draft'));
+  const [capErrors, setCapErrors] = useState({});
+  const [editingCapability, setEditingCapability] = useState(null);
+
+  const effectiveCapGroup = routeGroups.find((g) => g._groupId === selectedCapGroupId)
+    || (routeGroups.length === 1 ? routeGroups[0] : null);
+  const effectiveCapGroupId = effectiveCapGroup?._groupId || '';
+  const capDestList = effectiveCapGroup?.destinations || [];
+  const effectiveCapDest = capDestList.find((d) => d._destinationId === selectedCapDestId)
+    || (capDestList.length === 1 ? capDestList[0] : null);
+  const effectiveCapDestId = effectiveCapDest?._destinationId || '';
+
+  useEffect(() => {
+    if (capabilityDraftRef) {
+      capabilityDraftRef.current = Boolean(isCapabilityConfigured(capDraft) || editingCapability);
+    }
+  }, [capDraft, editingCapability, capabilityDraftRef]);
+
+  useEffect(() => {
+    if (!editingCapability) return;
+    const stillExists = routeGroups.some((g) => g._groupId === editingCapability.groupId
+      && g.destinations?.some((d) => d._destinationId === editingCapability.destinationId
+        && d.capabilities?.some((c) => c._rowId === editingCapability.rowId)));
+    if (!stillExists) {
+      setEditingCapability(null);
+      setCapDraft(createBrokerRoute('cap-draft'));
+      setCapErrors({});
+    }
+  }, [routeGroups, editingCapability]);
+
   const fieldError = (rowId, field) => errors[`route-${rowId}-${field}`];
-  const addOrigin = () => setField('routes', addBrokerRouteGroup(routeGroups, createBrokerRouteGroup(nextRouteId())));
-  const addDestination = (groupId) => {
-    const id = nextRouteId();
-    setField('routes', addBrokerDestination(routeGroups, groupId, createBrokerDestination(`${id}-destination`, `${id}-capability`)));
+  const logicalRoutes = routeGroups.flatMap((group) =>
+    group.destinations.map((destination) => {
+      const suggestion = suggestDestinationState(destination.to);
+      const manualState = draftStatesByDest[destination._destinationId] || '';
+      const originError = destination.capabilities.map((r) => fieldError(r._rowId, 'from')).find(Boolean);
+      const destError = destination.capabilities.map((r) => fieldError(r._rowId, 'to')).find(Boolean);
+      return {
+        groupId: group._groupId,
+        destinationId: destination._destinationId,
+        from: group.from,
+        to: destination.to,
+        destination,
+        suggestedState: suggestion.state,
+        manualState,
+        displayState: manualState || suggestion.state || '',
+        stateSource: manualState ? 'Draft' : suggestion.state ? 'Auto' : '',
+        rowError: originError || destError || '',
+      };
+    }),
+  );
+
+  const focusQuickDestination = () => {
+    editorRef.current?.querySelector(`[id="${capabilityId}-quick-to"]`)?.focus();
   };
-  const addCapability = (groupId, destinationId) => {
-    const id = nextRouteId();
-    setField('routes', addBrokerCapability(routeGroups, groupId, destinationId, createBrokerRoute(`${id}-capability`)));
+
+  const handleDraftToChange = (value) => {
+    setDraftTo(value);
+    setDraftErrors((prev) => ({ ...prev, to: undefined }));
+    const suggestion = suggestDestinationState(value);
+    if (suggestion.status === 'suggested') {
+      setDraftState(suggestion.state);
+      setDraftStateHint('Auto-suggested from city dataset');
+    } else if (suggestion.status === 'ambiguous') {
+      setDraftState('');
+      setDraftStateHint('Multiple states match this city; select state manually if needed');
+    } else {
+      setDraftState('');
+      setDraftStateHint(value.trim() ? 'Custom location — select state manually if needed' : '');
+    }
+  };
+
+  const handleQuickRouteSubmit = () => {
+    const trimmedFrom = canonicalCityName(draftFrom);
+    const trimmedTo = canonicalCityName(draftTo);
+    const nextErr = {};
+    if (!trimmedFrom) nextErr.from = 'Origin is required';
+    if (!trimmedTo) nextErr.to = 'Destination is required';
+    if (trimmedFrom && trimmedTo && trimmedFrom.toLowerCase() === trimmedTo.toLowerCase()) {
+      nextErr.to = 'Origin and destination cannot be the same';
+    }
+    if (Object.keys(nextErr).length) {
+      setDraftErrors(nextErr);
+      return;
+    }
+
+    const autoState = suggestDestinationState(trimmedTo).state;
+    if (editingRoute) {
+      const result = updateQuickBrokerRoute(routeGroups, {
+        ...editingRoute, from: trimmedFrom, to: trimmedTo, nextGroupId: `${nextRouteId()}-group`,
+      });
+      if (result.error) {
+        setDraftErrors({ to: result.error });
+        return;
+      }
+      setField('routes', result.groups);
+      setDraftStatesByDest((prev) => {
+        const next = { ...prev };
+        if (draftState && draftState !== autoState) next[editingRoute.destinationId] = draftState;
+        else delete next[editingRoute.destinationId];
+        return next;
+      });
+      setEditingRoute(null);
+    } else {
+      const id = nextRouteId();
+      const destId = `${id}-destination`;
+      const result = upsertQuickBrokerRoute(routeGroups, {
+        from: trimmedFrom, to: trimmedTo, groupId: `${id}-group`, destinationId: destId, capabilityId: `${id}-capability`,
+      });
+      if (result.error) {
+        setDraftErrors({ to: result.error });
+        return;
+      }
+      setField('routes', result.groups);
+      if (draftState && draftState !== autoState) {
+        setDraftStatesByDest((prev) => ({ ...prev, [destId]: draftState }));
+      }
+    }
+
+    setDraftFrom(trimmedFrom);
+    setDraftTo('');
+    setDraftState('');
+    setDraftStateHint('');
+    setDraftErrors({});
+    setPendingRemove(null);
+    focusQuickDestination();
+  };
+
+  const handleStartEditRoute = (row) => {
+    setEditingRoute({ groupId: row.groupId, destinationId: row.destinationId });
+    setDraftFrom(row.from);
+    setDraftTo(row.to);
+    setDraftState(row.manualState || row.suggestedState || '');
+    setDraftStateHint(row.manualState ? 'Temporary draft state (not saved separately by server)' : row.suggestedState ? 'Auto-suggested from city dataset' : '');
+    setDraftErrors({});
+    setPendingRemove(null);
+    focusQuickDestination();
+  };
+
+  const handleCancelEditRoute = () => {
+    setEditingRoute(null);
+    setDraftTo('');
+    setDraftState('');
+    setDraftStateHint('');
+    setDraftErrors({});
+    focusQuickDestination();
+  };
+
+  const confirmRemoveRoute = (groupId, destinationId) => {
+    setField('routes', removeQuickBrokerRoute(routeGroups, groupId, destinationId));
+    setDraftStatesByDest((prev) => {
+      const next = { ...prev };
+      delete next[destinationId];
+      return next;
+    });
+    if (editingRoute?.destinationId === destinationId) setEditingRoute(null);
+    setPendingRemove(null);
+  };
+
+  const handleRemoveRoute = (row) => {
+    if (routeHasConfiguredCapabilities(row.destination)) {
+      setPendingRemove({
+        groupId: row.groupId,
+        destinationId: row.destinationId,
+        from: row.from,
+        to: row.to,
+        count: row.destination.capabilities.length,
+      });
+      return;
+    }
+    confirmRemoveRoute(row.groupId, row.destinationId);
+  };
+
+  const handleQuickRouteKeyDown = (event) => {
+    if (event.key === 'Enter' && !event.defaultPrevented) {
+      event.preventDefault();
+      handleQuickRouteSubmit();
+    }
+  };
+
+  const configuredCapabilities = routeGroups.flatMap((group) =>
+    group.destinations.flatMap((destination) =>
+      destination.capabilities
+        .filter(isCapabilityConfigured)
+        .map((route) => ({
+          groupId: group._groupId,
+          destinationId: destination._destinationId,
+          rowId: route._rowId,
+          from: canonicalCityName(group.from),
+          to: canonicalCityName(destination.to),
+          route,
+          vehicleDisplay: route.vehicleType === 'Other'
+            ? (route.customVehicleType?.trim() || 'Other')
+            : (route.vehicleType || '—'),
+          capacityDisplay: route.capacity
+            ? `${route.capacity}${route.capacityUnit ? ` ${route.capacityUnit}` : ''}`
+            : (route.capacityUnit || '—'),
+          rowError: fieldError(route._rowId, 'customVehicleType')
+            || fieldError(route._rowId, 'containerDetails')
+            || fieldError(route._rowId, 'capacity')
+            || fieldError(route._rowId, 'capacityUnit')
+            || '',
+        })),
+    ),
+  );
+
+  const updateCapDraftField = (field, value) => {
+    setCapDraft((prev) => ({
+      ...prev,
+      [field]: value,
+      ...(field === 'vehicleType' && value !== 'Container' ? { containerDetails: '' } : {}),
+      ...(field === 'vehicleType' && value === 'Container' && prev.vehicleType !== 'Container' ? { containerDetails: '' } : {}),
+      ...(field === 'vehicleType' && value !== 'Other' ? { customVehicleType: '' } : {}),
+    }));
+    setCapErrors({});
+  };
+
+  const handleCapSubmit = () => {
+    if (!effectiveCapGroupId || !effectiveCapDestId) {
+      setCapErrors({ submit: 'Select From City and To City before adding a capability' });
+      return;
+    }
+    const result = editingCapability
+      ? updateRouteCapability(routeGroups, { ...editingCapability, capability: capDraft })
+      : upsertRouteCapability(routeGroups, {
+        groupId: effectiveCapGroupId,
+        destinationId: effectiveCapDestId,
+        capability: { ...capDraft, _rowId: nextRouteId() },
+      });
+    if (result.error) {
+      setCapErrors({ submit: result.error });
+      return;
+    }
+    setField('routes', result.groups);
+    setCapDraft(createBrokerRoute('cap-draft'));
+    setEditingCapability(null);
+    setCapErrors({});
+  };
+
+  const handleStartEditCapability = (item) => {
+    setSelectedCapGroupId(item.groupId);
+    setSelectedCapDestId(item.destinationId);
+    setEditingCapability({ groupId: item.groupId, destinationId: item.destinationId, rowId: item.rowId });
+    setCapDraft({ ...item.route });
+    setCapErrors({});
+  };
+
+  const handleCancelEditCapability = () => {
+    setEditingCapability(null);
+    setCapDraft(createBrokerRoute('cap-draft'));
+    setCapErrors({});
+  };
+
+  const handleRemoveCapability = (item) => {
+    setField('routes', removeBrokerCapability(routeGroups, item.groupId, item.destinationId, item.rowId));
+    if (editingCapability?.rowId === item.rowId) {
+      setEditingCapability(null);
+      setCapDraft(createBrokerRoute('cap-draft'));
+      setCapErrors({});
+    }
   };
 
   return (
-    <div className="mobile-pad mobile-form p-6 grid grid-cols-2 gap-4">
+    <div ref={editorRef} className="broker-editor">
+      <div role="tablist" aria-label="Broker form sections" className="broker-section-tabs">
+        {BROKER_FORM_SECTIONS.map(([id, label], index) => {
+          const Icon = sectionIcons[id];
+          const invalid = Object.keys(errors).some((key) => errors[key] && brokerErrorSection(key) === id);
+          return <button key={id} type="button" role="tab" id={`${capabilityId}-tab-${id}`}
+            data-section-tab={id} aria-selected={section === id} aria-controls={`${capabilityId}-panel-${id}`}
+            tabIndex={section === id ? 0 : -1} onClick={() => selectSection(id)}
+            onKeyDown={(event) => {
+              const count = BROKER_FORM_SECTIONS.length;
+              const next = event.key === 'ArrowRight' ? (index + 1) % count
+                : event.key === 'ArrowLeft' ? (index + count - 1) % count
+                : event.key === 'Home' ? 0
+                : event.key === 'End' ? count - 1
+                : null;
+              if (next !== null) { event.preventDefault(); selectSection(BROKER_FORM_SECTIONS[next][0]); }
+            }}>
+            <Icon aria-hidden="true" className="h-4 w-4 shrink-0" /><span>{label}</span>
+            {invalid && <span className="text-red-600" aria-label="Contains errors">!</span>}
+          </button>;
+        })}
+      </div>
+      <section hidden={section !== 'basic'} role="tabpanel" id={`${capabilityId}-panel-basic`} aria-labelledby={`${capabilityId}-tab-basic`} className="broker-basic-grid">
       <FormInput id="company_name" label="Company / Transporter Name" required value={form.company_name} onChange={(e) => setField('company_name', e.target.value)} error={errors.company_name || errors.companyName} placeholder="e.g. ABC Transport Co." className="col-span-2" />
       <FormInput id="contact_person" label="Contact Person" required value={form.contact_person} onChange={(e) => setField('contact_person', e.target.value)} error={errors.contact_person || errors.contactPerson} placeholder="Full name" />
       <FormInput id="mobile" label="Mobile Number" required type="tel" maxLength={10} value={form.mobile} onChange={(e) => setField('mobile', e.target.value)} error={errors.mobile} placeholder="10-digit mobile number" />
@@ -1457,95 +1757,326 @@ function BrokerForm({ form, setField, errors, stateOptions, canSetStatus = true 
       <CityAutocomplete id="city" label="City" value={form.city || ''} onChange={(value) => setField('city', value)} error={errors.city} placeholder="e.g. Delhi" />
       <FormSelect id="state" label="State" value={form.state || ''} onChange={(e) => setField('state', e.target.value)} options={stateOptions} placeholder="Select state" />
       {canSetStatus && <FormSelect id="status" label="Status" value={form.status} onChange={(e) => setField('status', e.target.value)} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} className="col-span-2" />}
-      <FormTextarea id="notes" label="Notes" value={form.notes || ''} onChange={(e) => setField('notes', e.target.value)} placeholder="Specialized routes, vehicle types, fleet size, etc." className="col-span-2" rows={3} />
+      </section>
+      <section hidden={section !== 'notes'} role="tabpanel" id={`${capabilityId}-panel-notes`} aria-labelledby={`${capabilityId}-tab-notes`} className="broker-section-body">
+        <FormTextarea id="notes" label="Notes" value={form.notes || ''} onChange={(e) => setField('notes', e.target.value)} error={errors.notes} placeholder="Specialized routes, vehicle types, fleet size, etc." rows={4} />
+      </section>
 
-      <div className="col-span-2 min-w-0 border-t border-slate-100 pt-3">
+      <section hidden={section !== 'routes'} role="tabpanel" id={`${capabilityId}-panel-routes`} aria-labelledby={`${capabilityId}-tab-routes`} className="broker-section-body">
         <div className="flex items-center justify-between mb-1.5">
           <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
             <Route className="w-3.5 h-3.5 text-navy-600" />
-            Service Route Capabilities
+            Service Routes
           </label>
-          <span className="text-[11px] text-slate-400">
-            {routeCount} configured
+          <span className="text-[11px] text-slate-500 font-medium">
+            {logicalRoutes.length} configured
           </span>
         </div>
         <p className="text-[11px] text-slate-500 mb-3">
-          Add each corridor with the vehicle type and capacity this broker can arrange. Vehicle details are optional.
+          Enter an origin once and add destinations quickly. Destination state is auto-derived where unambiguous; manual state selection is temporary in this session and not saved separately by the server.
         </p>
-        <div className="space-y-3">
-          {routeGroups.map((group, groupIndex) => {
-            const allCapabilities = group.destinations.flatMap((destination) => destination.capabilities);
-            const originError = allCapabilities.map((route) => fieldError(route._rowId, 'from')).find(Boolean);
-            return <section key={group._groupId} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 sm:p-4">
-              <div className="flex flex-wrap items-end justify-between gap-2">
-                <CityAutocomplete id={`${capabilityId}-${group._groupId}-from`} label={`From City ${groupIndex + 1}`} required value={group.from}
-                  placeholder="Search or type origin" minChars={2} debounceMs={180} className="min-w-0 flex-1"
-                  error={originError} onChange={(value) => changeOrigin(group._groupId, value)} />
-                <button type="button" onClick={() => setField('routes', removeBrokerRouteGroup(routeGroups, group._groupId))}
-                  className="btn-secondary min-h-11 px-3" aria-label={`Remove From City ${groupIndex + 1}`}>
-                  <X className="mr-1 inline h-4 w-4" /> Remove From City
-                </button>
-              </div>
-              <div className="mt-3 space-y-3 border-l-2 border-navy-100 pl-3 sm:pl-4">
-                {group.destinations.map((destination, destinationIndex) => {
-                  const destinationError = destination.capabilities.map((route) => fieldError(route._rowId, 'to')).find(Boolean);
-                  return <section key={destination._destinationId} className="rounded-lg border border-slate-200 bg-white p-3">
-                    <div className="flex flex-wrap items-end justify-between gap-2">
-                      <CityAutocomplete id={`${capabilityId}-${group._groupId}-${destination._destinationId}-to`} label={`Destination ${destinationIndex + 1}`} required value={destination.to}
-                        placeholder="Search or type destination" minChars={2} debounceMs={180} className="min-w-0 flex-1"
-                        error={destinationError} onChange={(value) => changeDestination(group._groupId, destination._destinationId, value)} />
-                      <button type="button" onClick={() => setField('routes', removeBrokerDestination(routeGroups, group._groupId, destination._destinationId))}
-                        className="btn-secondary min-h-11 px-3" aria-label={`Remove destination ${destinationIndex + 1} from origin ${groupIndex + 1}`}>
-                        <X className="mr-1 inline h-4 w-4" /> Remove Destination
-                      </button>
-                    </div>
-                    <div className="mt-3 space-y-2">
-                      {destination.capabilities.map((route, capabilityIndex) => {
-                        const rowId = route._rowId;
-                        return <fieldset key={rowId} className="grid min-w-0 grid-cols-1 gap-3 rounded-lg border border-slate-100 bg-slate-50 p-3 sm:grid-cols-2">
-                          <legend className="px-1 text-xs font-semibold text-slate-700">Capability {capabilityIndex + 1}</legend>
-                          <FormSelect id={`${capabilityId}-${rowId}-vehicle`} label="Vehicle Type" options={ROUTE_VEHICLE_OPTIONS}
-                            placeholder="Select vehicle type" value={route.vehicleType}
-                            onChange={(event) => changeCapability(group._groupId, destination._destinationId, rowId, 'vehicleType', event.target.value)} />
-                          {route.vehicleType === 'Other' && <FormInput id={`${capabilityId}-${rowId}-custom-type`} label="Custom Vehicle Type" maxLength={100}
-                            placeholder="e.g. Refrigerated Truck" value={route.customVehicleType || ''}
-                            error={fieldError(rowId, 'customVehicleType')} onChange={(event) => changeCapability(group._groupId, destination._destinationId, rowId, 'customVehicleType', event.target.value)} />}
-                          {route.vehicleType === 'Container' && <FormInput id={`${capabilityId}-${rowId}-container-details`} label="Container Details" type="text" maxLength={200}
-                            placeholder="e.g. 32 Feet Single Axle" value={route.containerDetails || ''}
-                            error={fieldError(rowId, 'containerDetails')} onChange={(event) => changeCapability(group._groupId, destination._destinationId, rowId, 'containerDetails', event.target.value)} />}
-                          <FormInput id={`${capabilityId}-${rowId}-capacity`} label="Capacity" type="text" maxLength={50}
-                            placeholder="e.g. 15-20, Up to 25, Any" value={route.capacity || ''}
-                            error={fieldError(rowId, 'capacity')} onChange={(event) => changeCapability(group._groupId, destination._destinationId, rowId, 'capacity', event.target.value)} />
-                          <FormSelect id={`${capabilityId}-${rowId}-unit`} label="Unit" options={ROUTE_UNIT_OPTIONS}
-                            placeholder="Select unit" value={route.capacityUnit || ''}
-                            error={fieldError(rowId, 'capacityUnit')} onChange={(event) => changeCapability(group._groupId, destination._destinationId, rowId, 'capacityUnit', event.target.value)} />
-                          <div className="flex justify-end sm:col-span-2">
-                            <button type="button" onClick={() => setField('routes', removeBrokerCapability(routeGroups, group._groupId, destination._destinationId, rowId))}
-                              className="btn-secondary min-h-11 px-3" aria-label={`Remove capability ${capabilityIndex + 1} from destination ${destinationIndex + 1}`}>
-                              <X className="mr-1 inline h-4 w-4" /> Remove Capability
-                            </button>
-                          </div>
-                        </fieldset>;
-                      })}
-                    </div>
-                    <SecondaryButton type="button" className="mt-2 min-h-10" onClick={() => addCapability(group._groupId, destination._destinationId)}>
-                      <Plus className="w-3.5 h-3.5" /> Add Capability
-                    </SecondaryButton>
-                  </section>;
-                })}
-              </div>
-              <SecondaryButton type="button" className="mt-3 min-h-10" onClick={() => addDestination(group._groupId)}>
-                <Plus className="w-3.5 h-3.5" /> Add Destination
+
+        <div className="broker-quick-route" onKeyDown={handleQuickRouteKeyDown}>
+          <CityAutocomplete
+            id={`${capabilityId}-quick-from`}
+            label="From City (Origin)"
+            required
+            value={draftFrom}
+            placeholder="Origin city (e.g. Bhiwandi)"
+            minChars={2}
+            debounceMs={180}
+            error={draftErrors.from}
+            onChange={(value) => {
+              setDraftFrom(value);
+              setDraftErrors((prev) => ({ ...prev, from: undefined }));
+            }}
+          />
+          <CityAutocomplete
+            id={`${capabilityId}-quick-to`}
+            label="To City (Destination)"
+            required
+            value={draftTo}
+            placeholder="Destination city"
+            minChars={2}
+            debounceMs={180}
+            error={draftErrors.to}
+            onChange={handleDraftToChange}
+          />
+          <div>
+            <FormSelect
+              id={`${capabilityId}-quick-state`}
+              label="Destination State"
+              value={draftState}
+              onChange={(e) => {
+                setDraftState(e.target.value);
+                setDraftStateHint(e.target.value ? 'Manual draft state (not saved separately by server)' : '');
+              }}
+              options={stateOptions}
+              placeholder="Auto / Select state"
+            />
+            {draftStateHint && <p className="mt-1 text-[10px] text-slate-500">{draftStateHint}</p>}
+          </div>
+          <div className="broker-quick-actions">
+            <PrimaryButton type="button" onClick={handleQuickRouteSubmit} className="min-h-10">
+              {editingRoute ? 'Update Route' : <><Plus className="w-3.5 h-3.5" /> Add Route</>}
+            </PrimaryButton>
+            {editingRoute && (
+              <SecondaryButton type="button" onClick={handleCancelEditRoute} className="min-h-10">
+                Cancel Edit
               </SecondaryButton>
-            </section>;
-          })}
+            )}
+          </div>
         </div>
+
+        {pendingRemove && (
+          <div role="alertdialog" aria-label="Confirm route removal" className="mt-3 p-3 rounded-lg border border-amber-200 bg-amber-50 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+            <span>
+              <strong>{pendingRemove.from} → {pendingRemove.to}</strong> has {pendingRemove.count} configured vehicle {pendingRemove.count === 1 ? 'capability' : 'capabilities'}. Remove this route and its capabilities?
+            </span>
+            <div className="flex items-center gap-2">
+              <SecondaryButton type="button" onClick={() => setPendingRemove(null)}>Keep Route</SecondaryButton>
+              <DangerButton type="button" onClick={() => confirmRemoveRoute(pendingRemove.groupId, pendingRemove.destinationId)}>Confirm Remove</DangerButton>
+            </div>
+          </div>
+        )}
+
+        {logicalRoutes.length > 0 ? (
+          <div className="broker-routes-table-wrap mt-4">
+            <table className="broker-routes-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>From</th>
+                  <th>To</th>
+                  <th>State</th>
+                  <th className="text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {logicalRoutes.map((row, index) => (
+                  <tr key={row.destinationId} className={editingRoute?.destinationId === row.destinationId ? 'is-editing' : ''}>
+                    <td data-label="#">{index + 1}</td>
+                    <td data-label="From">
+                      <span className="font-medium text-slate-800">{canonicalCityName(row.from)}</span>
+                      {row.rowError && <p role="alert" className="text-[11px] text-rose-600 mt-0.5">{row.rowError}</p>}
+                    </td>
+                    <td data-label="To">{canonicalCityName(row.to)}</td>
+                    <td data-label="State">
+                      {row.displayState ? (
+                        <span className="inline-flex items-center gap-1 flex-wrap">
+                          <span>{row.displayState}</span>
+                          <span className={`text-[10px] px-1.5 py-0.5 rounded ${row.stateSource === 'Draft' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}>
+                            {row.stateSource}
+                          </span>
+                        </span>
+                      ) : <span className="text-slate-400">—</span>}
+                    </td>
+                    <td data-label="Actions" className="broker-route-row-actions">
+                      <button
+                        type="button"
+                        onClick={() => handleStartEditRoute(row)}
+                        className="btn-secondary px-2.5 py-1.5 text-xs"
+                        aria-label={`Edit route ${row.from} to ${row.to}`}
+                      >
+                        <Pencil aria-hidden="true" className="w-3.5 h-3.5 inline mr-1" />Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveRoute(row)}
+                        className="btn-secondary px-2.5 py-1.5 text-xs text-rose-600"
+                        aria-label={`Remove route ${row.from} to ${row.to}`}
+                      >
+                        <X aria-hidden="true" className="w-3.5 h-3.5 inline mr-1" />Remove
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-xs text-slate-400 italic mt-4">No service routes configured yet. Enter an origin and destination above and click Add Route.</p>
+        )}
         {errors.routes && <p role="alert" className="mt-2 text-xs text-rose-600">{errors.routes}</p>}
-        {routeGroups.length === 0 && <p className="text-xs text-slate-400 italic mt-2">No service routes added yet.</p>}
-        <SecondaryButton type="button" className="mt-3" onClick={addOrigin}>
-          <Plus className="w-3.5 h-3.5" /> Add Another From City
-        </SecondaryButton>
-      </div>
+      </section>
+
+      <section hidden={section !== 'capabilities'} role="tabpanel" id={`${capabilityId}-panel-capabilities`} aria-labelledby={`${capabilityId}-tab-capabilities`} className="broker-section-body">
+        <div className="flex items-center justify-between mb-1.5">
+          <label className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+            <Truck className="w-3.5 h-3.5 text-navy-600" />
+            Destination Vehicle Capabilities
+          </label>
+          <span className="text-[11px] text-slate-500 font-medium">
+            {configuredCapabilities.length} configured
+          </span>
+        </div>
+        <p className="text-[11px] text-slate-500 mb-3">
+          Vehicle details are optional. Select a configured route below to add or edit its vehicle capabilities.
+        </p>
+        {errors.vehicleCapabilities && <p role="alert" className="mb-3 text-xs text-red-600">{errors.vehicleCapabilities}</p>}
+
+        {routeGroups.length === 0 ? (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-center">
+            <p className="text-xs text-slate-600 mb-3">Add service routes before configuring vehicle capabilities.</p>
+            <SecondaryButton type="button" onClick={() => selectSection('routes')}>Add Service Routes</SecondaryButton>
+          </div>
+        ) : (
+          <>
+            <div className="broker-cap-editor">
+              <div className="broker-cap-route-row">
+                <FormSelect
+                  id={`${capabilityId}-cap-from`}
+                  label="From City"
+                  value={effectiveCapGroupId}
+                  onChange={(e) => {
+                    setSelectedCapGroupId(e.target.value);
+                    setSelectedCapDestId('');
+                    setCapErrors({});
+                  }}
+                  options={routeGroups.map((group) => ({ value: group._groupId, label: canonicalCityName(group.from) || 'Origin' }))}
+                  placeholder="Select From City"
+                  disabled={Boolean(editingCapability)}
+                />
+                <FormSelect
+                  id={`${capabilityId}-cap-to`}
+                  label="To City"
+                  value={effectiveCapDestId}
+                  onChange={(e) => {
+                    setSelectedCapDestId(e.target.value);
+                    setCapErrors({});
+                  }}
+                  options={capDestList.map((dest) => ({ value: dest._destinationId, label: canonicalCityName(dest.to) || 'Destination' }))}
+                  placeholder="Select To City"
+                  disabled={!effectiveCapGroupId || Boolean(editingCapability)}
+                />
+              </div>
+
+              <div className="broker-cap-fields">
+                <div className="broker-cap-vehicle-field">
+                  <FormSelect
+                    id={`${capabilityId}-cap-vehicle`}
+                    label="Vehicle Type"
+                    options={ROUTE_VEHICLE_OPTIONS}
+                    placeholder="Select vehicle type"
+                    value={capDraft.vehicleType}
+                    onChange={(e) => updateCapDraftField('vehicleType', e.target.value)}
+                  />
+                  {capDraft.vehicleType === 'Other' && (
+                    <FormInput
+                      id={`${capabilityId}-cap-custom-type`}
+                      label="Custom Vehicle Type"
+                      maxLength={100}
+                      placeholder="e.g. Refrigerated Truck"
+                      value={capDraft.customVehicleType || ''}
+                      onChange={(e) => updateCapDraftField('customVehicleType', e.target.value)}
+                    />
+                  )}
+                  {capDraft.vehicleType === 'Container' && (
+                    <FormInput
+                      id={`${capabilityId}-cap-container-details`}
+                      label="Container Details"
+                      type="text"
+                      maxLength={200}
+                      placeholder="e.g. 32 Feet Single Axle"
+                      value={capDraft.containerDetails || ''}
+                      onChange={(e) => updateCapDraftField('containerDetails', e.target.value)}
+                    />
+                  )}
+                </div>
+                <FormInput
+                  id={`${capabilityId}-cap-capacity`}
+                  label="Capacity"
+                  type="text"
+                  maxLength={50}
+                  placeholder="e.g. 15-20, Up to 25, Any"
+                  value={capDraft.capacity || ''}
+                  onChange={(e) => updateCapDraftField('capacity', e.target.value)}
+                />
+              </div>
+
+              <div className="broker-cap-actions-row">
+                <FormSelect
+                  id={`${capabilityId}-cap-unit`}
+                  label="Unit"
+                  options={ROUTE_UNIT_OPTIONS}
+                  placeholder="Select unit"
+                  value={capDraft.capacityUnit || ''}
+                  onChange={(e) => updateCapDraftField('capacityUnit', e.target.value)}
+                />
+                <div className="broker-cap-actions">
+                  <PrimaryButton type="button" onClick={handleCapSubmit} className="min-h-10">
+                    {editingCapability ? 'Update Capability' : <><Plus className="w-3.5 h-3.5" /> Add Capability</>}
+                  </PrimaryButton>
+                  {editingCapability && (
+                    <SecondaryButton type="button" onClick={handleCancelEditCapability} className="min-h-10">
+                      Cancel Edit
+                    </SecondaryButton>
+                  )}
+                </div>
+              </div>
+
+              {capErrors.submit && <p role="alert" className="text-xs text-rose-600">{capErrors.submit}</p>}
+            </div>
+
+            {configuredCapabilities.length > 0 ? (
+              <div className="broker-routes-table-wrap mt-4">
+                <table className="broker-routes-table broker-capabilities-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>From</th>
+                      <th>To</th>
+                      <th>Vehicle Type</th>
+                      <th>Capacity &amp; Unit</th>
+                      <th className="text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {configuredCapabilities.map((item, index) => (
+                      <tr key={item.rowId} className={editingCapability?.rowId === item.rowId ? 'is-editing' : ''}>
+                        <td data-label="#">{index + 1}</td>
+                        <td data-label="From"><span className="font-medium text-slate-800">{item.from}</span></td>
+                        <td data-label="To">{item.to}</td>
+                        <td data-label="Vehicle Type">
+                          <div>
+                            <span>{item.vehicleDisplay}</span>
+                            {item.route.vehicleType?.toLowerCase() === 'container' && item.route.containerDetails?.trim() && (
+                              <p className="text-[11px] text-slate-500 mt-0.5 break-words">{item.route.containerDetails.trim()}</p>
+                            )}
+                            {item.rowError && <p role="alert" className="text-[11px] text-rose-600 mt-0.5">{item.rowError}</p>}
+                          </div>
+                        </td>
+                        <td data-label="Capacity & Unit">{item.capacityDisplay}</td>
+                        <td data-label="Actions" className="broker-route-row-actions">
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditCapability(item)}
+                            className="btn-secondary px-2.5 py-1.5 text-xs"
+                            aria-label={`Edit capability ${index + 1} for ${item.from} to ${item.to}`}
+                          >
+                            <Pencil aria-hidden="true" className="w-3.5 h-3.5 inline mr-1" />Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveCapability(item)}
+                            className="btn-secondary px-2.5 py-1.5 text-xs text-rose-600"
+                            aria-label={`Remove capability ${index + 1} for ${item.from} to ${item.to}`}
+                          >
+                            <X aria-hidden="true" className="w-3.5 h-3.5 inline mr-1" />Remove
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400 italic mt-4">No vehicle capabilities configured yet. Select a route above to add optional vehicle details.</p>
+            )}
+          </>
+        )}
+        {errors.routes && <p role="alert" className="mt-2 text-xs text-rose-600">{errors.routes}</p>}
+      </section>
     </div>
   );
 }

@@ -21,6 +21,13 @@ const EmployeeSchema = new mongoose.Schema(
     passwordHash: { type: String, required: [true, 'Password hash is required'], select: false },
     status: { type: String, enum: ['active', 'inactive'], default: 'active', index: true },
     canManageBrokers: { type: Boolean, default: false, index: true },
+    sectionPermissions: { type: [String], default: [] },
+    permissionAudit: [{
+      changedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin', required: true },
+      previous: { type: [String], default: [] },
+      next: { type: [String], default: [] },
+      changedAt: { type: Date, default: Date.now },
+    }],
     lastLoginAt: { type: Date, default: null },
     tokenVersion: { type: Number, default: 0, min: 0 },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin', default: null },

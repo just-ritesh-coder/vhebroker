@@ -544,6 +544,17 @@ async function updateStatus(req, res, next) {
 async function markDelivered(req, res, next) {
   return transitionStatus(req, res, next, 'completed');
 }
+async function deleteLoad(req, res, next) {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return error(res, 400, 'Invalid load ID format');
+    const current = await Load.findById(req.params.id).select('+podDocuments.objectKey');
+    if (!current) return error(res, 404, 'Load not found');
+    if (Array.isArray(current.podDocuments) && current.podDocuments.length > 0) return error(res, 409, 'This Load cannot be deleted while POD documents are attached. Delete the POD documents first.');
+    const deleted = await Load.findOneAndDelete({ _id: req.params.id, $or: [{ podDocuments: { $exists: false } }, { podDocuments: { $size: 0 } }] });
+    if (!deleted) return error(res, 409, 'Load changed during deletion. Refresh and try again.');
+    return res.json({ success: true, message: 'Load permanently deleted' });
+  } catch (err) { return next(err); }
+}
 async function getStats(req, res, next) { try { const now = new Date(); const [total, grouped, loadedToday, ewayExpiringSoon, ewayExpiresToday, ewayExpired] = await Promise.all([Load.countDocuments(), Load.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]), Load.countDocuments({ loadedAt: { $gte: new Date(now.getFullYear(), now.getMonth(), now.getDate()) } }), Load.countDocuments(activeEwayFilter('expiringSoon', now)), Load.countDocuments(activeEwayFilter('expiresToday', now)), Load.countDocuments(activeEwayFilter('expired', now))]); const counts = Object.fromEntries(grouped.map((item) => [item._id, item.count])); return res.json({ success: true, data: { total, pendingLoading: counts.pending_loading || 0, loaded: counts.loaded || 0, inTransit: counts.in_transit || 0, completed: counts.completed || 0, loadedToday, ewayExpiringSoon, ewayExpiresToday, ewayExpired } }); } catch (err) { return next(err); } }
 
-module.exports = { createLoad, listLoads, listQuery, getLoad, addLoadRemark, updateLoad, updateStatus, markDelivered, getStats, validateBody, parseDeliveryDateTime, parseIndiaDate, parseDeliveryDate };
+module.exports = { createLoad, listLoads, listQuery, getLoad, addLoadRemark, updateLoad, updateStatus, markDelivered, deleteLoad, getStats, validateBody, parseDeliveryDateTime, parseIndiaDate, parseDeliveryDate };

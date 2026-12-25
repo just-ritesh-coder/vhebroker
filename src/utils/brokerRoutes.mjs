@@ -1,5 +1,10 @@
+import { INDIAN_LOCATIONS } from '../data/sampleData.js';
+import { INDIA_DISTRICT_LOCATIONS } from '../data/indiaDistrictLocations.mjs';
+import { LOCATION_ALIASES } from '../data/locationAliases.mjs';
+
 export const ROUTE_VEHICLE_TYPES = ['Full Body', 'Container', 'Open Body', 'Trailer', 'Pickup', 'Other'];
 export const ROUTE_CAPACITY_UNITS = ['MT', 'KG', 'Ton'];
+const DEFAULT_LOCATIONS = [...INDIAN_LOCATIONS, ...INDIA_DISTRICT_LOCATIONS, { city: 'Bengaluru', state: 'Karnataka' }];
 
 export function createBrokerRoute(rowId) {
   return { _rowId: rowId, vehicleType: '', customVehicleType: '', capacity: '', capacityUnit: '', containerDetails: '' };
@@ -186,4 +191,185 @@ export function routeCapabilityLabel(route) {
   else if (route?.capacityUnit) parts.push(route.capacityUnit);
   if (route?.vehicleType?.toLowerCase() === 'container' && typeof route.containerDetails === 'string' && route.containerDetails.trim()) parts.push(route.containerDetails.trim());
   return parts.join(String.fromCharCode(32, 0x2022, 32));
+}
+
+const normalizedPlace = (value) => String(value || '').normalize('NFKC').trim().toLocaleLowerCase('en-IN').replace(/\s+/g, ' ');
+
+export function canonicalCityName(cityName, locations = DEFAULT_LOCATIONS) {
+  const trimmed = String(cityName || '').trim();
+  if (!trimmed) return '';
+  const key = normalizedPlace(trimmed);
+  for (const loc of locations || []) {
+    if (loc?.city && normalizedPlace(loc.city) === key) return loc.city;
+  }
+  return trimmed;
+}
+
+export function suggestDestinationState(cityName, locations = DEFAULT_LOCATIONS) {
+  const raw = normalizedPlace(cityName);
+  if (!raw) return { state: '', status: 'empty', ambiguous: false, candidates: [] };
+  const canonical = LOCATION_ALIASES.has(raw) ? normalizedPlace(LOCATION_ALIASES.get(raw)) : raw;
+  const states = new Set();
+  for (const loc of locations || []) {
+    if (!loc?.city || !loc?.state) continue;
+    if (normalizedPlace(loc.city) === canonical) states.add(loc.state);
+  }
+  const candidates = [...states];
+  if (candidates.length === 1) return { state: candidates[0], status: 'suggested', ambiguous: false, candidates };
+  if (candidates.length > 1) return { state: '', status: 'ambiguous', ambiguous: true, candidates };
+  return { state: '', status: 'custom', ambiguous: false, candidates: [] };
+}
+
+export function isCapabilityConfigured(capability) {
+  return Boolean(
+    capability?.vehicleType?.trim() ||
+    capability?.customVehicleType?.trim() ||
+    capability?.capacity?.trim() ||
+    capability?.capacityUnit?.trim() ||
+    capability?.containerDetails?.trim(),
+  );
+}
+
+export function routeHasConfiguredCapabilities(destination) {
+  return Boolean(destination?.capabilities?.some(isCapabilityConfigured));
+}
+
+function capabilityDuplicateKey(capability) {
+  const type = actualVehicleType(capability).toLowerCase();
+  return [
+    type,
+    (capability?.capacity || '').trim(),
+    capability?.capacityUnit || '',
+    type === 'container' ? (capability?.containerDetails || '').trim().toLowerCase() : '',
+  ].join('|');
+}
+
+export function upsertRouteCapability(groups = [], { groupId, destinationId, capability }) {
+  const list = Array.isArray(groups) ? groups : [];
+  const group = list.find((g) => g._groupId === groupId);
+  const destination = group?.destinations?.find((d) => d._destinationId === destinationId);
+  if (!group || !destination) return { groups: list, error: 'Select a valid service route first' };
+  if (!isCapabilityConfigured(capability)) {
+    return { groups: list, error: 'Select a vehicle type or enter capacity details before adding' };
+  }
+  const rowErrors = validateBrokerRoutes([{ ...capability, _rowId: 'cap', from: group.from, to: destination.to }]);
+  const firstError = Object.values(rowErrors)[0];
+  if (firstError) return { groups: list, error: firstError };
+
+  const key = capabilityDuplicateKey(capability);
+  if (destination.capabilities.some((existing) => isCapabilityConfigured(existing) && capabilityDuplicateKey(existing) === key)) {
+    return { groups: list, error: 'This exact capability is already added for this route' };
+  }
+
+  const normalizedCap = {
+    ...capability,
+    containerDetails: capability.vehicleType === 'Container' ? (capability.containerDetails || '') : '',
+    customVehicleType: capability.vehicleType === 'Other' ? (capability.customVehicleType || '') : '',
+  };
+  const replacePlaceholder = destination.capabilities.length === 1 && !isCapabilityConfigured(destination.capabilities[0]);
+  const nextCapabilities = replacePlaceholder ? [normalizedCap] : [...destination.capabilities, normalizedCap];
+  return {
+    groups: list.map((g) => (g._groupId !== groupId ? g : {
+      ...g,
+      destinations: g.destinations.map((d) => (d._destinationId !== destinationId ? d : { ...d, capabilities: nextCapabilities })),
+    })),
+    error: null,
+  };
+}
+
+export function updateRouteCapability(groups = [], { groupId, destinationId, rowId, capability }) {
+  const list = Array.isArray(groups) ? groups : [];
+  const group = list.find((g) => g._groupId === groupId);
+  const destination = group?.destinations?.find((d) => d._destinationId === destinationId);
+  if (!group || !destination) return { groups: list, error: 'Select a valid service route first' };
+  if (!isCapabilityConfigured(capability)) {
+    return { groups: list, error: 'Select a vehicle type or enter capacity details' };
+  }
+  const rowErrors = validateBrokerRoutes([{ ...capability, _rowId: rowId, from: group.from, to: destination.to }]);
+  const firstError = Object.values(rowErrors)[0];
+  if (firstError) return { groups: list, error: firstError };
+
+  const key = capabilityDuplicateKey(capability);
+  if (destination.capabilities.some((existing) => existing._rowId !== rowId && isCapabilityConfigured(existing) && capabilityDuplicateKey(existing) === key)) {
+    return { groups: list, error: 'This exact capability is already added for this route' };
+  }
+
+  const normalizedCap = {
+    ...capability,
+    _rowId: rowId,
+    containerDetails: capability.vehicleType === 'Container' ? (capability.containerDetails || '') : '',
+    customVehicleType: capability.vehicleType === 'Other' ? (capability.customVehicleType || '') : '',
+  };
+  return {
+    groups: list.map((g) => (g._groupId !== groupId ? g : {
+      ...g,
+      destinations: g.destinations.map((d) => (d._destinationId !== destinationId ? d : {
+        ...d,
+        capabilities: d.capabilities.map((c) => (c._rowId === rowId ? normalizedCap : c)),
+      })),
+    })),
+    error: null,
+  };
+}
+
+export function upsertQuickBrokerRoute(groups = [], { from, to, groupId, destinationId, capabilityId }) {
+  const trimmedFrom = String(from || '').trim();
+  const trimmedTo = String(to || '').trim();
+  const fromKey = locationKey(trimmedFrom);
+  const toKey = locationKey(trimmedTo);
+  const list = Array.isArray(groups) ? groups : [];
+  if (list.some((g) => locationKey(g.from) === fromKey && g.destinations?.some((d) => locationKey(d.to) === toKey))) {
+    return { groups: list, error: 'This route is already configured' };
+  }
+  const newDestination = { _destinationId: destinationId, to: trimmedTo, capabilities: [createBrokerRoute(capabilityId)] };
+  const existingGroup = list.find((g) => locationKey(g.from) === fromKey);
+  const nextGroups = existingGroup
+    ? list.map((g) => (g._groupId === existingGroup._groupId ? { ...g, destinations: [...g.destinations, newDestination] } : g))
+    : [...list, { _groupId: groupId, from: trimmedFrom, destinations: [newDestination] }];
+  return { groups: nextGroups, error: null };
+}
+
+export function updateQuickBrokerRoute(groups = [], { groupId, destinationId, from, to, nextGroupId }) {
+  const trimmedFrom = String(from || '').trim();
+  const trimmedTo = String(to || '').trim();
+  const fromKey = locationKey(trimmedFrom);
+  const toKey = locationKey(trimmedTo);
+  const list = Array.isArray(groups) ? groups : [];
+  const duplicate = list.some((g) => locationKey(g.from) === fromKey && g.destinations?.some(
+    (d) => (g._groupId !== groupId || d._destinationId !== destinationId) && locationKey(d.to) === toKey,
+  ));
+  if (duplicate) return { groups: list, error: 'This route is already configured' };
+
+  const sourceGroup = list.find((g) => g._groupId === groupId);
+  const sourceDest = sourceGroup?.destinations?.find((d) => d._destinationId === destinationId);
+  if (!sourceGroup || !sourceDest) return { groups: list, error: null };
+
+  if (locationKey(sourceGroup.from) === fromKey) {
+    return {
+      groups: list.map((g) => (g._groupId !== groupId ? g : {
+        ...g,
+        from: trimmedFrom,
+        destinations: g.destinations.map((d) => (d._destinationId !== destinationId ? d : { ...d, to: trimmedTo })),
+      })),
+      error: null,
+    };
+  }
+
+  const updatedDest = { ...sourceDest, to: trimmedTo };
+  const withoutSource = list.map((g) => (g._groupId !== groupId ? g : {
+    ...g,
+    destinations: g.destinations.filter((d) => d._destinationId !== destinationId),
+  })).filter((g) => g.destinations.length > 0);
+
+  const targetGroup = withoutSource.find((g) => locationKey(g.from) === fromKey);
+  const nextGroups = targetGroup
+    ? withoutSource.map((g) => (g._groupId === targetGroup._groupId ? { ...g, destinations: [...g.destinations, updatedDest] } : g))
+    : [...withoutSource, { _groupId: nextGroupId, from: trimmedFrom, destinations: [updatedDest] }];
+  return { groups: nextGroups, error: null };
+}
+
+export function removeQuickBrokerRoute(groups = [], groupId, destinationId) {
+  return (Array.isArray(groups) ? groups : [])
+    .map((g) => (g._groupId !== groupId ? g : { ...g, destinations: g.destinations.filter((d) => d._destinationId !== destinationId) }))
+    .filter((g) => g.destinations.length > 0);
 }

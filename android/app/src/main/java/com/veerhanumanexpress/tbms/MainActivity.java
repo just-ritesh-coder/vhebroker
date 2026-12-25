@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
         SplashScreen.installSplashScreen(this);
         WindowCompat.enableEdgeToEdge(getWindow());
         registerPlugin(SecureSessionPlugin.class);
+        registerPlugin(BiometricAuthPlugin.class);
         registerPlugin(WhatsAppEnquiryPlugin.class);
         registerPlugin(AppUpdaterPlugin.class);
         super.onCreate(savedInstanceState);

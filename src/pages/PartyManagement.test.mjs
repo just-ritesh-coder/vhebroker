@@ -111,7 +111,7 @@ test('Main Party Management label changes while LR Parties, routes, and separate
   assert.doesNotMatch(sidebar, /to: '\/parties',[^\n]*label: 'Parties'/);
   assert.match(page, /<PageHeader title="Party Management"/);
   assert.match(header, /'\/parties':\s*\{ title: 'Party Management',\s+crumbs: \['Dashboard', 'Party Management'\] \}/);
-  assert.match(app, /<Route path="\/parties" element=\{<PartyManagement \/>\}/);
+  assert.match(app, /<Route path="\/parties" element=\{<SectionRoute permission="party_management"><PartyManagement \/><\/SectionRoute>\}/);
   assert.match(page, /<PrimaryButton onClick=\{openAdd\}>[\s\S]*?Add Party/);
   assert.match(page, /partyService\.list\(/);
   assert.match(loads, /aria-label="LR Management sections"/);

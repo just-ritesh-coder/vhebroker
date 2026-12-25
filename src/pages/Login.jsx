@@ -2,11 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { Lock, Eye, EyeOff, AlertCircle, Loader2, UserRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getDesktopVersion, isAndroid } from '../services/platform.mjs';
+import { session } from '../services/session.mjs';
 import useOnline from '../hooks/useOnline';
 import { version } from '../../package.json';
 
 export default function Login() {
-  const { login, sessionNotice } = useAuth();
+  const { login, biometricLogin, sessionNotice } = useAuth();
   const [email, setEmail] = useState('');
   const [accountType, setAccountType] = useState('admin');
   const [password, setPassword] = useState('');
@@ -16,9 +17,21 @@ export default function Login() {
   const [waitingForServer, setWaitingForServer] = useState(false);
   const online = useOnline();
   const [appVersion, setAppVersion] = useState(version);
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [biometricEnabled, setBiometricEnabled] = useState(false);
+  const [biometricBusy, setBiometricBusy] = useState(false);
 
   useEffect(() => {
     getDesktopVersion().then((v) => { if (v) setAppVersion(v); }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!isAndroid) return undefined;
+    let active = true;
+    Promise.all([session.biometricStatus(), session.biometricEnabled()]).then(([status, enabled]) => {
+      if (active) { setBiometricAvailable(Boolean(status?.available)); setBiometricEnabled(Boolean(enabled)); }
+    }).catch(() => {});
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -54,6 +67,18 @@ export default function Login() {
       }
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleBiometricLogin = async () => {
+    setErrorMessage('');
+    setBiometricBusy(true);
+    try {
+      await biometricLogin();
+    } catch (err) {
+      setErrorMessage(err.message || 'Biometric login was not completed.');
+    } finally {
+      setBiometricBusy(false);
     }
   };
 
@@ -179,6 +204,16 @@ export default function Login() {
                 </p>
               )}
             </div>
+            {isAndroid && biometricAvailable && biometricEnabled && (
+              <button
+                type="button"
+                onClick={handleBiometricLogin}
+                disabled={biometricBusy || submitting}
+                className="w-full flex items-center justify-center gap-2 py-3 px-4 border border-navy-300 text-navy-800 font-semibold text-sm rounded-xl hover:bg-navy-50 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {biometricBusy ? 'Verifying biometric...' : 'Login with fingerprint / face'}
+              </button>
+            )}
           </form>
         </div>
 

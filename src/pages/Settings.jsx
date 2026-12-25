@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { request } from '../services/api';
 import { getAppInfo, isAndroid, watchAndroidApp } from '../services/platform.mjs';
 import { version as appVersion } from '../../package.json';
+import { session } from '../services/session.mjs';
 
 export default function Settings() {
   const { admin } = useAuth();
@@ -15,6 +16,10 @@ export default function Settings() {
   const [appInfo, setAppInfo] = React.useState({});
   const [health, setHealth] = React.useState({ backend: 'Checking…', database: 'Checking…' });
   const [healthCheck, setHealthCheck] = React.useState(0);
+  const [biometricAvailable, setBiometricAvailable] = React.useState(false);
+  const [biometricEnabled, setBiometricEnabled] = React.useState(false);
+  const [biometricBusy, setBiometricBusy] = React.useState(false);
+  const [biometricMessage, setBiometricMessage] = React.useState('');
   const refreshHealth = () => setHealthCheck(current => current + 1);
 
   React.useEffect(() => {
@@ -26,6 +31,33 @@ export default function Settings() {
   React.useEffect(() => {
     return watchAndroidApp('resume', () => setHealthCheck(current => current + 1));
   }, []);
+
+  React.useEffect(() => {
+    if (!isAndroid) return undefined;
+    let active = true;
+    Promise.all([session.biometricStatus(), session.biometricEnabled()]).then(([status, enabled]) => {
+      if (active) { setBiometricAvailable(Boolean(status?.available)); setBiometricEnabled(Boolean(enabled)); }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const toggleBiometric = async () => {
+    setBiometricBusy(true);
+    setBiometricMessage('');
+    try {
+      if (biometricEnabled) {
+        await session.disableBiometric();
+        setBiometricEnabled(false);
+        setBiometricMessage('Biometric login disabled on this device.');
+      } else {
+        await session.enableBiometric();
+        setBiometricEnabled(true);
+        setBiometricMessage('Biometric login enabled on this device.');
+      }
+    } catch (error) {
+      setBiometricMessage(error?.message || 'Biometric authentication was not completed.');
+    } finally { setBiometricBusy(false); }
+  };
 
   React.useEffect(() => {
     let active = true;
@@ -66,6 +98,21 @@ export default function Settings() {
         {/* Left Column: Organization & Active Session */}
         <div className="lg:col-span-2 space-y-6">
           {/* Active Administrator Account */}
+          {isAndroid && biometricAvailable && (
+            <div className="card mobile-pad p-6 border-blue-200 bg-blue-50">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-800">Biometric Login</h2>
+                  <p className="mt-1 text-sm text-slate-600">Use fingerprint or face authentication on the login screen.</p>
+                  {biometricMessage && <p role="status" className="mt-2 text-sm text-blue-800">{biometricMessage}</p>}
+                </div>
+                <SecondaryButton onClick={toggleBiometric} disabled={biometricBusy}>
+                  {biometricBusy ? 'Please wait...' : biometricEnabled ? 'Disable' : 'Enable biometric login'}
+                </SecondaryButton>
+              </div>
+            </div>
+          )}
+
           <div className="card mobile-pad p-6">
             <div className="flex items-center gap-3 mb-5 pb-4 border-b border-slate-100">
               <div className="w-10 h-10 bg-emerald-50 rounded-xl flex items-center justify-center">

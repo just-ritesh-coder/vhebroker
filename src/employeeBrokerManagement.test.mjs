@@ -9,7 +9,7 @@ const brokerRoutes = readFileSync(new URL('../server/routes/brokerRoutes.js', im
 const employeeController = readFileSync(new URL('../server/controllers/employeeController.js', import.meta.url), 'utf8');
 
 test('normal Employee gets no Broker modification controls; enabled Employee gets only allowed controls', () => {
-  assert.match(brokerUi, /const canManageBrokers = isAdmin \|\| \(isEmployee && user\?\.canManageBrokers === true\)/);
+  assert.match(brokerUi, /const canManageBrokers = isAdmin \|\| \(isEmployee && \(user\?\.canManageBrokers === true \|\| hasSectionWriteAccess\('broker_management'\)\)\)/);
   assert.match(brokerUi, /\{canManageBrokers && <div className="relative" ref=\{menuRef\}>/);
   assert.match(brokerUi, /Edit Broker/);
   assert.match(brokerUi, /Add Vehicle/);

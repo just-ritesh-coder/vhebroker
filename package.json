@@ -1,6 +1,6 @@
 {
   "name": "transport-broker-desktop",
-  "version": "1.1.17",
+  "version": "1.1.18",
   "description": "Veer Hanuman Express — Transport Broker Management System",
   "main": "electron/main.js",
   "author": "Veer Hanuman Express",
@@ -20,8 +20,10 @@
     "dev:electron:local": "wait-on --timeout 60000 http-get://localhost:5000/api/v1/health http://localhost:5173 && node electron/launch-dev.js",
     "test": "node --test",
     "build": "vite build",
-    "android:build": "vite build --outDir dist-android",
+    "android:build": "vite build --mode android-production --outDir dist-android",
+    "android:build:dev": "vite build --mode android-development --outDir dist-android",
     "android:sync": "npm run android:build && cap sync android",
+    "android:sync:dev": "npm run android:build:dev && cap sync android",
     "android:open": "cap open android",
     "dist": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win --publish never",
     "release": "npm run build && cross-env CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --win --publish always",
@@ -66,7 +68,7 @@
   },
   "build": {
     "appId": "com.jhaprojects.vhebroker",
-    "productName": "Veer Hanuman Express TBMS",
+    "productName": "Veer Hanuman Express",
     "artifactName": "Veer-Hanuman-Express-TBMS-Setup-${version}.${ext}",
     "copyright": "Copyright © 2026 Veer Hanuman Express",
     "icon": "build/icon.ico",

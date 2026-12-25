@@ -3,9 +3,10 @@ import { isAndroid } from './platform.mjs';
 import { session, tokenExpiry } from './session.mjs';
 import { getOnline } from './network.mjs';
 import { shouldInvalidateSession } from '../utils/authResponse.mjs';
+import { resolveAndroidApiBaseUrl } from './apiOrigin.mjs';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? 'http://localhost:5000/api/v1' : '');
-const ANDROID_API = new URL('https://vhebroker.onrender.com/api/v1');
+const ANDROID_API = new URL(resolveAndroidApiBaseUrl(import.meta.env));
 const pendingReads = new Map();
 
 async function invalidate(token) {
@@ -147,7 +148,7 @@ export const api = {
 
   async logout() {
     if (isAndroid) {
-      await session.clear();
+      await session.logout();
       pendingReads.clear();
       return;
     }

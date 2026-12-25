@@ -48,11 +48,12 @@ function SectionSwitch() {
 }
 
 export default function Sidebar({ open, onNavigate }) {
-  const { admin, user, accountType, logout } = useAuth();
+  const { admin, user, accountType, logout, hasSectionAccess } = useAuth();
   const quoteMode = useLocation().pathname.startsWith('/vhe-q');
   const items = quoteMode
     ? (accountType === 'employee' ? QUOTE_NAV.filter((item) => !['/vhe-q/settings', '/vhe-q/customers'].includes(item.to)) : QUOTE_NAV)
     : NAV_ITEMS;
+  const visibleQuoteItems = QUOTE_NAV.filter((item) => accountType === 'admin' || (item.to === '/vhe-q' && hasSectionAccess('quotations')));
   return (
     <>
     {open && <button type="button" className="mobile-sidebar-backdrop fixed inset-0 z-30 bg-black/40 desktop:hidden" aria-label="Close navigation" onClick={onNavigate} />}
@@ -79,7 +80,7 @@ export default function Sidebar({ open, onNavigate }) {
       {/* Main navigation */}
       <nav aria-label={quoteMode ? 'VHE-Q navigation' : 'Main navigation'} className="min-h-0 flex-1 px-3 py-4 space-y-1 overflow-y-auto">
         <p className="text-navy-400 text-[10px] font-semibold uppercase tracking-widest px-2 mb-2">{quoteMode ? 'VHE-Q' : 'Main Menu'}</p>
-        {items.map(({ to, icon: Icon, label }) => (
+        {(quoteMode ? visibleQuoteItems : items).map(({ to, icon: Icon, label }) => (
           <NavLink
             key={to}
             to={to}

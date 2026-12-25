@@ -13,8 +13,11 @@ export default function Modal({ isOpen, onClose, title, size = 'md', children })
     if (!isOpen) return;
     const opener = document.activeElement;
     const panel = panelRef.current;
+    const previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     panel.focus({ preventScroll: true });
     return () => {
+      document.body.style.overflow = previousBodyOverflow;
       if (opener?.isConnected && (panel.contains(document.activeElement) || document.activeElement === document.body)) {
         opener.focus({ preventScroll: true });
       }

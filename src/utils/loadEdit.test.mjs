@@ -95,6 +95,13 @@ test('current operational timestamps map into the Admin correction form', () => 
   assert.equal(form.unloadedAt, '2026-12-01');
 });
 
+test('ISO business dates from the API hydrate as HTML date values and validate unchanged edits', () => {
+  const form = loadToForm({ ...record, loadDate: '2026-11-30T00:00:00.000Z' });
+  assert.equal(form.loadDate, '2026-11-30');
+  assert.deepEqual(validateLoadEdit(form, 'completed'), {});
+  assert.equal(buildLoadEditPayload(form).loadDate, '2026-11-30');
+});
+
 test('Load Date, Actual Loading Date, and Delivery Date edits stay bound to separate properties', () => {
   const original = loadToForm(record);
 

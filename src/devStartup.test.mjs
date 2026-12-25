@@ -71,7 +71,8 @@ test('development startup identifies current worktree sources and separates prev
 test('local backend startup refuses remote BMS and VHE-Q databases', () => {
   assert.match(rootPackage.scripts['dev:server'], /VHE_LOCAL_DEV=true/);
   assert.match(server, /for \(const key of \['MONGODB_URI', 'VHEQ_MONGODB_URI'\]\)/);
-  assert.match(server, /must point to localhost during root-script local development/);
+  assert.match(server, /validateLocalDatabaseUri/);
+  assert.match(server, /allowApprovedAtlas: key === 'MONGODB_URI'/);
   assert.match(server, /VHE_LOCAL_DEV === 'true' && !String\(process\.env\.JWT_SECRET \|\| ''\)\.trim\(\)/);
   assert.match(server, /local-development-only-replace-this-secret-123456/);
   assert.match(envExample, /MONGODB_URI=mongodb:\/\/127\.0\.0\.1:27017\/vhe_tbms_dev/);
@@ -96,7 +97,7 @@ test('local backend refuses an inherited remote database URI without printing it
   });
   const output = `${result.stdout || ''}${result.stderr || ''}`;
   assert.notEqual(result.status, 0);
-  assert.match(output, /MONGODB_URI must point to localhost/);
+  assert.match(output, /MONGODB_URI: MongoDB URI rejected during local development/);
   assert.doesNotMatch(output, new RegExp(sentinel));
   assert.doesNotMatch(output, /Attempting to connect to database/);
 });
@@ -113,10 +114,12 @@ test('build, test, Android, and release scripts keep their existing commands', (
   assert.equal(rootPackage.scripts.build, 'vite build');
   assert.match(rootPackage.scripts.dist, /electron-builder --win --publish never/);
   assert.match(rootPackage.scripts.release, /electron-builder --win --publish always/);
-  assert.equal(rootPackage.scripts['android:build'], 'vite build --outDir dist-android');
+  assert.equal(rootPackage.scripts['android:build'], 'vite build --mode android-production --outDir dist-android');
+  assert.equal(rootPackage.scripts['android:build:dev'], 'vite build --mode android-development --outDir dist-android');
   assert.equal(rootPackage.scripts['android:sync'], 'npm run android:build && cap sync android');
+  assert.equal(rootPackage.scripts['android:sync:dev'], 'npm run android:build:dev && cap sync android');
   assert.equal(rootPackage.scripts['android:open'], 'cap open android');
-  assert.equal(rootPackage.version, '1.1.17');
+  assert.equal(rootPackage.version, '1.1.18');
   const androidGradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(androidGradle, /versionCode 20/);
+  assert.match(androidGradle, /versionCode 21/);
 });

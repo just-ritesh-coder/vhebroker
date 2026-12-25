@@ -18,6 +18,7 @@ export const loadService = {
   async update(id, data) { const response = await request(`/loads/${id}`, { method: 'PATCH', body: JSON.stringify(data) }); return response.data; },
   async setStatus(id, status, data = {}) { const response = await request(`/loads/${id}/status`, { method: 'PATCH', body: JSON.stringify({ ...data, status }) }); return response.data; },
   async markDelivered(id) { const response = await request(`/loads/${id}/delivered`, { method: 'PATCH', body: JSON.stringify({}) }); return response.data; },
+  async delete(id) { return request(`/loads/${id}`, { method: 'DELETE' }); },
   async addRemark(id, text, requestId) { const { endpoint, options } = createLoadRemarkRequest(id, text, requestId); const response = await request(endpoint, options); return response.data; },
   async uploadPod(id, file) {
     const contentBase64 = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onerror = () => reject(new Error('Unable to read selected file.')); reader.onload = () => resolve(String(reader.result || '').split(',')[1] || ''); reader.readAsDataURL(file); });

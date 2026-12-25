@@ -11,12 +11,13 @@ const {
   toggleVehicleActive,
   deleteVehicle,
 } = require('../controllers/vehicleController');
-const { authenticateAny, requireAdmin, requireBrokerManagement } = require('../middleware/auth');
+const { authenticateAny, requireAdmin, requireBrokerManagement, requireSectionAccess } = require('../middleware/auth');
 
 const router = express.Router();
 
 // Protect all vehicle routes with admin auth
 router.use(authenticateAny);
+router.use(requireSectionAccess('route_enquiry'));
 
 // List & Create
 router.get('/', getVehicles);

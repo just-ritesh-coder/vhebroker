@@ -31,6 +31,7 @@ const partyRoutes = require('./routes/partyRoutes');
 const employeeRoutes = require('./routes/employeeRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
+const { validateLocalDatabaseUri } = require('./config/localDatabaseGuard');
 
 // ── Startup Security Validation ──
 const isProduction = process.env.NODE_ENV === 'production';
@@ -52,12 +53,8 @@ if (isProduction) {
 if (process.env.VHE_LOCAL_DEV === 'true') {
   for (const key of ['MONGODB_URI', 'VHEQ_MONGODB_URI']) {
     const uri = String(process.env[key] || '').trim();
-    if (!uri) continue;
-    let hostname = '';
-    try { hostname = new URL(uri).hostname.toLowerCase(); } catch (_) { /* mongoose reports malformed URIs */ }
-    if (!['localhost', '127.0.0.1', '::1'].includes(hostname)) {
-      startupErrors.push(`${key} must point to localhost during root-script local development. Use a local development database; remote MongoDB connections are blocked.`);
-    }
+    const error = validateLocalDatabaseUri(uri, { allowApprovedAtlas: key === 'MONGODB_URI' });
+    if (error) startupErrors.push(`${key}: ${error}`);
   }
 }
 

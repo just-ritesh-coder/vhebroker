@@ -1,8 +1,9 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { api } from '../services/api';
 import { isAndroid, watchAndroidApp } from '../services/platform.mjs';
-import { tokenExpiry } from '../services/session.mjs';
+import { session, tokenExpiry } from '../services/session.mjs';
 import { watchOnline } from '../services/network.mjs';
+import { normalizeSectionPermissions } from '../utils/sectionPermissions.mjs';
 
 const AuthContext = createContext(null);
 
@@ -80,7 +81,7 @@ export function AuthProvider({ children }) {
         setUser(null);
       }
     }
-    const stopPauseListener = watchAndroidApp('pause', stopExpiry);
+    const stopPauseListener = watchAndroidApp('pause', () => { session.lock(); stopExpiry(); });
     const stopResumeListener = watchAndroidApp('resume', scheduleExpiry);
     void scheduleExpiry();
     return () => {
@@ -122,6 +123,16 @@ export function AuthProvider({ children }) {
     return res;
   }, []);
 
+  const biometricLogin = useCallback(async () => {
+    if (!isAndroid) throw new Error('Biometric login is available only on Android.');
+    const token = await api.getToken();
+    if (!token) throw new Error('Biometric login was cancelled or is unavailable.');
+    const res = await api.getMe();
+    setSessionNotice('');
+    setUser(res?.user || (res?.admin ? { ...res.admin, accountType: 'admin' } : null));
+    return res;
+  }, []);
+
   const logout = useCallback(async () => {
     if (!isAndroid) {
       await api.logout();
@@ -129,8 +140,16 @@ export function AuthProvider({ children }) {
       return;
     }
     setSessionNotice('');
+    // Remove authenticated UI access immediately. SecureSession.logout keeps
+    // an enabled biometric record protected, but must never block the visible
+    // sign-out transition if the native bridge is slow or unavailable.
+    session.lock();
+    setUser(null);
     try {
-      await api.logout();
+      await Promise.race([
+        api.logout(),
+        new Promise(resolve => window.setTimeout(resolve, 1500)),
+      ]);
     } catch {
       setSessionNotice('The secure session could not be cleared. Restart the app and try again.');
     } finally {
@@ -151,10 +170,16 @@ export function AuthProvider({ children }) {
     retryRestore,
     sessionNotice,
     login,
+    biometricLogin,
     logout,
     updateAdminProfile,
     isAuthenticated: Boolean(user),
     accountType: user?.accountType || null,
+    sectionPermissions: normalizeSectionPermissions(user?.sectionPermissions),
+    // Section permissions are write permissions. Employees can read all normal
+    // sections; the selected keys determine which section mutations are allowed.
+    hasSectionAccess: (key) => user?.accountType === 'admin' || Boolean(user?.accountType === 'employee'),
+    hasSectionWriteAccess: (key) => user?.accountType === 'admin' || normalizeSectionPermissions(user?.sectionPermissions).includes(key),
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

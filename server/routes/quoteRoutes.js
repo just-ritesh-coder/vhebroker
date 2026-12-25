@@ -1,10 +1,11 @@
 const express = require('express');
 const mongoose = require('mongoose');
-const { authenticateAny, requireAdmin } = require('../middleware/auth');
+const { authenticateAny, requireAdmin, requireSectionAccess } = require('../middleware/auth');
 const { getQuoteModels } = require('../models/quoteModels');
 
 const router = express.Router();
 router.use(authenticateAny);
+router.use(requireSectionAccess('quotations'));
 
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const handle = (action) => (req, res, next) => Promise.resolve().then(() => action(req, res)).catch(next);

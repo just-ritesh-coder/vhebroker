@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  addBrokerCapability, addBrokerDestination, addBrokerRouteGroup, brokerRoutesForForm, createBrokerDestination,
-  createBrokerRoute, createBrokerRouteGroup, flattenBrokerRouteGroups, removeBrokerCapability,
-  removeBrokerDestination, removeBrokerRoute, removeBrokerRouteGroup, routeCapabilityLabel,
-  serializeBrokerRoutes, validateBrokerRoutes,
+  addBrokerCapability, addBrokerDestination, addBrokerRouteGroup, brokerRoutesForForm, canonicalCityName,
+  createBrokerDestination, createBrokerRoute, createBrokerRouteGroup, flattenBrokerRouteGroups,
+  removeBrokerCapability, removeBrokerDestination, removeBrokerRoute, removeBrokerRouteGroup,
+  removeQuickBrokerRoute, routeCapabilityLabel, routeHasConfiguredCapabilities, serializeBrokerRoutes,
+  suggestDestinationState, updateQuickBrokerRoute, updateRouteCapability, upsertQuickBrokerRoute,
+  upsertRouteCapability, validateBrokerRoutes,
 } from './brokerRoutes.mjs';
 
 test('route capability rows hold vehicle, flexible capacity, unit and container detail values', () => {
@@ -85,16 +87,15 @@ test('Container Details is unrestricted text, round-trips during edit, and is om
 
 test('Broker form exposes Container Details only as conditional free text and clears it on type changes', () => {
   const source = readFileSync(new URL('../pages/BrokerManagement.jsx', import.meta.url), 'utf8');
-  assert.match(source, /route\.vehicleType === 'Container' && <FormInput[^>]*label="Container Details" type="text"/);
+  assert.match(source, /capDraft\.vehicleType === 'Container' && \(\s*<FormInput[\s\S]*?label="Container Details"[\s\S]*?type="text"/);
   assert.match(source, /field === 'vehicleType' && value !== 'Container'.*containerDetails: ''/);
-  assert.match(source, /field === 'vehicleType' && value === 'Container'.*containerDetails: ''/);
-  assert.match(source, /CityAutocomplete id=\{`\$\{capabilityId\}-\$\{group\._groupId\}-from`\}/);
-  assert.match(source, /CityAutocomplete id=\{`\$\{capabilityId\}-\$\{group\._groupId\}-\$\{destination\._destinationId\}-to`\}/);
-  assert.match(source, /const routeCount = routeGroups\.reduce/);
-  assert.match(source, /\{routeCount\} configured/);
-  assert.match(source, /Add Destination/);
-  assert.match(source, /Add Another From City/);
-  assert.match(source, /route\.vehicleType === 'Other' && <FormInput[^>]*label="Custom Vehicle Type"/);
+  assert.match(source, /field === 'vehicleType' && value === 'Container' && prev\.vehicleType !== 'Container'.*containerDetails: ''/);
+  assert.match(source, /CityAutocomplete[\s\S]*?-quick-from/);
+  assert.match(source, /CityAutocomplete[\s\S]*?-quick-to/);
+  assert.match(source, /\{logicalRoutes\.length\} configured/);
+  assert.match(source, /Add Route/);
+  assert.match(source, /broker-routes-table/);
+  assert.match(source, /capDraft\.vehicleType === 'Other' && \(\s*<FormInput[\s\S]*?label="Custom Vehicle Type"/);
   assert.doesNotMatch(source, /label="Container Details"[^\n]*<FormSelect/);
 });
 
@@ -194,4 +195,96 @@ test('Other selection, capacity length, and unit are validated against backend r
   assert.ok(validateBrokerRoutes([{ ...row, customVehicleType: 'x'.repeat(101), capacity: 'x'.repeat(51), capacityUnit: 'LB' }])['route-x-customVehicleType']);
   assert.ok(validateBrokerRoutes([{ ...row, customVehicleType: 'Pickup', capacity: 'x'.repeat(51), capacityUnit: 'LB' }])['route-x-capacity']);
   assert.ok(validateBrokerRoutes([{ ...row, customVehicleType: 'Pickup', capacityUnit: 'LB' }])['route-x-capacityUnit']);
+});
+
+test('suggestDestinationState resolves unambiguous cities, aliases, ambiguous cities, and custom places', () => {
+  assert.deepEqual(suggestDestinationState('Mumbai'), { state: 'Maharashtra', status: 'suggested', ambiguous: false, candidates: ['Maharashtra'] });
+  assert.deepEqual(suggestDestinationState('bombay'), { state: 'Maharashtra', status: 'suggested', ambiguous: false, candidates: ['Maharashtra'] });
+  assert.deepEqual(suggestDestinationState('Custom Hub 99'), { state: '', status: 'custom', ambiguous: false, candidates: [] });
+  const ambiguous = suggestDestinationState('Rampur', [
+    { city: 'Rampur', state: 'Uttar Pradesh' },
+    { city: 'Rampur', state: 'Himachal Pradesh' },
+  ]);
+  assert.equal(ambiguous.status, 'ambiguous');
+  assert.equal(ambiguous.ambiguous, true);
+  assert.equal(ambiguous.state, '');
+});
+
+test('quick route upsert, edit, and remove preserve sibling routes and capabilities', () => {
+  let groups = [];
+  let res = upsertQuickBrokerRoute(groups, { from: 'Bhiwandi', to: 'Delhi', groupId: 'g1', destinationId: 'd1', capabilityId: 'c1' });
+  assert.equal(res.error, null);
+  groups = res.groups;
+  res = upsertQuickBrokerRoute(groups, { from: 'Bhiwandi', to: 'Chennai', groupId: 'g2', destinationId: 'd2', capabilityId: 'c2' });
+  assert.equal(res.error, null);
+  groups = res.groups;
+  const dup = upsertQuickBrokerRoute(groups, { from: 'bhiwandi', to: 'delhi', groupId: 'g3', destinationId: 'd3', capabilityId: 'c3' });
+  assert.equal(dup.error, 'This route is already configured');
+
+  groups[0].destinations[0].capabilities[0].vehicleType = 'Container';
+  assert.equal(routeHasConfiguredCapabilities(groups[0].destinations[0]), true);
+  assert.equal(routeHasConfiguredCapabilities(groups[0].destinations[1]), false);
+
+  const edited = updateQuickBrokerRoute(groups, { groupId: 'g1', destinationId: 'd1', from: 'Mumbai', to: 'Delhi', nextGroupId: 'g-mumbai' });
+  assert.equal(edited.error, null);
+  assert.deepEqual(serializeBrokerRoutes(edited.groups), [
+    { from: 'Bhiwandi', to: 'Chennai' },
+    { from: 'Mumbai', to: 'Delhi', vehicleType: 'Container', containerDetails: '' },
+  ]);
+
+  const afterRemove = removeQuickBrokerRoute(edited.groups, 'g1', 'd2');
+  assert.deepEqual(serializeBrokerRoutes(afterRemove), [
+    { from: 'Mumbai', to: 'Delhi', vehicleType: 'Container', containerDetails: '' },
+  ]);
+});
+
+test('canonicalCityName formats known cities canonically while preserving custom locations and aliases', () => {
+  assert.equal(canonicalCityName('patna'), 'Patna');
+  assert.equal(canonicalCityName('  bhiwandi '), 'Bhiwandi');
+  assert.equal(canonicalCityName('Bombay'), 'Bombay');
+  assert.equal(canonicalCityName('Custom Industrial Hub'), 'Custom Industrial Hub');
+});
+
+test('Phase 3: upsertRouteCapability and updateRouteCapability preserve route-specific capabilities and prevent duplicates', () => {
+  let groups = brokerRoutesForForm([
+    { from: 'Bhiwandi', to: 'Delhi' },
+    { from: 'Thane', to: 'Delhi' },
+  ]);
+  const bId = groups[0]._groupId;
+  const bDestId = groups[0].destinations[0]._destinationId;
+  const tId = groups[1]._groupId;
+  const tDestId = groups[1].destinations[0]._destinationId;
+
+  const emptyRes = upsertRouteCapability(groups, { groupId: bId, destinationId: bDestId, capability: createBrokerRoute('c1') });
+  assert.ok(emptyRes.error);
+
+  let res = upsertRouteCapability(groups, {
+    groupId: bId, destinationId: bDestId,
+    capability: { ...createBrokerRoute('c1'), vehicleType: 'Container', capacity: '15', capacityUnit: 'MT', containerDetails: '32 FT' },
+  });
+  assert.equal(res.error, null);
+  groups = res.groups;
+
+  const dup = upsertRouteCapability(groups, {
+    groupId: bId, destinationId: bDestId,
+    capability: { ...createBrokerRoute('c2'), vehicleType: 'Container', capacity: '15', capacityUnit: 'MT', containerDetails: '32 FT' },
+  });
+  assert.equal(dup.error, 'This exact capability is already added for this route');
+
+  res = upsertRouteCapability(groups, {
+    groupId: tId, destinationId: tDestId,
+    capability: { ...createBrokerRoute('c3'), vehicleType: 'Trailer', capacity: '30', capacityUnit: 'MT' },
+  });
+  assert.equal(res.error, null);
+  groups = res.groups;
+
+  const updated = updateRouteCapability(groups, {
+    groupId: bId, destinationId: bDestId, rowId: 'c1',
+    capability: { ...createBrokerRoute('c1'), vehicleType: 'Container', capacity: '20', capacityUnit: 'MT', containerDetails: '32 FT' },
+  });
+  assert.equal(updated.error, null);
+  assert.deepEqual(serializeBrokerRoutes(updated.groups), [
+    { from: 'Bhiwandi', to: 'Delhi', vehicleType: 'Container', capacity: '20', capacityUnit: 'MT', containerDetails: '32 FT' },
+    { from: 'Thane', to: 'Delhi', vehicleType: 'Trailer', capacity: '30', capacityUnit: 'MT' },
+  ]);
 });

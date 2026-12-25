@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 const { Admin, Employee } = require('../models');
+const { SECTION_REGISTRY, invalidSectionPermissions, normalizeSectionPermissions } = require('../config/sectionPermissions');
 
 const USERNAME_RE = /^[a-z0-9._-]{3,64}$/;
 const EMAIL_RE = /^\S+@\S+\.\S+$/;
@@ -18,11 +19,37 @@ function publicEmployee(employee) {
     mobile: source.mobile || '',
     status: source.status,
     canManageBrokers: source.canManageBrokers === true,
+    sectionPermissions: normalizeSectionPermissions(source.sectionPermissions),
     createdAt: source.createdAt,
     updatedAt: source.updatedAt,
     lastLoginAt: source.lastLoginAt,
     createdBy: source.createdBy || null,
   };
+}
+
+async function getEmployeePermissions(req, res, next) {
+  try {
+    if (!validId(res, req.params.id)) return;
+    const employee = await Employee.findById(req.params.id).select('sectionPermissions').lean();
+    if (!employee) return res.status(404).json({ success: false, error: { message: 'Employee not found', statusCode: 404 } });
+    return res.json({ success: true, data: { sectionPermissions: normalizeSectionPermissions(employee.sectionPermissions), sections: SECTION_REGISTRY } });
+  } catch (error) { return next(error); }
+}
+
+async function updateEmployeePermissions(req, res, next) {
+  try {
+    if (!validId(res, req.params.id)) return;
+    const invalid = invalidSectionPermissions(req.body?.sectionPermissions);
+    if (invalid.length) return sendValidation(res, { sectionPermissions: `Unknown or invalid permission keys: ${invalid.join(', ')}` });
+    const nextPermissions = normalizeSectionPermissions(req.body.sectionPermissions);
+    const employee = await Employee.findById(req.params.id).select('sectionPermissions');
+    if (!employee) return res.status(404).json({ success: false, error: { message: 'Employee not found', statusCode: 404 } });
+    const previous = normalizeSectionPermissions(employee.sectionPermissions);
+    employee.sectionPermissions = nextPermissions;
+    employee.permissionAudit = [...(employee.permissionAudit || []), { changedBy: req.admin._id, previous, next: nextPermissions, changedAt: new Date() }].slice(-50);
+    await employee.save();
+    return res.json({ success: true, message: 'Employee permissions updated successfully', data: publicEmployee(employee) });
+  } catch (error) { return next(error); }
 }
 
 function validation(body = {}, { password = false } = {}) {
@@ -98,7 +125,9 @@ async function createEmployee(req, res, next) {
     if (Object.keys(errors).length) return sendValidation(res, errors);
     if (await ensureUnique(value)) return res.status(409).json({ success: false, error: { message: 'Username or email already exists', statusCode: 409 } });
     if (req.body.canManageBrokers !== undefined && typeof req.body.canManageBrokers !== 'boolean') return sendValidation(res, { canManageBrokers: 'Broker Management permission must be a boolean' });
-    const employee = await Employee.create({ ...value, canManageBrokers: req.body.canManageBrokers === true, passwordHash: await bcrypt.hash(req.body.password, 12), status: req.body.status === 'inactive' ? 'inactive' : 'active', createdBy: req.admin?._id || null });
+    const invalidPermissions = req.body?.sectionPermissions === undefined ? [] : invalidSectionPermissions(req.body.sectionPermissions);
+    if (invalidPermissions.length) return sendValidation(res, { sectionPermissions: `Unknown or invalid permission keys: ${invalidPermissions.join(', ')}` });
+    const employee = await Employee.create({ ...value, canManageBrokers: req.body.canManageBrokers === true, sectionPermissions: normalizeSectionPermissions(req.body?.sectionPermissions), passwordHash: await bcrypt.hash(req.body.password, 12), status: req.body.status === 'inactive' ? 'inactive' : 'active', createdBy: req.admin?._id || null });
     return res.status(201).json({ success: true, message: 'Employee created successfully', data: publicEmployee(employee) });
   } catch (error) { return next(error); }
 }
@@ -113,6 +142,11 @@ async function updateEmployee(req, res, next) {
     if (req.body.canManageBrokers !== undefined) {
       if (typeof req.body.canManageBrokers !== 'boolean') return sendValidation(res, { canManageBrokers: 'Broker Management permission must be a boolean' });
       update.canManageBrokers = req.body.canManageBrokers;
+    }
+    if (req.body.sectionPermissions !== undefined) {
+      const invalidPermissions = invalidSectionPermissions(req.body.sectionPermissions);
+      if (invalidPermissions.length) return sendValidation(res, { sectionPermissions: `Unknown or invalid permission keys: ${invalidPermissions.join(', ')}` });
+      update.sectionPermissions = normalizeSectionPermissions(req.body.sectionPermissions);
     }
     if (req.body.status !== undefined) {
       if (!['active', 'inactive'].includes(req.body.status)) return sendValidation(res, { status: 'Status must be active or inactive' });
@@ -146,4 +180,4 @@ async function resetEmployeePassword(req, res, next) {
   } catch (error) { return next(error); }
 }
 
-module.exports = { listEmployees, getEmployee, createEmployee, updateEmployee, updateEmployeeStatus, resetEmployeePassword, publicEmployee };
+module.exports = { listEmployees, getEmployee, getEmployeePermissions, updateEmployeePermissions, createEmployee, updateEmployee, updateEmployeeStatus, resetEmployeePassword, publicEmployee };

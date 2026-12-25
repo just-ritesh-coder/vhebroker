@@ -12,12 +12,13 @@ const {
   permanentlyDeleteBroker,
 } = require('../controllers/brokerController');
 const { getBrokerVehicles } = require('../controllers/vehicleController');
-const { authenticateAny, requireAdmin, requireBrokerManagement } = require('../middleware/auth');
+const { authenticateAny, requireAdmin, requireBrokerManagement, requireSectionAccess } = require('../middleware/auth');
 
 const router = express.Router();
 
 // Protect all broker routes with admin auth middleware
 router.use(authenticateAny);
+router.use(requireSectionAccess('broker_management'));
 
 // Stats routes (must be defined before /:id)
 router.get('/stats', getBrokerStats);

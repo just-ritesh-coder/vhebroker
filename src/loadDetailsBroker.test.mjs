@@ -7,7 +7,7 @@ import { displayLoadPoints } from './utils/loadPoints.mjs';
 const source = readFileSync(new URL('./pages/LoadManagementWorkflow.jsx', import.meta.url), 'utf8');
 
 test('Load Details displays snapshot name/contact and a safe no-Broker placeholder without management controls', () => {
-  assert.match(source, /function LoadDetails\(\{ load, isAdmin, onEdit, onTransition/);
+  assert.match(source, /function LoadDetails\(\{ load, isAdmin, onEdit, onDelete, onTransition/);
   assert.match(source, /const broker = load\.brokerSnapshot \|\| \{\}/);
   assert.match(source, /detail\('Broker Name', broker\.name \|\| broker\.companyName \|\| 'No Broker'\)/);
   assert.match(source, /detail\('Broker Contact', broker\.mobile\)/);

@@ -1,9 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Load, Party, Broker, LRParty, LRBroker, Vehicle, EmployeeBrokerUpdateLog, EmployeeBrokerUpdateQuota, ProposalEmailLog } = require('../models');
-const { validateBody, listQuery, listLoads, getLoad, addLoadRemark, markDelivered, updateStatus, parseDeliveryDateTime, parseIndiaDate, parseDeliveryDate, createLoad, updateLoad } = require('../controllers/loadController');
+const { validateBody, listQuery, listLoads, getLoad, addLoadRemark, markDelivered, updateStatus, parseDeliveryDateTime, parseIndiaDate, parseDeliveryDate, createLoad, updateLoad, deleteLoad } = require('../controllers/loadController');
 const loadRoutes = require('../routes/loadRoutes');
-const { authenticateAny } = require('../middleware/auth');
+const { authenticateAny, requireAdmin } = require('../middleware/auth');
 const { normalizeLoadPoints } = require('../utils/loadPoints');
 const { MAX_EWAY_BILLS, normalizeEwayBills } = require('../utils/ewayBills');
 
@@ -943,10 +943,69 @@ test('delivery route uses shared authentication without granting general Employe
   assert.ok(edit.route.stack.some((entry) => entry.name === 'requireAdmin'));
 });
 
+test('Load delete route is Admin-only', () => {
+  const deletion = loadRoutes.stack.find((entry) => entry.route?.path === '/:id' && entry.route.methods.delete);
+  assert.ok(deletion);
+  assert.equal(deletion.route.stack.at(-2).name, 'requireAdmin');
+  assert.equal(deletion.route.stack.at(-1).name, 'deleteLoad');
+});
+
+test('authorized Load deletion permanently removes only a POD-free Load', async (t) => {
+  const id = '507f1f77bcf86cd799439011';
+  const current = { _id: id, podDocuments: [] };
+  let filter;
+  t.mock.method(Load, 'findById', () => ({ select: async () => current }));
+  t.mock.method(Load, 'findOneAndDelete', async (value) => { filter = value; return current; });
+  const res = response();
+  await deleteLoad({ params: { id } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(res.result().body.message, 'Load permanently deleted');
+  assert.deepEqual(filter, { _id: id, $or: [{ podDocuments: { $exists: false } }, { podDocuments: { $size: 0 } }] });
+});
+
+test('Load deletion rejects attached PODs without deleting metadata or R2 objects', async (t) => {
+  const id = '507f1f77bcf86cd799439011';
+  t.mock.method(Load, 'findById', () => ({ select: async () => ({ _id: id, podDocuments: [{ id: 'pod-1' }] }) }));
+  t.mock.method(Load, 'findOneAndDelete', async () => assert.fail('POD-attached Load must not be deleted'));
+  const res = response();
+  await deleteLoad({ params: { id } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 409);
+  assert.match(res.result().body.error.message, /POD documents are attached/);
+});
+
+test('Load deletion handles invalid, missing, already changed and database failure cases', async (t) => {
+  const invalid = response();
+  await deleteLoad({ params: { id: 'invalid' } }, invalid, (error) => { throw error; });
+  assert.equal(invalid.result().status, 400);
+
+  t.mock.method(Load, 'findById', () => ({ select: async () => null }));
+  const missing = response();
+  await deleteLoad({ params: { id: loadId } }, missing, (error) => { throw error; });
+  assert.equal(missing.result().status, 404);
+
+  t.mock.method(Load, 'findById', () => ({ select: async () => ({ _id: loadId, podDocuments: [] }) }));
+  t.mock.method(Load, 'findOneAndDelete', async () => null);
+  const changed = response();
+  await deleteLoad({ params: { id: loadId } }, changed, (error) => { throw error; });
+  assert.equal(changed.result().status, 409);
+
+  const failure = new Error('database unavailable');
+  t.mock.method(Load, 'findOneAndDelete', async () => { throw failure; });
+  let forwarded;
+  await deleteLoad({ params: { id: loadId } }, response(), (error) => { forwarded = error; });
+  assert.equal(forwarded, failure);
+});
+
 test('unauthenticated requests are rejected by the Load router authentication middleware', async () => {
   const res = response();
   await authenticateAny({ headers: {} }, res, () => assert.fail('unauthenticated request must not pass'));
   assert.equal(res.result().status, 401);
+});
+
+test('Employee deletion request is rejected by the Admin authorization middleware', () => {
+  const res = response();
+  requireAdmin({ employee: { _id: 'employee-1' } }, res, () => assert.fail('Employee must not pass the Load delete Admin gate'));
+  assert.equal(res.result().status, 403);
 });
 
 const loadActor = { id: '507f1f77bcf86cd799439012', accountType: 'admin', name: 'VHE Admin', displayName: 'VHE Admin' };

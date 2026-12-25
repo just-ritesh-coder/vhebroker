@@ -48,7 +48,7 @@ export function loadToForm(load) {
   const storedEwayBills = ewayBillsFromLoad(load).map((bill) => ({ ...bill, expiryDate: inputDate(bill.expiryDate) }));
   const ewayBills = storedEwayBills.length ? storedEwayBills : [{ number: '', expiryDate: '' }];
   return {
-    from: load.from || '', to: load.to || '', lrNumber: load.lrNumber || '', memoNumber: load.memoNumber || '', loadDate: typeof load.loadDate === 'string' ? load.loadDate : '',
+    from: load.from || '', to: load.to || '', lrNumber: load.lrNumber || '', memoNumber: load.memoNumber || '', loadDate: inputDate(load.loadDate),
     packageQuantity: load.packageQuantity ?? '', weight: load.weight ?? '', weightUnit: load.weightUnit || 'KG',
     consignors: loadPartiesFromRecord(load, 'consignor', { keepEmpty: true }),
     loadingPoints: loadPointsFromRecord(load, 'loadingPoints', 'loadingPoint'),

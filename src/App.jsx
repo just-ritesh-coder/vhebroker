@@ -7,6 +7,17 @@ import Login from './pages/Login';
 import { Loader2 } from 'lucide-react';
 import { minimizeAndroidApp, watchAndroidApp } from './services/platform.mjs';
 
+function AccessPending() {
+  return <main className="flex min-h-full items-center justify-center p-6"><section className="max-w-md rounded-xl border border-slate-200 bg-white p-6 text-center shadow-sm"><h1 className="text-xl font-semibold text-slate-900">Access pending</h1><p className="mt-2 text-sm text-slate-600">Your Admin has not assigned any application sections yet. Please contact an Admin for access.</p></section></main>;
+}
+
+function SectionRoute({ permission, children }) {
+  const { accountType, loading, hasSectionAccess } = useAuth();
+  if (loading) return <p role="status" className="p-6 text-sm text-slate-600">Checking access…</p>;
+  if (accountType === 'admin' || hasSectionAccess(permission)) return children;
+  return <Navigate to="/access-pending" replace />;
+}
+
 const BrokerManagement = lazy(() => import('./pages/BrokerManagement'));
 const RouteSearch = lazy(() => import('./pages/RouteSearch'));
 const Settings = lazy(() => import('./pages/Settings'));
@@ -68,19 +79,20 @@ function AuthenticatedApp() {
   return (
     <Routes>
       <Route element={<AppLayout />}>
-        <Route index path="/" element={<Dashboard />} />
-        <Route path="/brokers" element={<BrokerManagement />} />
+        <Route index path="/" element={<SectionRoute permission="dashboard"><Dashboard /></SectionRoute>} />
+        <Route path="/brokers" element={<SectionRoute permission="broker_management"><BrokerManagement /></SectionRoute>} />
         <Route path="/vehicles" element={<Navigate to="/route-search" replace />} />
-        <Route path="/route-search" element={<RouteSearch />} />
-        <Route path="/parties" element={<PartyManagement />} />
-        <Route path="/loads" element={<LoadManagement />} />
+        <Route path="/route-search" element={<SectionRoute permission="route_enquiry"><RouteSearch /></SectionRoute>} />
+        <Route path="/parties" element={<SectionRoute permission="party_management"><PartyManagement /></SectionRoute>} />
+        <Route path="/loads" element={<SectionRoute permission="lr_management"><LoadManagement /></SectionRoute>} />
         {accountType === 'admin' && <Route path="/settings" element={<Settings />} />}
         {accountType === 'admin' && <Route path="/settings/employees" element={<EmployeeManagement />} />}
         {accountType === 'admin' && <Route path="/settings/admins" element={<AdminManagement />} />}
-        <Route path="/vhe-q" element={<QuoteDashboard />} />
+        <Route path="/vhe-q" element={<SectionRoute permission="quotations"><QuoteDashboard /></SectionRoute>} />
         {accountType === 'admin' && <Route path="/vhe-q/customers" element={<QuoteCustomers />} />}
         {accountType === 'admin' && <Route path="/vhe-q/settings" element={<QuoteSettings />} />}
-        <Route path="/vhe-q/create-quotation" element={<CreateQuotation />} />
+        <Route path="/vhe-q/create-quotation" element={<SectionRoute permission="quotations"><CreateQuotation /></SectionRoute>} />
+        <Route path="/access-pending" element={<AccessPending />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

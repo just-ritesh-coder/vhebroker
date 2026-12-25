@@ -54,8 +54,8 @@ test('Broker and Party cities use autocomplete while their addresses remain regu
 test('existing Broker Service Route and Route Enquiry fields retain shared autocomplete', () => {
   const broker = read('./pages/BrokerManagement.jsx');
   const enquiry = read('./pages/RouteSearch.jsx');
-  assert.match(broker, /<CityAutocomplete id=\{`\$\{capabilityId\}-\$\{group\._groupId\}-from`\} label=\{`From City/);
-  assert.match(broker, /<CityAutocomplete id=\{`\$\{capabilityId\}-\$\{group\._groupId\}-\$\{destination\._destinationId\}-to`\} label=\{`Destination/);
+  assert.match(broker, /<CityAutocomplete[\s\S]*?id=\{`\$\{capabilityId\}-quick-from`\}[\s\S]*?label="From City \(Origin\)"/);
+  assert.match(broker, /<CityAutocomplete[\s\S]*?id=\{`\$\{capabilityId\}-quick-to`\}[\s\S]*?label="To City \(Destination\)"/);
   assert.match(enquiry, /label="From City \(Origin\)"/);
   assert.match(enquiry, /label="To City \(Destination\)"/);
   assert.equal((enquiry.match(/<CityAutocomplete/g) || []).length, 2);

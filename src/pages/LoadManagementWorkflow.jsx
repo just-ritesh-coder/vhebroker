@@ -1,10 +1,10 @@
 import React, { useContext, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CalendarClock, ChevronLeft, ChevronRight, Download, Edit3, Eye, Loader2, MessageCircle, Package, PhoneCall, Printer, RefreshCw } from 'lucide-react';
+import { AlertTriangle, CalendarClock, ChevronLeft, ChevronRight, Download, Edit3, Eye, Loader2, MessageCircle, Package, PhoneCall, Printer, RefreshCw, Trash2 } from 'lucide-react';
 import PageHeader from '../components/PageHeader';
 import Modal from '../components/Modal';
 import LoadPrintSheet from '../components/LoadPrintSheet';
 import { FormInput } from '../components/FormFields';
-import { PrimaryButton, SecondaryButton } from '../components/Buttons';
+import { DangerButton, PrimaryButton, SecondaryButton } from '../components/Buttons';
 import { ToastContext } from '../layouts/AppLayout';
 import { useAuth } from '../context/AuthContext';
 import { loadService } from '../services/loadService';
@@ -89,7 +89,19 @@ function TransitionDialog({ load, onClose, onComplete, onUploadPods, toast }) {
   </Modal>;
 }
 
-function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onShare, onRemarkAdded, onLoadChanged, onUploadPods, podUploading, toast, downloading }) {
+function DeleteLoadDialog({ load, onClose, onConfirm, saving, error }) {
+  const hasPods = Array.isArray(load?.podDocuments) && load.podDocuments.length > 0;
+  return <Modal isOpen={Boolean(load)} title="Delete LR / Load?" onClose={saving ? () => {} : onClose} size="sm">
+    {load && <div className="space-y-4 p-5">
+      <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800"><p>This will permanently remove the LR from Load Management. This action cannot be undone.</p><p className="mt-2"><strong>LR:</strong> {load.lrNumber || '—'}{load.memoNumber ? ` · Memo ${load.memoNumber}` : ''}</p><p className="mt-1"><strong>Route:</strong> {load.from || '—'} → {load.to || '—'}</p></div>
+      {hasPods && <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">This LR has {load.podDocuments.length} attached POD document{load.podDocuments.length === 1 ? '' : 's'} and cannot be deleted. Delete the POD document{load.podDocuments.length === 1 ? '' : 's'} first.</p>}
+      {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+      <div className="flex flex-wrap justify-end gap-2"><SecondaryButton disabled={saving} onClick={onClose}>Cancel</SecondaryButton><DangerButton disabled={saving || hasPods} onClick={onConfirm}>{saving ? 'Deleting…' : 'Delete LR'}</DangerButton></div>
+    </div>}
+  </Modal>;
+}
+
+function LoadDetails({ load, isAdmin, onEdit, onDelete, onTransition, onPdf, onPrint, onShare, onRemarkAdded, onLoadChanged, onUploadPods, podUploading, toast, downloading }) {
   const [remarkText, setRemarkText] = useState('');
   const [savingRemark, setSavingRemark] = useState(false);
   const [remarkDialogOpen, setRemarkDialogOpen] = useState(false);
@@ -137,6 +149,7 @@ function LoadDetails({ load, isAdmin, onEdit, onTransition, onPdf, onPrint, onSh
     <div><p className="text-xs text-slate-500">Route</p><p className="font-semibold break-words">{load.from || '—'} → {load.to || '—'}</p><p className="text-sm text-slate-600">LR: <strong>{load.lrNumber || '—'}</strong></p>{load.memoNumber != null && String(load.memoNumber).trim() !== '' && <p className="text-sm text-slate-600">Memo No.: <strong className="break-all">{String(load.memoNumber)}</strong></p>}</div>
       <div className="load-detail-actions flex flex-wrap gap-2">
         {isAdmin && <SecondaryButton onClick={() => onEdit(load)}><Edit3 className="w-4 h-4" /> Edit Load</SecondaryButton>}
+        {isAdmin && <SecondaryButton className="text-red-700 hover:bg-red-50" onClick={() => onDelete(load)}><Trash2 className="w-4 h-4" /> Delete LR</SecondaryButton>}
         {transitionAction && <PrimaryButton onClick={() => onTransition(load)}>{transitionAction}</PrimaryButton>}
         <DriverCallLink number={load.driverMobile} />
         <SecondaryButton onClick={() => onPdf(load)} disabled={downloading}><Download className="w-4 h-4" /> {downloading ? 'Preparing…' : 'Download PDF'}</SecondaryButton>
@@ -216,7 +229,7 @@ export default function LoadManagementWorkflow() {
   const [lrBrokerSearch, setLRBrokerSearch] = useState(''); const [lrBrokers, setLRBrokers] = useState([]); const [lrBrokerLoading, setLRBrokerLoading] = useState(false);
   const [search, setSearch] = useState(''); const [ewayFilter, setEwayFilter] = useState(''); const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0); const [pages, setPages] = useState(1); const [stats, setStats] = useState({});
-  const [loading, setLoading] = useState(true); const [downloading, setDownloading] = useState(false); const [error, setError] = useState(''); const [refresh, setRefresh] = useState(0);
+  const [loading, setLoading] = useState(true); const [downloading, setDownloading] = useState(false); const [error, setError] = useState(''); const [refresh, setRefresh] = useState(0); const [deleteTarget, setDeleteTarget] = useState(null); const [deleteError, setDeleteError] = useState(''); const [deleting, setDeleting] = useState(false);
   const [podUploading, setPodUploading] = useState(false);
   const podUploadLock = useRef(false);
 
@@ -310,6 +323,21 @@ export default function LoadManagementWorkflow() {
   function switchRegisterView(view) { setRegisterView(view); setPage(1); setEwayFilter(''); }
   function openLoad(load) { loadService.getById(load._id || load.id).then(setSelected).catch((err) => toast(err.message || 'Unable to open Load.', 'error')); }
   function rememberCreatedLoad(load) { setCreatedLoadId(loadCreatedTargetId(load)); setRefresh((value) => value + 1); }
+  function requestDelete(load) { setDeleteError(''); setDeleteTarget(load); }
+  async function confirmDelete() {
+    if (!deleteTarget || deleting) return;
+    setDeleting(true); setDeleteError('');
+    try {
+      const id = deleteTarget._id || deleteTarget.id;
+      await loadService.delete(id);
+      setLoads((current) => current.filter((item) => String(item._id || item.id) !== String(id)));
+      setTotal((current) => Math.max(0, current - 1));
+      if (String(selected?._id || selected?.id || '') === String(id)) setSelected(null);
+      setDeleteTarget(null); setRefresh((value) => value + 1); toast('LR deleted successfully.', 'success');
+      if (loads.length === 1 && page > 1) setPage((value) => value - 1);
+    } catch (err) { setDeleteError(err.data?.error?.message || err.message || 'Unable to delete LR.'); }
+    finally { setDeleting(false); }
+  }
 
   const deliveredView = registerView === 'delivered';
   const columns = deliveredView
@@ -367,14 +395,15 @@ export default function LoadManagementWorkflow() {
           <td data-label="Loaded At" className="table-cell text-xs whitespace-nowrap">{load.loadedAt ? indiaDate(load.loadedAt) : '—'}</td>
           <td data-label="Latest Remark" className="table-cell"><span className="block max-w-40 truncate text-sm" title={latestLoadRemark(load.remarks)?.text || ''}>{latestLoadRemark(load.remarks)?.text || '—'}</span></td>
         </>}
-        <td data-label="Action" className="table-cell table-card-actions"><div className="flex flex-wrap gap-2"><SecondaryButton onClick={() => openLoad(load)}><Eye className="w-4 h-4" /> View</SecondaryButton><DriverCallLink number={load.driverMobile} />{!deliveredView && canMarkLoadDelivered(load) && <PrimaryButton onClick={() => setTransition(load)} className="min-h-10 px-3">Delivery</PrimaryButton>}</div></td>
+        <td data-label="Action" className="table-cell table-card-actions"><div className="flex flex-wrap gap-2"><SecondaryButton onClick={() => openLoad(load)}><Eye className="w-4 h-4" /> View</SecondaryButton><DriverCallLink number={load.driverMobile} />{!deliveredView && canMarkLoadDelivered(load) && <PrimaryButton onClick={() => setTransition(load)} className="min-h-10 px-3">Delivery</PrimaryButton>}{isAdmin && <SecondaryButton className="text-red-700 hover:bg-red-50" onClick={() => requestDelete(load)}><Trash2 className="w-4 h-4" /> Delete</SecondaryButton>}</div></td>
       </tr>)}</tbody></table></div>}
       {!loading && !error && total > 0 && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3"><span className="text-xs text-slate-500">Page {page} of {pages}</span><div className="flex gap-2"><SecondaryButton disabled={page <= 1} onClick={() => setPage((value) => value - 1)}><ChevronLeft className="w-4 h-4" /> Previous</SecondaryButton><SecondaryButton disabled={page >= pages} onClick={() => setPage((value) => value + 1)}>Next <ChevronRight className="w-4 h-4" /></SecondaryButton></div></div>}
     </div>
-    <Modal isOpen={Boolean(selected)} title={selected ? `Load ${selected.lrNumber}` : 'Load Details'} onClose={() => setSelected(null)} size="lg">{selected && <LoadDetails load={selected} isAdmin={isAdmin} onEdit={setEditLoad} onTransition={setTransition} onPdf={handlePdf} onPrint={() => window.print()} onShare={startShare} onRemarkAdded={setSelected} onLoadChanged={setSelected} onUploadPods={uploadPods} podUploading={podUploading} toast={toast} downloading={downloading} />}</Modal>
+    <Modal isOpen={Boolean(selected)} title={selected ? `Load ${selected.lrNumber}` : 'Load Details'} onClose={() => setSelected(null)} size="lg">{selected && <LoadDetails load={selected} isAdmin={isAdmin} onEdit={setEditLoad} onDelete={requestDelete} onTransition={setTransition} onPdf={handlePdf} onPrint={() => window.print()} onShare={startShare} onRemarkAdded={setSelected} onLoadChanged={setSelected} onUploadPods={uploadPods} podUploading={podUploading} toast={toast} downloading={downloading} />}</Modal>
     {transition && <TransitionDialog load={transition} toast={toast} onClose={() => setTransition(null)} onComplete={handleTransitionComplete} onUploadPods={uploadPodFiles} />}
     <LoadEntryForm isOpen={entry} onClose={() => setEntry(false)} onCreateStarted={() => setCreatedLoadId('')} onCreated={rememberCreatedLoad} showToast={toast} />
     {isAdmin && <LoadEntryForm isOpen={Boolean(editLoad)} load={editLoad} onClose={() => setEditLoad(null)} onUpdated={refreshDetails} showToast={toast} />}
+    {isAdmin && <DeleteLoadDialog load={deleteTarget} onClose={() => { if (!deleting) { setDeleteTarget(null); setDeleteError(''); } }} onConfirm={confirmDelete} saving={deleting} error={deleteError} />}
     <Modal isOpen={Boolean(share)} title="WhatsApp Click-to-Chat" onClose={() => setShare(null)} size="md">{share && <div className="p-5 space-y-4"><p className="text-sm text-slate-600">Recipient: <strong>{share.recipient}</strong>. Review the message, then continue to WhatsApp and send it yourself.</p><pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm font-sans text-slate-800">{share.message}</pre><div className="flex justify-end gap-2"><SecondaryButton onClick={() => setShare(null)}>Cancel</SecondaryButton><PrimaryButton onClick={confirmShare}><MessageCircle className="w-4 h-4" /> Open WhatsApp</PrimaryButton></div></div>}</Modal>
     </>}
   </div>;
