@@ -35,7 +35,8 @@ function LRPartyAutocomplete({ label, value, onChange, error, id, excludedPartyI
     return () => clearTimeout(timer);
   }, [query]);
   function typeName(name) { onChange({ ...value, party: null, name }); setQuery(name); }
-  function select(item) { const name = item.name || ''; onChange({ party: item._id || item.id || null, name, contactNumber: item.contactNumber || '' }); setQuery(name); setItems([]); }
+  // LRParty suggestions are local snapshots, not references to the Party collection.
+  function select(item) { const name = item.name || ''; onChange({ party: null, name, contactNumber: item.contactNumber || '' }); setQuery(name); setItems([]); }
   const visibleItems = items.filter((item) => !excludedPartyIds.includes(String(item._id || item.id || '')));
   return <div className="min-w-0 space-y-2">
     <label htmlFor={id} className="form-label">{label}</label>

@@ -14,7 +14,7 @@ test('Consignor and Consignee use independent multiple LRParty autocomplete list
   assert.match(form, /\+ Add Party/);
   assert.match(form, /MAX_LOAD_PARTIES/);
   assert.match(form, /Search saved Parties or type a new name/);
-  assert.match(form, /party: item\._id \|\| item\.id \|\| null/);
+  assert.match(form, /onChange\(\{ party: null, name, contactNumber: item\.contactNumber/);
   assert.match(form, /\.\.\.value, party: null, name/);
   assert.match(service, /request\(`\/lr-parties/);
 });

@@ -133,14 +133,14 @@ async function setup() {
   }
 }
 
-test('Load Edit clears stale Consignee IDs independently across multiple rows and preserves valid selections', async () => {
+test('Load Edit saves LRParty selections as snapshots independently across multiple rows', async () => {
   const ctx = await setup();
   try {
     const firstInput = '#load-entry-consignee-1';
     await ctx.change(firstInput, partyOne.name);
     await ctx.selectSuggestion(partyOne.name);
     await ctx.save();
-    assert.equal(ctx.updateCalls[0].payload.consignees[0].party, partyOne._id, 'selecting a saved Party keeps its ID');
+    assert.equal(ctx.updateCalls[0].payload.consignees[0].party, null, 'LRParty IDs must never be sent as Party references');
 
     const addPartyButtons = [...ctx.container.querySelectorAll('button')].filter((button) => button.textContent.trim() === '+ Add Party');
     assert.equal(addPartyButtons.length, 2, 'Consignor and Consignee each expose Add Party');
@@ -153,7 +153,7 @@ test('Load Edit clears stale Consignee IDs independently across multiple rows an
     const manualPayload = ctx.updateCalls[1].payload;
     assert.deepEqual(manualPayload.consignees, [
       { party: null, name: 'Manual Receiver One', contactNumber: partyOne.contactNumber },
-      { party: partyTwo._id, name: partyTwo.name, contactNumber: partyTwo.contactNumber },
+      { party: null, name: partyTwo.name, contactNumber: partyTwo.contactNumber },
     ], 'manual edit clears only the changed Consignee ID');
     assert.deepEqual(manualPayload.consignee, manualPayload.consignees[0], 'legacy singular Consignee mirrors the first row');
     assert.deepEqual(validateBody(manualPayload, true), {}, 'backend schema accepts the manual party:null entry');
@@ -162,10 +162,21 @@ test('Load Edit clears stale Consignee IDs independently across multiple rows an
     await ctx.selectSuggestion(partyThree.name);
     await ctx.save();
     const restoredPayload = ctx.updateCalls[2].payload;
-    assert.equal(restoredPayload.consignees[0].party, partyThree._id, 'selecting an existing Party restores its valid ID');
-    assert.equal(restoredPayload.consignees[1].party, partyTwo._id, 'editing row one does not alter row two');
+    assert.equal(restoredPayload.consignees[0].party, null, 'reselection retains snapshot semantics');
+    assert.equal(restoredPayload.consignees[1].party, null, 'editing row one does not alter row two');
     assert.equal(restoredPayload.consignees[0].name, partyThree.name);
     assert.equal(restoredPayload.consignees[1].name, partyTwo.name);
+    await ctx.change('#load-entry-consignor-1', partyOne.name);
+    await ctx.selectSuggestion(partyOne.name);
+    await ctx.change('#load-entry-lr-broker-name', 'Manual Broker');
+    await ctx.change('#load-entry-memo', 'EDITED-MEMO');
+    await ctx.save();
+    const edited = ctx.updateCalls[3].payload;
+    assert.deepEqual(edited.consignors[0], { party: null, name: partyOne.name, contactNumber: partyOne.contactNumber });
+    assert.deepEqual(edited.lrBroker, { name: 'Manual Broker', contactNumber: '' });
+    assert.equal(edited.memoNumber, 'EDITED-MEMO');
+    assert.deepEqual(edited.consignees, restoredPayload.consignees);
+    assert.deepEqual(validateBody(edited, true), {});
   } finally {
     await ctx.dispose();
   }

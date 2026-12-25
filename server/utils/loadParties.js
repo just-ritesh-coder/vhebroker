@@ -1,4 +1,4 @@
-const MAX_LOAD_PARTIES = 5;
+const MAX_LOAD_PARTIES = 15;
 const PARTY_FIELDS = new Set(['party', 'name', 'contactNumber']);
 
 function normalizePartySnapshots(input) {

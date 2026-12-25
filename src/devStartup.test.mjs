@@ -119,7 +119,7 @@ test('build, test, Android, and release scripts keep their existing commands', (
   assert.equal(rootPackage.scripts['android:sync'], 'npm run android:build && cap sync android');
   assert.equal(rootPackage.scripts['android:sync:dev'], 'npm run android:build:dev && cap sync android');
   assert.equal(rootPackage.scripts['android:open'], 'cap open android');
-  assert.equal(rootPackage.version, '1.1.18');
+  assert.equal(rootPackage.version, '1.1.19');
   const androidGradle = readFileSync(new URL('../android/app/build.gradle', import.meta.url), 'utf8');
-  assert.match(androidGradle, /versionCode 21/);
+  assert.match(androidGradle, /versionCode 22/);
 });

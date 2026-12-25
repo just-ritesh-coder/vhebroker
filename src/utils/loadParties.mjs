@@ -1,4 +1,4 @@
-export const MAX_LOAD_PARTIES = 5;
+export const MAX_LOAD_PARTIES = 15;
 
 export function emptyLoadParty() {
   return { party: '', name: '', contactNumber: '' };

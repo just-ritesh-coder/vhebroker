@@ -99,7 +99,7 @@ test('LR Management exposes responsive internal Parties tab and flexible saved/c
   assert.match(loadForm, /Search saved Parties or type a new name/);
   assert.match(loadForm, /lrPartyService\.list\(\{ q: term, limit: 8 \}\)/);
   assert.match(loadForm, /contactNumber: item\.contactNumber/);
-  assert.match(loadForm, /function select\(item\) \{ const name = item\.name \|\| ''; onChange\(\{ party: item\._id \|\| item\.id \|\| null/);
+  assert.match(loadForm, /function select\(item\) \{ const name = item\.name \|\| ''; onChange\(\{ party: null, name, contactNumber: item\.contactNumber/);
   assert.match(loadForm, /\.\.\.value, party: null, name/);
   assert.match(loadForm, /load-entry-\$\{role\.toLowerCase\(\)\}/);
   assert.match(loadForm, /partyList\('consignors', 'Consignor'\)/);

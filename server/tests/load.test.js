@@ -9,6 +9,16 @@ const { MAX_EWAY_BILLS, normalizeEwayBills } = require('../utils/ewayBills');
 
 const valid = { lrNumber: 'LR-1001', from: 'Bhiwandi', to: 'Lucknow', loadDate: '2026-12-14', packageQuantity: 10, weight: 2.5, weightUnit: 'MT' };
 
+test('Load accepts fifteen parties per role and rejects sixteen', async () => {
+  const { MAX_LOAD_PARTIES } = await import('../../src/utils/loadParties.mjs');
+  assert.equal(MAX_LOAD_PARTIES, 15);
+  const entries = Array.from({ length: 15 }, (_, i) => ({ party: null, name: `Test Party ${i}`, contactNumber: '' }));
+  assert.deepEqual(validateBody({ ...valid, consignors: entries, consignees: entries }), {});
+  for (const role of ['consignors', 'consignees']) {
+    assert.ok(Object.keys(validateBody({ ...valid, [role]: [...entries, { name: 'Sixteenth' }] })).length);
+  }
+});
+
 test('accepts a valid load payload', () => assert.deepEqual(validateBody(valid), {}));
 test('Load schema defines optional trimmed string memoNumber with no uniqueness requirement', () => {
   const path = Load.schema.path('memoNumber');

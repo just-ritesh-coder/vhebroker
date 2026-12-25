@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const { normalizePartySnapshots, loadPartySnapshots, mirrorPartySnapshots, MAX_LOAD_PARTIES } = require('../utils/loadParties');
 const { validateBody, listQuery } = require('../controllers/loadController');
 
-test('server validates party arrays, normalizes text, enforces five entries and rejects malformed shapes', () => {
+test('server validates party arrays, normalizes text, enforces fifteen entries and rejects malformed shapes', () => {
   assert.equal(normalizePartySnapshots([{ party: null, name: ' Sender ', contactNumber: ' 123 ' }]).value[0].name, 'Sender');
-  assert.equal(normalizePartySnapshots(Array.from({ length: MAX_LOAD_PARTIES }, (_, index) => ({ name: `Party ${index}` }))).value.length, 5);
-  assert.match(normalizePartySnapshots(Array.from({ length: 6 }, () => ({ name: 'Party' }))).error, /at most 5/);
+  assert.equal(normalizePartySnapshots(Array.from({ length: MAX_LOAD_PARTIES }, (_, index) => ({ name: `Party ${index}` }))).value.length, 15);
+  assert.match(normalizePartySnapshots(Array.from({ length: 16 }, () => ({ name: 'Party' }))).error, /at most 15/);
   assert.ok(normalizePartySnapshots({ name: 'not array' }).error);
   assert.ok(normalizePartySnapshots([['unsafe']]).error);
   assert.ok(normalizePartySnapshots([{ name: 'Party', unexpected: true }]).error);
