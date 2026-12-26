@@ -22,6 +22,14 @@ function validEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
 }
 
+function partyEmailRecipients(party) {
+  const values = [
+    ...(Array.isArray(party?.emails) ? party.emails : []),
+    party?.email,
+  ];
+  return [...new Set(values.map((value) => String(value || '').trim().toLowerCase()).filter(Boolean))];
+}
+
 function sanitizeEmailError(error) {
   if (error?.code === 'EMAIL_ATTACHMENT_UNAVAILABLE') return 'EMAIL_ATTACHMENT_UNAVAILABLE: A required email attachment is unavailable. Check the server email assets and try again.';
   const code = String(error?.code || error?.responseCode || 'SMTP_SEND_FAILED').replace(/[^A-Z0-9_-]/gi, '').slice(0, 40);
@@ -56,7 +64,8 @@ async function resolveEmailAttachments(emailFormat) {
 
 async function sendProposalEmail({ party, emailFormat, occurrenceKey, providerOptions } = {}) {
   const email = buildProposalEmail(emailFormat, party);
-  if (!validEmail(party?.email)) throw Object.assign(new Error('Party email is invalid'), { code: 'INVALID_PARTY_EMAIL' });
+  const recipients = partyEmailRecipients(party);
+  if (!recipients.length || recipients.some((recipient) => !validEmail(recipient))) throw Object.assign(new Error('Party email is invalid'), { code: 'INVALID_PARTY_EMAIL' });
   const attachments = await resolveEmailAttachments(emailFormat);
   const providerName = String(process.env.EMAIL_PROVIDER || 'smtp').trim().toLowerCase();
   if (process.env.PROPOSAL_EMAIL_DRY_RUN !== 'false') {
@@ -64,7 +73,7 @@ async function sendProposalEmail({ party, emailFormat, occurrenceKey, providerOp
   }
   const provider = createEmailProvider(providerOptions);
   return provider.send({
-    to: party.email.trim(),
+    to: recipients,
     subject: email.subject,
     text: email.text,
     html: email.html,
@@ -73,4 +82,4 @@ async function sendProposalEmail({ party, emailFormat, occurrenceKey, providerOp
   });
 }
 
-module.exports = { EMAIL_FORMAT_ATTACHMENT_KEYS, EMAIL_ATTACHMENT_NAMES, resolveEmailAttachments, sendProposalEmail, sanitizeEmailError, validEmail };
+module.exports = { EMAIL_FORMAT_ATTACHMENT_KEYS, EMAIL_ATTACHMENT_NAMES, resolveEmailAttachments, sendProposalEmail, sanitizeEmailError, validEmail, partyEmailRecipients };

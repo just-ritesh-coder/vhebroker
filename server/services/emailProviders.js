@@ -2,6 +2,11 @@ const nodemailer = require('nodemailer');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+function normalizeRecipients(value) {
+  const values = Array.isArray(value) ? value : [value];
+  return [...new Set(values.map((recipient) => String(recipient || '').trim().toLowerCase()).filter(Boolean))];
+}
+
 function required(env, name) {
   const value = env[name];
   if (!value || !String(value).trim()) {
@@ -29,7 +34,11 @@ function createSmtpProvider({ env = process.env } = {}) {
         ...attachment,
         content: Buffer.from(String(attachment.content || ''), 'base64'),
       }));
-      const info = await transport.sendMail({ from, to, subject, text, html, headers, attachments: smtpAttachments });
+      const recipients = normalizeRecipients(to);
+      if (!recipients.length || recipients.some((recipient) => !EMAIL_RE.test(recipient))) {
+        throw Object.assign(new Error('Recipient email is invalid'), { code: 'INVALID_RECIPIENT_EMAIL' });
+      }
+      const info = await transport.sendMail({ from, to: recipients, subject, text, html, headers, attachments: smtpAttachments });
       return { success: true, provider: 'smtp', messageId: String(info?.messageId || '') };
     },
   };
@@ -49,7 +58,8 @@ function createBrevoProvider({ env = process.env, fetchImpl = globalThis.fetch, 
   return {
     name: 'brevo',
     async send({ to, subject, text, html, headers, attachments }) {
-      if (!EMAIL_RE.test(String(to || '').trim())) {
+      const recipients = normalizeRecipients(to);
+      if (!recipients.length || recipients.some((recipient) => !EMAIL_RE.test(recipient))) {
         throw Object.assign(new Error('Recipient email is invalid'), { code: 'INVALID_RECIPIENT_EMAIL' });
       }
       const controller = new AbortController();
@@ -61,7 +71,7 @@ function createBrevoProvider({ env = process.env, fetchImpl = globalThis.fetch, 
           signal: controller.signal,
           body: JSON.stringify({
             sender: { email: senderEmail, name: senderName },
-            to: [{ email: String(to).trim() }],
+            to: recipients.map((email) => ({ email })),
             subject,
             textContent: text,
             htmlContent: html,
@@ -94,4 +104,4 @@ function createEmailProvider({ env = process.env, fetchImpl, timeoutMs } = {}) {
   throw Object.assign(new Error('EMAIL_PROVIDER must be brevo or smtp'), { code: 'INVALID_EMAIL_PROVIDER' });
 }
 
-module.exports = { createEmailProvider, createBrevoProvider, createSmtpProvider };
+module.exports = { createEmailProvider, createBrevoProvider, createSmtpProvider, normalizeRecipients };

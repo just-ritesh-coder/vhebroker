@@ -43,6 +43,7 @@ test('unrelated Load edits carry historical snapshots and retain dangling refere
 test('ProposalEmailLog API history is stored and retrieved without Party population', () => {
   assert.match(proposalLogModel, /party: \{ type: mongoose\.Schema\.Types\.ObjectId, ref: 'Party'/);
   assert.match(proposalLogModel, /recipientEmail: \{ type: String/);
+  assert.match(proposalLogModel, /recipientEmails:[\s\S]*default: \[\]/);
   const getLogs = partyController.slice(partyController.indexOf('async function getPartyEmailLogs'), partyController.indexOf('async function sendPartyProposal'));
   assert.match(getLogs, /ProposalEmailLog\.find\(query\)\.sort/);
   assert.doesNotMatch(getLogs, /populate\(|Party\.findById/);

@@ -63,7 +63,7 @@ test('both API clients require an explicit force option before sending force=tru
 test('Party email history saves an optional company name snapshot from the server Party record', () => {
   assert.match(partyModel, /partyNameSnapshot:\s*\{\s*type:\s*String,\s*trim:\s*true,\s*default:\s*undefined\s*\}/);
   assert.equal((partyController.match(/partyNameSnapshot: party\.companyName/g) || []).length, 2);
-  assert.match(partyController, /ProposalEmailLog\.create\(\{ party: party\._id, partyNameSnapshot: party\.companyName, recipientEmail: party\.email,[^}]*status: 'sent'/);
+  assert.match(partyController, /ProposalEmailLog\.create\(\{ party: party\._id, partyNameSnapshot: party\.companyName, recipientEmail: recipients\[0\] \|\| party\.email \|\| '', recipientEmails: recipients,[^}]*status: 'sent'/);
   assert.match(partyController, /ProposalEmailLog\.find\(query\)\.sort\(\{ timestamp: -1, _id: -1 \}\)\.limit\(limit\)\.lean\(\)/);
   assert.doesNotMatch(partyController, /ProposalEmailLog\.find\(query\)[^;]*populate/);
   assert.match(partyPage, /Proposal Email Activity/);

@@ -57,6 +57,21 @@ test('daily dry-run validates the selected static attachment and performs no pro
   assert.equal(requests, 0);
 });
 
+test('proposal sending passes every party email to the backend provider', async (t) => {
+  const previous = previousEnvironment(); restoreEnvironment(t, previous);
+  process.env.PROPOSAL_EMAIL_DRY_RUN = 'false'; process.env.EMAIL_PROVIDER = 'brevo';
+  let requestBody;
+  await sendProposalEmail({
+    emailFormat: 'daily',
+    party: { email: 'primary@example.com', emails: [' Primary@Example.com ', 'secondary@example.com'] },
+    providerOptions: {
+      env: { EMAIL_PROVIDER: 'brevo', BREVO_API_KEY: 'mock-key', BREVO_SENDER_EMAIL: 'sender@example.com' },
+      fetchImpl: async (_url, options) => { requestBody = JSON.parse(options.body); return { ok: true, status: 201, async json() { return { messageId: 'multi-recipient' }; } }; },
+    },
+  });
+  assert.deepEqual(requestBody.to, [{ email: 'primary@example.com' }, { email: 'secondary@example.com' }]);
+});
+
 test('manual formats use only their fixed allow-listed assets and preserve static PDFs across Party personalization', async (t) => {
   const previous = previousEnvironment(); restoreEnvironment(t, previous);
   process.env.PROPOSAL_EMAIL_DRY_RUN = 'false'; process.env.EMAIL_PROVIDER = 'brevo';

@@ -18,7 +18,7 @@ Backend service for the Veer Hanuman Express Transport Broker Management System 
    - **Runtime**: `Node`
    - **Build Command**: `npm install`
    - **Start Command**: `npm start`
-   - **Health Check Path**: `/api/v1/health`
+   - **Health Check Path**: `/api/v1/ready`
 5. Click **Create Web Service**.
 
 ### Production Environment Variables

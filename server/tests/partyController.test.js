@@ -7,7 +7,9 @@ const proposalEmailService = require('../services/proposalEmailService');
 
 test('proposal email format is optional for historical logs and validates current semantic identifiers', () => {
   const base = { party: '507f1f77bcf86cd799439011', recipientEmail: 'test@example.com', trigger: 'manual', status: 'sent' };
-  assert.equal(new ProposalEmailLog(base).validateSync(), undefined);
+  const historicalLog = new ProposalEmailLog(base);
+  assert.equal(historicalLog.validateSync(), undefined);
+  assert.deepEqual(historicalLog.recipientEmails, []);
   assert.equal(new ProposalEmailLog({ ...base, emailFormat: 'first_time' }).validateSync(), undefined);
   assert.equal(new ProposalEmailLog({ ...base, emailFormat: 'daily' }).validateSync(), undefined);
   assert.match(new ProposalEmailLog({ ...base, emailFormat: 'other' }).validateSync().message, /emailFormat/);
@@ -27,7 +29,7 @@ test('manual proposal send validates the semantic format and logs the format use
   const originalDryRun = process.env.PROPOSAL_EMAIL_DRY_RUN;
   t.after(() => { if (originalDryRun === undefined) delete process.env.PROPOSAL_EMAIL_DRY_RUN; else process.env.PROPOSAL_EMAIL_DRY_RUN = originalDryRun; });
   process.env.PROPOSAL_EMAIL_DRY_RUN = 'false';
-  const party = { _id: '507f1f77bcf86cd799439011', companyName: 'Test Co', contactPerson: 'Test Contact', email: 'test@example.com' };
+  const party = { _id: '507f1f77bcf86cd799439011', companyName: 'Test Co', contactPerson: 'Test Contact', email: 'primary@example.com', emails: ['primary@example.com', 'secondary@example.com', 'third@example.com', 'SECONDARY@example.com'] };
   const sent = []; const logs = [];
   t.mock.method(Party, 'findById', async () => party);
   t.mock.method(Party, 'findByIdAndUpdate', async () => party);
@@ -42,6 +44,9 @@ test('manual proposal send validates the semantic format and logs the format use
   assert.deepEqual(sent, ['first_time', 'daily', 'daily']);
   assert.deepEqual(logs.map((entry) => entry.emailFormat), ['first_time', 'daily', 'daily']);
   assert.ok(logs.every((entry) => entry.trigger === 'manual' && entry.status === 'sent'));
+  assert.equal(logs[0].recipientEmail, 'primary@example.com');
+  assert.deepEqual(logs[0].recipientEmails, ['primary@example.com', 'secondary@example.com', 'third@example.com']);
+  assert.ok(logs.every((entry) => entry.recipientEmails.length === 3));
 });
 
 test('manual send rejects unknown formats, arbitrary attachment input, and Employee first-time format', async (t) => {
@@ -66,7 +71,7 @@ test('manual send preserves dry-run protection and never calls the provider', as
   const originalDryRun = process.env.PROPOSAL_EMAIL_DRY_RUN;
   t.after(() => { if (originalDryRun === undefined) delete process.env.PROPOSAL_EMAIL_DRY_RUN; else process.env.PROPOSAL_EMAIL_DRY_RUN = originalDryRun; });
   process.env.PROPOSAL_EMAIL_DRY_RUN = 'true';
-  const party = { _id: '507f1f77bcf86cd799439011', companyName: 'Test Co', email: 'test@example.com' };
+  const party = { _id: '507f1f77bcf86cd799439011', companyName: 'Test Co', email: 'primary@example.com', emails: ['primary@example.com', 'secondary@example.com', 'third@example.com'] };
   t.mock.method(Party, 'findById', async () => party);
   t.mock.method(proposalEmailService, 'sendProposalEmail', () => assert.fail('dry-run must block send'));
   const res = response();
@@ -78,7 +83,7 @@ test('manual attachment failure is logged with its selected format and a path-fr
   const originalDryRun = process.env.PROPOSAL_EMAIL_DRY_RUN;
   t.after(() => { if (originalDryRun === undefined) delete process.env.PROPOSAL_EMAIL_DRY_RUN; else process.env.PROPOSAL_EMAIL_DRY_RUN = originalDryRun; });
   process.env.PROPOSAL_EMAIL_DRY_RUN = 'false';
-  const party = { _id: '507f1f77bcf86cd799439011', companyName: 'Test Co', email: 'test@example.com' };
+  const party = { _id: '507f1f77bcf86cd799439011', companyName: 'Test Co', email: 'primary@example.com', emails: ['primary@example.com', 'secondary@example.com', 'third@example.com'] };
   let log;
   t.mock.method(Party, 'findById', async () => party);
   t.mock.method(Party, 'findByIdAndUpdate', async () => party);
@@ -88,6 +93,7 @@ test('manual attachment failure is logged with its selected format and a path-fr
   await sendPartyProposal({ params: { id: party._id }, body: { emailFormat: 'first_time' }, identity: { accountType: 'admin' } }, res, (error) => { throw error; });
   assert.equal(res.result().status, 502);
   assert.equal(log.emailFormat, 'first_time');
+  assert.deepEqual(log.recipientEmails, ['primary@example.com', 'secondary@example.com', 'third@example.com']);
   assert.match(log.failureReason, /EMAIL_ATTACHMENT_UNAVAILABLE/);
   assert.doesNotMatch(log.failureReason, /local path unavailable|[A-Z]:\\/);
 });
@@ -197,21 +203,21 @@ test('duplicate checking includes the singular primary mobile even when it is ab
   assert.equal(res.result().body.data.classification, 'exact_mobile');
 });
 
-test('proposal sending continues to use the primary legacy email when secondary emails exist', async (t) => {
+test('proposal sending passes all party emails to the backend service', async (t) => {
   const originalDryRun = process.env.PROPOSAL_EMAIL_DRY_RUN;
   t.after(() => { if (originalDryRun === undefined) delete process.env.PROPOSAL_EMAIL_DRY_RUN; else process.env.PROPOSAL_EMAIL_DRY_RUN = originalDryRun; });
   const party = { _id: '507f1f77bcf86cd799439011', companyName: 'Acme', email: 'primary@example.com', emails: ['primary@example.com', 'secondary@example.com'] };
-  let recipient;
+  let recipients;
   let sends = 0;
   t.mock.method(Party, 'findById', async () => party);
   t.mock.method(Party, 'findByIdAndUpdate', async () => party);
-  t.mock.method(proposalEmailService, 'sendProposalEmail', async ({ party: inputParty }) => { sends += 1; recipient = inputParty.email; return { provider: 'mock', messageId: 'primary-email-test' }; });
+  t.mock.method(proposalEmailService, 'sendProposalEmail', async ({ party: inputParty }) => { sends += 1; recipients = inputParty.emails; return { provider: 'mock', messageId: 'multi-email-test' }; });
   t.mock.method(ProposalEmailLog, 'create', async (entry) => entry);
   process.env.PROPOSAL_EMAIL_DRY_RUN = 'false';
   const res = response();
   await sendPartyProposal({ params: { id: party._id }, body: { emailFormat: 'daily' }, identity: { accountType: 'employee' } }, res, (error) => { throw error; });
   assert.equal(res.result().status, 200);
-  assert.equal(recipient, 'primary@example.com');
+  assert.deepEqual(recipients, ['primary@example.com', 'secondary@example.com']);
   assert.equal(sends, 1);
 
   process.env.PROPOSAL_EMAIL_DRY_RUN = 'true';

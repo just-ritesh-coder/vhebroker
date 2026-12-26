@@ -7,7 +7,7 @@ services:
     plan: starter # Starter plan recommended to avoid free-tier cold start delays
     buildCommand: npm install
     startCommand: npm start
-    healthCheckPath: /api/v1/health
+    healthCheckPath: /api/v1/ready
     autoDeploy: false # Deploy explicitly on release
     envVars:
       - key: NODE_ENV

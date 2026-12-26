@@ -156,7 +156,7 @@ const generalApiLimiter = rateLimit({
       statusCode: 429,
     },
   },
-  skip: (req) => req.path === '/api/v1/health' || req.method === 'OPTIONS',
+  skip: (req) => ['/api/v1/live', '/api/v1/ready', '/api/v1/health'].includes(req.path) || req.method === 'OPTIONS',
 });
 
 // ── Request Logging ──

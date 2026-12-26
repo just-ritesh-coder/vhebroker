@@ -28,6 +28,16 @@ test('Brevo provider posts normalized transactional payload with base64 attachme
   assert.equal(body.attachment[0].content, Buffer.from('pdf-bytes').toString('base64'));
 });
 
+test('Brevo provider sends one message to every normalized recipient', async () => {
+  let requestBody;
+  const provider = createBrevoProvider({
+    env: { BREVO_API_KEY: 'server-only-key', BREVO_SENDER_EMAIL: 'sender@example.com' },
+    fetchImpl: async (_url, options) => { requestBody = JSON.parse(options.body); return { ok: true, status: 201, async json() { return { messageId: 'multi-id' }; } }; },
+  });
+  await provider.send({ to: [' Second@Example.com ', 'primary@example.com', 'second@example.com'], subject: 's', text: 'b', html: '<p>b</p>' });
+  assert.deepEqual(requestBody.to, [{ email: 'second@example.com' }, { email: 'primary@example.com' }]);
+});
+
 test('provider selection remains explicit and SMTP is still selectable', () => {
   assert.throws(() => createEmailProvider({ env: { EMAIL_PROVIDER: 'unknown' } }), /EMAIL_PROVIDER must be brevo or smtp/);
   assert.throws(() => createEmailProvider({ env: { EMAIL_PROVIDER: 'smtp' } }), /SMTP_HOST is not configured/);
@@ -50,10 +60,11 @@ test('SMTP provider remains structurally usable and receives decoded PDF bytes',
   let mail;
   t.mock.method(nodemailer, 'createTransport', () => ({ sendMail: async (value) => { mail = value; return { messageId: 'smtp-id' }; } }));
   const provider = createSmtpProvider({ env: { SMTP_HOST: 'smtp.example.com', SMTP_PORT: '587', SMTP_USER: 'user', SMTP_PASSWORD: 'password', SMTP_FROM: 'sender@example.com' } });
-  const result = await provider.send({ to: 'party@example.com', subject: 's', text: 'b', html: '<p>b</p>', attachments: [{ filename: 'proposal.pdf', content: Buffer.from('pdf').toString('base64') }] });
+  const result = await provider.send({ to: ['party@example.com', 'copy@example.com'], subject: 's', text: 'b', html: '<p>b</p>', attachments: [{ filename: 'proposal.pdf', content: Buffer.from('pdf').toString('base64') }] });
   assert.deepEqual(result, { success: true, provider: 'smtp', messageId: 'smtp-id' });
   assert.equal(mail.attachments[0].content.toString(), 'pdf');
   assert.equal(mail.html, '<p>b</p>');
+  assert.deepEqual(mail.to, ['party@example.com', 'copy@example.com']);
 });
 
 test('Brevo HTTP errors and timeout are sanitized', async () => {

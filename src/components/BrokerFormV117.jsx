@@ -113,7 +113,7 @@ function CapabilityEditor({ group, destination, capabilityId, errors, onChange, 
   const capabilities = Array.isArray(destination.capabilities) && destination.capabilities.length
     ? destination.capabilities : [createBrokerRoute(`${destination._destinationId}-empty-capability`)];
   return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+    <div data-testid="destination-capability-card" data-destination={destination.to || ''} className="h-full rounded-lg border border-slate-200 bg-slate-50 p-3 flex flex-col">
       <div className="mb-3 flex items-center justify-between gap-3">
         <div>
           <p className="text-sm font-semibold text-slate-800">Destination: {destination.to || 'Select a city'}</p>
@@ -233,9 +233,29 @@ export default function BrokerFormV117({ form, setField, errors, stateOptions, c
 
   return (
     <div className="mobile-pad mobile-form p-6 space-y-4">
+      <section aria-labelledby={`${idPrefix}-basic-details`} className="space-y-4">
+        <div className="border-b border-slate-100 pb-3">
+          <h2 id={`${idPrefix}-basic-details`} className="text-sm font-semibold text-slate-800">Basic Broker Details</h2>
+          <p className="text-xs text-slate-500 mt-1">Enter the broker's primary contact and business details.</p>
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <FormInput id="company_name" label="Company / Transporter Name" required value={form.company_name} onChange={(event) => setField('company_name', event.target.value)} error={errors.company_name || errors.companyName} placeholder="e.g. ABC Transport Co." className="sm:col-span-2" />
+          <FormInput id="contact_person" label="Contact Person" required value={form.contact_person} onChange={(event) => setField('contact_person', event.target.value)} error={errors.contact_person || errors.contactPerson} placeholder="Full name" />
+          <FormInput id="mobile" label="Mobile Number" required type="tel" maxLength={10} value={form.mobile} onChange={(event) => setField('mobile', event.target.value)} error={errors.mobile} placeholder="10-digit mobile number" />
+          <FormInput id="alt_mobile" label="Alternate Mobile" type="tel" maxLength={10} value={form.alt_mobile || ''} onChange={(event) => setField('alt_mobile', event.target.value)} error={errors.alt_mobile || errors.alternateMobile} placeholder="Optional 10-digit mobile" />
+          <FormInput id="gst_number" label="GSTIN" value={form.gst_number || ''} onChange={(event) => setField('gst_number', event.target.value)} error={errors.gst_number || errors.gstin} placeholder="e.g. 07AABCS1429B1ZB" />
+          <FormInput id="address" label="Office / Garage Address" value={form.address || ''} onChange={(event) => setField('address', event.target.value)} error={errors.address} placeholder="Street / Area / Transport Nagar" className="sm:col-span-2" />
+          <CityAutocomplete id="city" label="City" value={form.city || ''} onChange={(value) => setField('city', value)} error={errors.city} placeholder="e.g. Delhi" />
+          <FormSelect id="state" label="State" value={form.state || ''} onChange={(event) => setField('state', event.target.value)} options={stateOptions} placeholder="Select state" />
+          {canSetStatus && <FormSelect id="status" label="Status" value={form.status} onChange={(event) => setField('status', event.target.value)} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} className="sm:col-span-2" />}
+          <FormTextarea id="notes" label="Notes" value={form.notes || ''} onChange={(event) => setField('notes', event.target.value)} placeholder="Specialized routes, vehicle types, fleet size, etc." className="sm:col-span-2" rows={3} />
+        </div>
+      </section>
+
+      <section aria-labelledby={`${idPrefix}-route-corridors`} className="space-y-4 border-t border-slate-200 pt-5">
       <div className="border-b border-slate-100 pb-4">
         <div className="flex items-center justify-between mb-1.5">
-          <label className="text-sm font-semibold text-slate-800 flex items-center gap-1.5"><Route className="w-4 h-4 text-navy-600" />Service Route Corridors</label>
+          <h2 id={`${idPrefix}-route-corridors`} className="text-sm font-semibold text-slate-800 flex items-center gap-1.5"><Route className="w-4 h-4 text-navy-600" />Service Route Corridors</h2>
           <span className="text-[11px] text-slate-400">{routeCount} destination{routeCount === 1 ? '' : 's'}</span>
         </div>
         <p className="text-xs text-slate-500">Add each corridor with the vehicle type and capacity this broker can arrange.</p>
@@ -258,9 +278,11 @@ export default function BrokerFormV117({ form, setField, errors, stateOptions, c
                   <CityTagInput id={`${idPrefix}-${group._groupId}-cities`} state={draft.state} value={draft.input} cities={draft.cities} error={errors.routes} onChange={(value) => updateDraft(group._groupId, (current) => ({ ...current, input: value }))} onRemove={(destinationId) => removeDestination(group._groupId, destinationId)} onAdd={(city) => addCity(group._groupId, city)} />
                 </div>
               </div>
-              {group.destinations.filter((destination) => destination.to).map((destination) => (
-                <CapabilityEditor key={destination._destinationId} group={group} destination={destination} capabilityId={idPrefix} errors={errors} onChange={(destinationId, rowId, field, value) => changeCapability(group._groupId, destinationId, rowId, field, value)} onAdd={(destinationId) => addCapability(group._groupId, destinationId)} onRemove={(destinationId, rowId) => rowId ? removeCapability(group._groupId, destinationId, rowId) : removeDestination(group._groupId, destinationId)} />
-              ))}
+              <div data-testid="destination-capability-grid" className="grid min-w-0 grid-cols-1 items-stretch gap-3 lg:grid-cols-2">
+                {group.destinations.filter((destination) => destination.to).map((destination) => (
+                  <CapabilityEditor key={destination._destinationId} group={group} destination={destination} capabilityId={idPrefix} errors={errors} onChange={(destinationId, rowId, field, value) => changeCapability(group._groupId, destinationId, rowId, field, value)} onAdd={(destinationId) => addCapability(group._groupId, destinationId)} onRemove={(destinationId, rowId) => rowId ? removeCapability(group._groupId, destinationId, rowId) : removeDestination(group._groupId, destinationId)} />
+                ))}
+              </div>
             </section>
           );
         })}
@@ -268,19 +290,7 @@ export default function BrokerFormV117({ form, setField, errors, stateOptions, c
       {routeGroups.length === 0 && <p className="text-xs text-slate-400 italic">No service routes added yet.</p>}
       {errors.routes && <p role="alert" className="text-xs text-rose-600">{errors.routes}</p>}
       <SecondaryButton type="button" onClick={addOrigin}><Plus className="w-3.5 h-3.5" /> Add Another From City</SecondaryButton>
-
-      <div className="grid grid-cols-1 gap-4 border-t border-slate-100 pt-4 sm:grid-cols-2">
-        <FormInput id="company_name" label="Company / Transporter Name" required value={form.company_name} onChange={(event) => setField('company_name', event.target.value)} error={errors.company_name || errors.companyName} placeholder="e.g. ABC Transport Co." className="sm:col-span-2" />
-        <FormInput id="contact_person" label="Contact Person" required value={form.contact_person} onChange={(event) => setField('contact_person', event.target.value)} error={errors.contact_person || errors.contactPerson} placeholder="Full name" />
-        <FormInput id="mobile" label="Mobile Number" required type="tel" maxLength={10} value={form.mobile} onChange={(event) => setField('mobile', event.target.value)} error={errors.mobile} placeholder="10-digit mobile number" />
-        <FormInput id="alt_mobile" label="Alternate Mobile" type="tel" maxLength={10} value={form.alt_mobile || ''} onChange={(event) => setField('alt_mobile', event.target.value)} error={errors.alt_mobile || errors.alternateMobile} placeholder="Optional 10-digit mobile" />
-        <FormInput id="gst_number" label="GSTIN" value={form.gst_number || ''} onChange={(event) => setField('gst_number', event.target.value)} error={errors.gst_number || errors.gstin} placeholder="e.g. 07AABCS1429B1ZB" />
-        <FormInput id="address" label="Office / Garage Address" value={form.address || ''} onChange={(event) => setField('address', event.target.value)} error={errors.address} placeholder="Street / Area / Transport Nagar" className="sm:col-span-2" />
-        <CityAutocomplete id="city" label="City" value={form.city || ''} onChange={(value) => setField('city', value)} error={errors.city} placeholder="e.g. Delhi" />
-        <FormSelect id="state" label="State" value={form.state || ''} onChange={(event) => setField('state', event.target.value)} options={stateOptions} placeholder="Select state" />
-        {canSetStatus && <FormSelect id="status" label="Status" value={form.status} onChange={(event) => setField('status', event.target.value)} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} className="sm:col-span-2" />}
-        <FormTextarea id="notes" label="Notes" value={form.notes || ''} onChange={(event) => setField('notes', event.target.value)} placeholder="Specialized routes, vehicle types, fleet size, etc." className="sm:col-span-2" rows={3} />
-      </div>
+      </section>
     </div>
   );
 }

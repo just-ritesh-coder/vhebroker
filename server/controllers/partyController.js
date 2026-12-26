@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 const { Party, ProposalEmailLog, Load } = require('../models');
 const { nextSendAtForAutomation } = require('../utils/proposalSchedule');
 const proposalEmailService = require('../services/proposalEmailService');
-const { sanitizeEmailError, validEmail } = proposalEmailService;
+const { sanitizeEmailError, validEmail, partyEmailRecipients } = proposalEmailService;
 const partyDuplicateUtils = import('../../shared/partyDuplicate.mjs');
 
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -292,20 +292,21 @@ async function sendPartyProposal(req, res, next) {
     if (emailFormat === 'first_time' && req.identity?.accountType !== 'admin') return res.status(403).json({ success: false, error: { message: 'First-Time / Introduction email format is available to Admins only', statusCode: 403 } });
     const party = await Party.findById(req.params.id);
     if (!party) return res.status(404).json({ success: false, error: { message: 'Party not found', statusCode: 404 } });
-    if (!validEmail(party.email)) return res.status(400).json({ success: false, error: { message: 'A valid party email is required before sending', statusCode: 400 } });
+    const recipients = partyEmailRecipients(party);
+    if (!recipients.length || recipients.some((recipient) => !validEmail(recipient))) return res.status(400).json({ success: false, error: { message: 'A valid party email is required before sending', statusCode: 400 } });
     if (process.env.PROPOSAL_EMAIL_DRY_RUN !== 'false') {
       return res.status(503).json({ success: false, error: { message: 'Proposal email sending is in dry-run mode', statusCode: 503 } });
     }
     try {
       const info = await proposalEmailService.sendProposalEmail({ party, emailFormat });
       let log = null;
-      try { log = await ProposalEmailLog.create({ party: party._id, partyNameSnapshot: party.companyName, recipientEmail: party.email, trigger: 'manual', emailFormat, timestamp: new Date(), status: 'sent', provider: info?.provider || '', providerMessageId: String(info?.messageId || '').slice(0, 300) }); } catch (logError) { console.error('[Party Email] Sent email log write failed:', logError.message); }
+      try { log = await ProposalEmailLog.create({ party: party._id, partyNameSnapshot: party.companyName, recipientEmail: recipients[0] || party.email || '', recipientEmails: recipients, trigger: 'manual', emailFormat, timestamp: new Date(), status: 'sent', provider: info?.provider || '', providerMessageId: String(info?.messageId || '').slice(0, 300) }); } catch (logError) { console.error('[Party Email] Sent email log write failed:', logError.message); }
       await Party.findByIdAndUpdate(party._id, { $set: { 'proposalAutomation.lastSentAt': new Date(), 'proposalAutomation.lastResult': 'success', 'proposalAutomation.lastError': '' } });
       return res.json({ success: true, message: 'Proposal email sent successfully', data: { log } });
     } catch (error) {
       const failureReason = sanitizeEmailError(error);
       const failedProvider = ['brevo', 'smtp'].includes(String(process.env.EMAIL_PROVIDER || 'smtp').trim().toLowerCase()) ? String(process.env.EMAIL_PROVIDER || 'smtp').trim().toLowerCase() : '';
-      try { await ProposalEmailLog.create({ party: party._id, partyNameSnapshot: party.companyName, recipientEmail: party.email, trigger: 'manual', emailFormat, timestamp: new Date(), status: 'failed', provider: failedProvider, failureReason }); } catch (logError) { console.error('[Party Email] Failed email log write failed:', logError.message); }
+      try { await ProposalEmailLog.create({ party: party._id, partyNameSnapshot: party.companyName, recipientEmail: recipients[0] || party.email || '', recipientEmails: recipients, trigger: 'manual', emailFormat, timestamp: new Date(), status: 'failed', provider: failedProvider, failureReason }); } catch (logError) { console.error('[Party Email] Failed email log write failed:', logError.message); }
       await Party.findByIdAndUpdate(party._id, { $set: { 'proposalAutomation.lastResult': 'failure', 'proposalAutomation.lastError': failureReason } });
       return res.status(502).json({ success: false, error: { message: 'Proposal email could not be sent', statusCode: 502, details: { reason: failureReason } } });
     }

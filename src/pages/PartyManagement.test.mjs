@@ -116,6 +116,9 @@ test('manual Party email requires a visible format choice and blocks duplicate s
 
 test('email history displays format labels when present and keeps legacy rows readable', () => {
   assert.match(page, /log\.emailFormat \? ` · \$\{log\.emailFormat === 'first_time' \? 'First-Time \/ Introduction' : 'Daily'\}` : ''/);
+  assert.match(page, /Array\.isArray\(log\.recipientEmails\) && log\.recipientEmails\.length/);
+  assert.match(page, /log\.recipientEmail \? \[log\.recipientEmail\]/);
+  assert.match(page, /recipients\.join\(', '\)/);
 });
 
 test('Party navigation closes the mobile drawer, and the drawer does not offset main content', () => {

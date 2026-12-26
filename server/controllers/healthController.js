@@ -1,12 +1,28 @@
 const mongoose = require('mongoose');
-const { getDBStatus } = require('../config/db');
+const db = require('../config/db');
+const quoteDb = require('../config/quoteDb');
+
+const getLive = (req, res) => res.status(200).json({ success: true, data: { status: 'live' } });
+
+const getReady = (req, res) => {
+  const primary = db.getDBStatus();
+  const vheq = quoteDb.getQuoteDBStatus();
+  const ready = primary === 'connected' && vheq === 'connected';
+  return res.status(ready ? 200 : 503).json({
+    success: ready,
+    data: {
+      status: ready ? 'ready' : 'not_ready',
+      databases: { primary, vheq },
+    },
+  });
+};
 
 /**
  * Health check endpoint controller
  * GET /api/v1/health
  */
 const getHealth = (req, res) => {
-  const dbStatus = getDBStatus();
+  const dbStatus = db.getDBStatus();
 
   // In production, return only status and database connected/disconnected (no version, models or uptime details)
   if (process.env.NODE_ENV === 'production') {
@@ -42,5 +58,7 @@ const getHealth = (req, res) => {
 };
 
 module.exports = {
+  getLive,
+  getReady,
   getHealth,
 };

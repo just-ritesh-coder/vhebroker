@@ -109,14 +109,20 @@ async function addOrigin(ctx, from, state, cities) {
   for (const city of cities) { await ctx.change(`#${cityInput.id}`, city); await ctx.press(`#${cityInput.id}`, 'Enter'); }
 }
 
-test('mounted Add renders the corridor editor before broker details and saves independent destinations', async () => {
+test('mounted Add renders broker details before the corridor editor and saves independent destinations', async () => {
   const ctx = await setup();
   try {
     await ctx.click('Add New Broker'); await fillRequired(ctx, 'New'); await addOrigin(ctx, 'Mumbai', 'Maharashtra', ['Delhi', 'Jaipur']);
     const modalText = ctx.activeModal().textContent;
-    assert.ok(modalText.indexOf('Service Route Corridors') < modalText.indexOf('Company / Transporter Name'));
+    assert.ok(modalText.indexOf('Basic Broker Details') < modalText.indexOf('Service Route Corridors'));
+    assert.ok(modalText.indexOf('Company / Transporter Name') < modalText.indexOf('From City 1'));
     assert.match(modalText, /Destination: Delhi/); assert.match(modalText, /Destination: Jaipur/);
     assert.equal(ctx.container.querySelectorAll('button[aria-label^="Remove destination"]').length, 2);
+    const capabilityGrid = ctx.container.querySelector('[data-testid="destination-capability-grid"]');
+    assert.ok(capabilityGrid);
+    assert.match(capabilityGrid.className, /grid-cols-1/);
+    assert.match(capabilityGrid.className, /lg:grid-cols-2/);
+    assert.deepEqual([...ctx.container.querySelectorAll('[data-testid="destination-capability-card"]')].map((card) => card.dataset.destination), ['Delhi', 'Jaipur']);
     const vehicles = ctx.container.querySelectorAll('select[id$="-vehicle"]'); const capacities = ctx.container.querySelectorAll('input[id$="-capacity"]'); const units = ctx.container.querySelectorAll('select[id$="-unit"]');
     assert.equal(vehicles.length, 2); assert.equal(capacities[1].value, '');
     await ctx.change(`#${vehicles[0].id}`, 'Full Body'); await ctx.change(`#${capacities[0].id}`, '15'); await ctx.change(`#${units[0].id}`, 'MT');
@@ -162,6 +168,9 @@ test('mounted Edit preserves unequal destination capabilities and saves only the
   const ctx = await setup();
   try {
     await ctx.click('More actions'); await ctx.click('Edit Broker');
+    const modalText = ctx.activeModal().textContent;
+    assert.ok(modalText.indexOf('Basic Broker Details') < modalText.indexOf('Service Route Corridors'));
+    assert.ok(modalText.indexOf('Company / Transporter Name') < modalText.indexOf('From City 1'));
     const capacities = ctx.container.querySelectorAll('input[id$="-capacity"]'); const vehicles = ctx.container.querySelectorAll('select[id$="-vehicle"]');
     assert.equal(capacities.length, 3); assert.equal(capacities[0].value, '15-20'); assert.equal(capacities[1].value, '20'); assert.equal(vehicles[0].value, 'Container'); assert.equal(vehicles[1].value, 'Open Body');
     await ctx.change(`#${capacities[0].id}`, '18'); assert.equal(ctx.container.querySelectorAll('input[id$="-capacity"]')[1].value, '20');

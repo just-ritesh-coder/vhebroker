@@ -5,6 +5,10 @@ const ProposalEmailLogSchema = new mongoose.Schema(
     party: { type: mongoose.Schema.Types.ObjectId, ref: 'Party', required: true, index: true },
     partyNameSnapshot: { type: String, trim: true, default: undefined },
     recipientEmail: { type: String, required: true, trim: true, lowercase: true },
+    recipientEmails: {
+      type: [{ type: String, trim: true, lowercase: true }],
+      default: [],
+    },
     trigger: { type: String, enum: ['manual', 'scheduled'], required: true, index: true },
     emailFormat: { type: String, enum: ['first_time', 'daily'], default: undefined },
     scheduledOccurrence: { type: String, default: null, index: true },

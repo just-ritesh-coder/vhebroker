@@ -29,7 +29,7 @@ test('dry-run is safe and does not call email service', async (t) => {
 
 test('claims one due party, sends once, increments count and schedules next occurrence', async (t) => {
   const dueAt = new Date('2026-12-07T04:30:00.000Z');
-  const party = { _id: 'due', email: 'test-recipient@example.com', companyName: 'Test Co', proposalAutomation: { enabled: true, frequency: 'every2Days', sendTime: '10:00', nextSendAt: dueAt, emailsSent: 0, maxEmails: 2, lastAttemptOccurrenceKey: '' } };
+  const party = { _id: 'due', email: 'test-recipient@example.com', emails: ['test-recipient@example.com', 'copy@example.com', 'COPY@example.com', 'third@example.com'], companyName: 'Test Co', proposalAutomation: { enabled: true, frequency: 'every2Days', sendTime: '10:00', nextSendAt: dueAt, emailsSent: 0, maxEmails: 2, lastAttemptOccurrenceKey: '' } };
   const updates = [];
   const logs = [];
   const model = {
@@ -46,6 +46,7 @@ test('claims one due party, sends once, increments count and schedules next occu
   assert.equal(result.failed, 0);
   assert.equal(sendEmail.mock.calls.length, 1);
   assert.equal(sendEmail.mock.calls[0].arguments[0].emailFormat, 'daily');
+  assert.deepEqual(sendEmail.mock.calls[0].arguments[0].party.emails, party.emails);
   assert.equal(updates.length, 2);
   assert.equal(updates[0].update.$set['proposalAutomation.lastResult'], 'pending');
   assert.equal(updates[1].update.$inc['proposalAutomation.emailsSent'], 1);
@@ -53,13 +54,14 @@ test('claims one due party, sends once, increments count and schedules next occu
   assert.equal(logs.length, 1);
   assert.equal(logs[0].partyNameSnapshot, party.companyName);
   assert.equal(logs[0].recipientEmail, party.email);
+  assert.deepEqual(logs[0].recipientEmails, ['test-recipient@example.com', 'copy@example.com', 'third@example.com']);
   assert.equal(logs[0].status, 'sent');
   assert.equal(logs[0].emailFormat, 'daily');
 });
 
 test('records SMTP failure without incrementing emails', async (t) => {
   const dueAt = new Date('2026-12-07T04:30:00.000Z');
-  const party = { _id: 'failed', email: 'test-recipient@example.com', companyName: 'Test Co', proposalAutomation: { enabled: true, frequency: 'weekly', sendTime: '10:00', nextSendAt: dueAt, emailsSent: 0, maxEmails: 2, lastAttemptOccurrenceKey: '' } };
+  const party = { _id: 'failed', email: 'test-recipient@example.com', emails: ['test-recipient@example.com', 'copy@example.com', 'third@example.com'], companyName: 'Test Co', proposalAutomation: { enabled: true, frequency: 'weekly', sendTime: '10:00', nextSendAt: dueAt, emailsSent: 0, maxEmails: 2, lastAttemptOccurrenceKey: '' } };
   const updates = [];
   const logs = [];
   const model = { find() { return chain([party]); }, async findOneAndUpdate(query, update) { updates.push(update); return party; } };
@@ -74,6 +76,7 @@ test('records SMTP failure without incrementing emails', async (t) => {
   assert.equal(logs.length, 1);
   assert.equal(logs[0].partyNameSnapshot, party.companyName);
   assert.equal(logs[0].recipientEmail, party.email);
+  assert.deepEqual(logs[0].recipientEmails, ['test-recipient@example.com', 'copy@example.com', 'third@example.com']);
   assert.equal(logs[0].status, 'failed');
   assert.equal(logs[0].emailFormat, 'daily');
 });
