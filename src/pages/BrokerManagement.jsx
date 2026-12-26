@@ -13,6 +13,7 @@ import { PrimaryButton, SecondaryButton, DangerButton } from '../components/Butt
 import { SearchInput, FilterDropdown } from '../components/SearchFilter';
 import EmptyState from '../components/EmptyState';
 import Modal from '../components/Modal';
+import BrokerFormV117 from '../components/BrokerFormV117';
 import CityAutocomplete from '../components/CityAutocomplete';
 import { FormInput, FormSelect, FormTextarea } from '../components/FormFields';
 import { ToastContext } from '../layouts/AppLayout';
@@ -92,7 +93,6 @@ export default function BrokerManagement() {
   const resultsStart = useRef(null);
   const [submitting, setSubmitting] = useState(false);
   const brokerSaveInFlight = useRef(false);
-  const capabilityDraftRef = useRef(false);
   const permanentDeleteInFlight = useRef(false);
   const [apiError, setApiError] = useState(null);
   const [archivedConflictId, setArchivedConflictId] = useState(null);
@@ -380,9 +380,6 @@ export default function BrokerManagement() {
   async function handleAdd() {
     if (submitting || brokerSaveInFlight.current) return;
     const e = validate(form);
-    if (capabilityDraftRef.current && !e.vehicleCapabilities) {
-      e.vehicleCapabilities = 'You have an unfinished vehicle capability draft. Click Add Capability or Update Capability, or clear the fields before saving.';
-    }
     if (Object.keys(e).length) {
       setErrors(e);
       setApiError('Please correct the highlighted broker details before saving.');
@@ -419,9 +416,6 @@ export default function BrokerManagement() {
   async function handleEdit() {
     if (submitting || brokerSaveInFlight.current) return;
     const e = validate(form);
-    if (capabilityDraftRef.current && !e.vehicleCapabilities) {
-      e.vehicleCapabilities = 'You have an unfinished vehicle capability draft. Click Add Capability or Update Capability, or clear the fields before saving.';
-    }
     if (Object.keys(e).length) { setErrors(e); return; }
 
     brokerSaveInFlight.current = true;
@@ -926,7 +920,7 @@ export default function BrokerManagement() {
       </div>
 
       {/* â”€â”€ Add Modal â”€â”€ */}
-      <Modal isOpen={addModal} onClose={() => { if (!submitting) setAddModal(false); }} title="Add New Broker" size="lg">
+      <Modal isOpen={addModal} onClose={() => { if (!submitting) setAddModal(false); }} title="Add New Broker" size="wide">
         {apiError && (
           <div className="mx-6 mt-4 p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-start justify-between gap-3">
             <span>{apiError}</span>
@@ -945,7 +939,7 @@ export default function BrokerManagement() {
             )}
           </div>
         )}
-        <BrokerForm form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} canSetStatus={!isEmployee} capabilityDraftRef={capabilityDraftRef} />
+        <BrokerFormV117 form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} canSetStatus={!isEmployee} />
         <div className="broker-editor-actions modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <SecondaryButton disabled={submitting} onClick={() => setAddModal(false)}>Cancel</SecondaryButton>
           <PrimaryButton disabled={submitting} onClick={handleAdd}>
@@ -955,7 +949,7 @@ export default function BrokerManagement() {
       </Modal>
 
       {/* â”€â”€ Edit Modal â”€â”€ */}
-      <Modal isOpen={editModal} onClose={() => { if (!submitting) setEditModal(false); }} title="Edit Broker" size="lg">
+      <Modal isOpen={editModal} onClose={() => { if (!submitting) setEditModal(false); }} title="Edit Broker" size="wide">
         {apiError && (
           <div className="mx-6 mt-4 p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-start justify-between gap-3">
             <span>{apiError}</span>
@@ -974,7 +968,7 @@ export default function BrokerManagement() {
             )}
           </div>
         )}
-        <BrokerForm form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} canSetStatus={!isEmployee} capabilityDraftRef={capabilityDraftRef} />
+        <BrokerFormV117 form={form} setField={setField} errors={errors} stateOptions={STATE_OPTIONS} canSetStatus={!isEmployee} />
         <div className="broker-editor-actions modal-actions flex justify-end gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50 rounded-b-xl">
           <SecondaryButton disabled={submitting} onClick={() => setEditModal(false)}>Cancel</SecondaryButton>
           <PrimaryButton disabled={submitting} onClick={handleEdit}>

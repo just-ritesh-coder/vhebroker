@@ -15,6 +15,14 @@ export function normalizePartyMobile(value) {
   return digits;
 }
 
+function partyMobileValues(value, fallback) {
+  const values = [
+    ...(Array.isArray(value) ? value : (value == null ? [] : [value])),
+    ...(fallback == null ? [] : [fallback]),
+  ];
+  return [...new Set(values.map(normalizePartyMobile).filter(Boolean))];
+}
+
 export function normalizePartyName(value) {
   if (typeof value !== 'string') return '';
   return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
@@ -40,11 +48,14 @@ function sanitizeCandidate(party, matchTypes) {
 
 export function matchPartyDuplicates(draft = {}, parties = []) {
   const gstin = normalizeGstin(draft.gstin);
-  const mobile = normalizePartyMobile(draft.mobile);
+  const draftMobiles = partyMobileValues(draft.mobiles, draft.mobile);
   const name = normalizePartyName(draft.companyName);
   const usableParties = parties.filter((party) => candidateId(party));
   const gstinMatches = gstin ? usableParties.filter((party) => normalizeGstin(party.gstin) === gstin) : [];
-  const mobileMatches = mobile ? usableParties.filter((party) => normalizePartyMobile(party.mobile) === mobile) : [];
+  const mobileMatches = draftMobiles.length ? usableParties.filter((party) => {
+    const partyMobiles = partyMobileValues(party.mobiles, party.mobile);
+    return draftMobiles.some((mobile) => partyMobiles.includes(mobile));
+  }) : [];
   const nameMatches = name ? usableParties.filter((party) => normalizePartyName(party.companyName) === name) : [];
   const gstinIds = new Set(gstinMatches.map(candidateId));
   const mobileIds = new Set(mobileMatches.map(candidateId));

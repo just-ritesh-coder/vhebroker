@@ -7,12 +7,49 @@ const partyDuplicateUtils = import('../../shared/partyDuplicate.mjs');
 
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+function normalizeIndianMobile(value) {
+  if (typeof value !== 'string') return '';
+  const raw = value.trim();
+  if (!raw || !/^(?:(?:\+?91[\s-]?|0[\s-]?)?(?:[6-9]\d{4}|\([6-9]\d{4}\))[\s-]?\d{5})$/.test(raw)) return '';
+  const digits = raw.replace(/[()\s-]/g, '');
+  if (/^[6-9]\d{9}$/.test(digits)) return digits;
+  if (/^\+?91[6-9]\d{9}$/.test(digits)) return digits.replace(/^\+?91/, '');
+  if (/^0[6-9]\d{9}$/.test(digits)) return digits.slice(1);
+  return '';
+}
+
+function cleanContactList(value, normalize = (item) => String(item ?? '').trim()) {
+  const values = Array.isArray(value) ? value : [value];
+  const seen = new Set();
+  return values
+    .map((item) => normalize(item))
+    .filter((item) => item && !seen.has(item.toLowerCase()) && (seen.add(item.toLowerCase()), true));
+}
+
+function contactValues(body, plural, singular) {
+  if (body[plural] !== undefined) {
+    if (!Array.isArray(body[plural])) return { values: [], malformed: true };
+    if (body[plural].length === 0 && typeof body[singular] === 'string' && body[singular].trim()) return { values: body[singular], malformed: false };
+    return { values: body[plural], malformed: false };
+  }
+  if (body[singular] !== undefined && body[singular] !== null && typeof body[singular] !== 'string') {
+    return { values: [], malformed: true };
+  }
+  return { values: body[singular], malformed: false };
+}
+
 function partyPayload(body = {}) {
+  const emailInput = contactValues(body, 'emails', 'email');
+  const mobileInput = contactValues(body, 'mobiles', 'mobile');
+  const emails = cleanContactList(emailInput.values, (item) => String(item ?? '').trim().toLowerCase());
+  const mobiles = cleanContactList(mobileInput.values, normalizeIndianMobile);
   return {
     companyName: body.companyName,
     contactPerson: body.contactPerson,
-    email: body.email,
-    mobile: body.mobile,
+    email: emails[0] || '',
+    emails,
+    mobile: mobiles[0] || '',
+    mobiles,
     gstin: body.gstin,
     address: body.address,
     city: body.city,
@@ -25,10 +62,18 @@ function partyPayload(body = {}) {
 function validatePartyInput(body = {}) {
   const errors = {};
   const companyName = typeof body.companyName === 'string' ? body.companyName.trim() : '';
-  const email = typeof body.email === 'string' ? body.email.trim() : '';
+  const emailInput = contactValues(body, 'emails', 'email');
+  const mobileInput = contactValues(body, 'mobiles', 'mobile');
+  const emailValues = cleanContactList(emailInput.values, (item) => String(item ?? '').trim().toLowerCase());
+  const mobileRawValues = Array.isArray(mobileInput.values) ? mobileInput.values : [mobileInput.values];
+  const mobileValues = mobileRawValues.filter((item) => String(item ?? '').trim()).map((item) => normalizeIndianMobile(item));
   if (!companyName) errors.companyName = 'Company name is required';
-  if (!email) errors.email = 'Email is required';
-  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) errors.email = 'Please enter a valid email address';
+  if (emailInput.malformed) errors.emails = 'Email addresses must be supplied as an array';
+  else if (!emailValues.length) errors.email = 'Email is required';
+  else if (emailValues.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) errors.emails = 'Please enter valid email addresses';
+  if (mobileInput.malformed) errors.mobiles = 'Mobile numbers must be supplied as an array';
+  else if (mobileRawValues.some((item) => String(item ?? '').trim() && !normalizeIndianMobile(item))) errors.mobiles = 'Please enter valid Indian mobile numbers';
+  else if (new Set(mobileValues.filter(Boolean)).size !== mobileValues.filter(Boolean).length) errors.mobiles = 'Duplicate mobile numbers are not allowed';
   if (body.status !== undefined && !['active', 'inactive'].includes(String(body.status).toLowerCase())) {
     errors.status = 'Status must be active or inactive';
   }
@@ -65,7 +110,7 @@ async function getParties(req, res, next) {
     }
     if (typeof req.query.q === 'string' && req.query.q.trim()) {
       const regex = new RegExp(escapeRegex(req.query.q.trim()), 'i');
-      query.$or = [{ companyName: regex }, { contactPerson: regex }, { email: regex }, { mobile: regex }];
+      query.$or = [{ companyName: regex }, { contactPerson: regex }, { email: regex }, { emails: regex }, { mobile: regex }, { mobiles: regex }];
     }
     const automationFilter = String(req.query.automation || '').toLowerCase();
     if (automationFilter === 'active') query['proposalAutomation.enabled'] = true;
@@ -86,12 +131,18 @@ function validatePartyDuplicateInput(body = {}) {
   for (const field of ['companyName', 'mobile', 'gstin']) {
     if (body[field] !== undefined && body[field] !== null && typeof body[field] !== 'string') errors[field] = 'Must be text';
   }
+  if (body.mobiles !== undefined && !Array.isArray(body.mobiles)) errors.mobiles = 'Must be an array of text values';
+  if (Array.isArray(body.mobiles) && body.mobiles.some((value) => typeof value !== 'string')) errors.mobiles = 'Must contain only text values';
+  if (typeof body.mobile === 'string' && body.mobile.trim() && !normalizeIndianMobile(body.mobile)) errors.mobile = 'Must be a valid Indian mobile number';
+  if (Array.isArray(body.mobiles) && body.mobiles.some((value) => typeof value === 'string' && value.trim() && !normalizeIndianMobile(value))) errors.mobiles = 'Must contain valid Indian mobile numbers';
   const input = {
     companyName: typeof body.companyName === 'string' ? body.companyName.trim() : '',
     mobile: typeof body.mobile === 'string' ? body.mobile.trim() : '',
+    mobiles: Array.isArray(body.mobiles) ? body.mobiles : [],
     gstin: typeof body.gstin === 'string' ? body.gstin.trim() : '',
   };
-  if (!input.gstin && !input.mobile && !input.companyName) {
+  const hasMobile = Boolean(input.mobile) || input.mobiles.some((value) => normalizeIndianMobile(value));
+  if (!input.gstin && !hasMobile && !input.companyName) {
     errors.identity = 'Enter a company name, mobile number or GSTIN to check';
   }
   return { errors, input };
@@ -100,7 +151,7 @@ function validatePartyDuplicateInput(body = {}) {
 async function findPartyDuplicates(input, duplicateUtils = null) {
   // No normalized identity columns/indexes exist yet. Compare a narrow projection in memory;
   // this keeps legacy records compatible and avoids any mass data rewrite or unsafe regex.
-  const parties = await Party.find({}).select('_id companyName contactPerson mobile gstin city').lean();
+  const parties = await Party.find({}).select('_id companyName contactPerson mobile mobiles gstin city').lean();
   const { matchPartyDuplicates } = duplicateUtils || await partyDuplicateUtils;
   return matchPartyDuplicates(input, parties);
 }
@@ -110,7 +161,8 @@ async function checkPartyDuplicates(req, res, next) {
     const { errors, input } = validatePartyDuplicateInput(req.body);
     if (Object.keys(errors).length) return res.status(400).json({ success: false, error: { message: 'Validation failed', statusCode: 400, details: errors } });
     const duplicateUtils = await partyDuplicateUtils;
-    if (!duplicateUtils.normalizeGstin(input.gstin) && !duplicateUtils.normalizePartyMobile(input.mobile) && !duplicateUtils.normalizePartyName(input.companyName)) {
+    const hasMobile = Boolean(input.mobile) || input.mobiles.some((value) => duplicateUtils.normalizePartyMobile(value));
+    if (!duplicateUtils.normalizeGstin(input.gstin) && !hasMobile && !duplicateUtils.normalizePartyName(input.companyName)) {
       return res.status(400).json({ success: false, error: { message: 'Validation failed', statusCode: 400, details: { identity: 'Enter a company name, mobile number or GSTIN to check' } } });
     }
     const data = await findPartyDuplicates(input, duplicateUtils);

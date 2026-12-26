@@ -14,7 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import { formatAutomationDate } from '../utils/partyAutomationDate.mjs';
 
 const EMPTY_PARTY = {
-  companyName: '', contactPerson: '', email: '', mobile: '', gstin: '', address: '', city: '', state: '', notes: '', status: 'active',
+  companyName: '', contactPerson: '', email: '', emails: [], mobile: '', mobiles: [], gstin: '', address: '', city: '', state: '', notes: '', status: 'active',
   proposalAutomation: { enabled: false, frequency: 'weekly', sendTime: '10:00', timezone: 'Asia/Kolkata', maxEmails: 1, emailsSent: 0, lastSentAt: null, nextSendAt: null, pausedAt: null },
 };
 
@@ -33,16 +33,71 @@ function formatDate(value) {
   return value ? new Date(value).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
 }
 
+function normalizeEmail(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function normalizeMobile(value) {
+  const raw = String(value || '').trim();
+  if (!raw || !/^(?:(?:\+?91[\s-]?|0[\s-]?)?(?:[6-9]\d{4}|\([6-9]\d{4}\))[\s-]?\d{5})$/.test(raw)) return raw;
+  const digits = raw.replace(/[()\s-]/g, '');
+  if (/^[6-9]\d{9}$/.test(digits)) return digits;
+  if (/^\+?91[6-9]\d{9}$/.test(digits)) return digits.replace(/^\+?91/, '');
+  if (/^0[6-9]\d{9}$/.test(digits)) return digits.slice(1);
+  return raw;
+}
+
+function isIndianMobile(value) {
+  return /^[6-9]\d{9}$/.test(normalizeMobile(value));
+}
+
+function contactList(value, fallback = '', normalizer = (item) => String(item || '').trim()) {
+  const values = Array.isArray(value) && value.length ? value : [value || fallback];
+  const seen = new Set();
+  return values.map(normalizer).filter((item) => item && !seen.has(item.toLowerCase()) && (seen.add(item.toLowerCase()), true));
+}
+
+function ContactListInput({ id, label, type, values, onChange, error, placeholder, normalizer }) {
+  const [draft, setDraft] = useState('');
+  const addDraft = () => {
+    const additions = draft.split(',').map((item) => normalizer(item)).filter(Boolean);
+    const nextValues = [...values];
+    additions.forEach((next) => {
+      if (!nextValues.some((value) => value.toLowerCase() === next.toLowerCase())) nextValues.push(next);
+    });
+    if (nextValues.length !== values.length) onChange(nextValues);
+    setDraft('');
+  };
+  return (
+    <div>
+      <label htmlFor={id} className="form-label block text-xs font-semibold text-slate-700 mb-1">{label}<span className="text-red-500 ml-0.5">*</span></label>
+      <div className={`min-h-11 rounded-lg border bg-white px-2 py-1.5 flex flex-wrap items-center gap-1.5 ${error ? 'border-red-400' : 'border-slate-200'}`}>
+        {values.map((value) => (
+          <span key={value} className="inline-flex items-center gap-1 rounded-md bg-navy-50 border border-navy-200 px-2 py-1 text-xs font-medium text-navy-900 break-all">
+            {value}
+            <button type="button" className="text-slate-500 hover:text-red-600" onClick={() => onChange(values.filter((item) => item !== value))} aria-label={`Remove ${value}`}><span aria-hidden="true">x</span></button>
+          </span>
+        ))}
+        <input id={id} type={type} value={draft} placeholder={values.length ? placeholder : `Enter ${label.toLowerCase()}`} onChange={(event) => setDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); addDraft(); } }} onBlur={addDraft} className="min-w-[150px] flex-1 border-0 bg-transparent px-1 py-1 text-xs outline-none" autoComplete="off" />
+      </div>
+      <p className="mt-1 text-[11px] text-slate-500">Type and press Enter or comma to add another.</p>
+      {error && <p role="alert" className="mt-1 text-xs text-red-500">{error}</p>}
+    </div>
+  );
+}
+
 function PartyForm({ value, onChange, errors, canConfigure = true }) {
   const set = (key, next) => onChange({ ...value, [key]: next });
   const automation = automationDefaults(value.proposalAutomation);
+  const emails = contactList(value.emails, value.email, normalizeEmail);
+  const mobiles = contactList(value.mobiles, value.mobile, normalizeMobile);
   const setAutomation = (key, next) => set('proposalAutomation', { ...automation, [key]: next });
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-6">
       <FormInput id="party-company" label="Company Name" required value={value.companyName} onChange={(e) => set('companyName', e.target.value)} error={errors.companyName} />
       <FormInput id="party-contact" label="Contact Person" value={value.contactPerson} onChange={(e) => set('contactPerson', e.target.value)} />
-      <FormInput id="party-email" label="Email" required type="email" value={value.email} onChange={(e) => set('email', e.target.value)} error={errors.email} />
-      <FormInput id="party-mobile" label="Mobile Number" type="tel" inputMode="tel" value={value.mobile} onChange={(e) => set('mobile', e.target.value)} />
+      <ContactListInput id="party-email" label="Email Addresses" type="email" values={emails} normalizer={normalizeEmail} onChange={(next) => onChange({ ...value, emails: next, email: next[0] || '' })} error={errors.email || errors.emails} placeholder="Add another email" />
+      <ContactListInput id="party-mobile" label="Mobile Numbers" type="tel" values={mobiles} normalizer={normalizeMobile} onChange={(next) => onChange({ ...value, mobiles: next, mobile: next[0] || '' })} error={errors.mobile || errors.mobiles} placeholder="Add another mobile" />
       <FormInput id="party-gstin" label="GSTIN" value={value.gstin} onChange={(e) => set('gstin', e.target.value.toUpperCase())} />
       <FormSelect id="party-status" label="Status" value={value.status} onChange={(e) => set('status', e.target.value)} options={[{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }]} />
       <FormInput id="party-address" label="Address" value={value.address} onChange={(e) => set('address', e.target.value)} className="sm:col-span-2" />
@@ -165,8 +220,14 @@ export default function PartyManagement() {
     return () => clearTimeout(timer);
   }, [page, search, status, automationFilter, refreshVersion]);
 
-  function openAdd() { setEditing('new'); setForm(EMPTY_PARTY); setFormErrors({}); }
-  function openEdit(party) { setEditing(party); setForm({ ...EMPTY_PARTY, ...party, proposalAutomation: automationDefaults(party.proposalAutomation) }); setFormErrors({}); }
+  function openAdd() { setEditing('new'); setForm({ ...EMPTY_PARTY, emails: [], mobiles: [] }); setFormErrors({}); }
+  function openEdit(party) {
+    const emails = contactList(party.emails, party.email, normalizeEmail);
+    const mobiles = contactList(party.mobiles, party.mobile, normalizeMobile);
+    setEditing(party);
+    setForm({ ...EMPTY_PARTY, ...party, email: emails[0] || '', emails, mobile: mobiles[0] || '', mobiles, proposalAutomation: automationDefaults(party.proposalAutomation) });
+    setFormErrors({});
+  }
   async function openView(party) {
     setViewing(party); setLogs([]); setLogsLoading(true);
     try {
@@ -181,8 +242,11 @@ export default function PartyManagement() {
   function validate() {
     const next = {};
     if (!form.companyName.trim()) next.companyName = 'Required';
-    if (!form.email.trim()) next.email = 'Required';
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) next.email = 'Enter a valid email';
+    const emails = contactList(form.emails, form.email, normalizeEmail);
+    const mobiles = contactList(form.mobiles, form.mobile, normalizeMobile);
+    if (!emails.length) next.email = 'Add at least one email address';
+    else if (emails.some((email) => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) next.emails = 'Enter valid email addresses';
+    if (mobiles.some((mobile) => !isIndianMobile(mobile))) next.mobiles = 'Enter valid Indian mobile numbers';
     const automation = automationDefaults(form.proposalAutomation);
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(automation.sendTime)) next.sendTime = 'Use HH:mm format';
     if (!Number.isInteger(Number(automation.maxEmails)) || Number(automation.maxEmails) < 1) next.maxEmails = 'Enter a positive whole number';
@@ -193,9 +257,12 @@ export default function PartyManagement() {
     if (!validate()) return;
     setSaving(true);
     try {
-      const saved = editing === 'new' ? await partyService.create(form) : await partyService.update(editing._id || editing.id, form);
+      const emails = contactList(form.emails, form.email, normalizeEmail);
+      const mobiles = contactList(form.mobiles, form.mobile, normalizeMobile);
+      const payload = { ...form, email: emails[0] || '', emails, mobile: mobiles[0] || '', mobiles };
+      const saved = editing === 'new' ? await partyService.create(payload) : await partyService.update(editing._id || editing.id, payload);
       const savedId = saved?._id || saved?.id || editing?._id || editing?.id;
-      if (savedId && !isEmployee) await partyService.updateAutomation(savedId, 'configure', { ...automationDefaults(form.proposalAutomation), timezone: 'Asia/Kolkata' });
+      if (savedId && !isEmployee) await partyService.updateAutomation(savedId, 'configure', { ...automationDefaults(payload.proposalAutomation), timezone: 'Asia/Kolkata' });
       setEditing(null); setPage(1); showToast(editing === 'new' ? 'Party added successfully' : 'Party updated successfully', 'success');
       const data = await partyService.list({ page: 1, limit: 12, q: search.trim() || undefined, status: status || undefined, automation: automationFilter || undefined });
       setParties(data.parties || []); setTotal(data.total || 0); setPages(data.pages || 1);

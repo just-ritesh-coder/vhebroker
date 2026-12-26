@@ -50,6 +50,27 @@ test('Party search and both existing filters retain their API query semantics', 
   assert.match(page, /setSearch\(e\.target\.value\); setPage\(1\)/);
 });
 
+test('Party contact chips support arrays, comma/Enter creation, removal and legacy fallback', () => {
+  assert.match(page, /emails: \[\]/);
+  assert.match(page, /mobiles: \[\]/);
+  assert.match(page, /function ContactListInput/);
+  assert.match(page, /draft\.split\(','\)/);
+  assert.match(page, /event\.key === 'Enter' \|\| event\.key === ','/);
+  assert.match(page, /onChange\(values\.filter\(\(item\) => item !== value\)\)/);
+  assert.match(page, /contactList\(party\.emails, party\.email, normalizeEmail\)/);
+  assert.match(page, /contactList\(party\.mobiles, party\.mobile, normalizeMobile\)/);
+});
+
+test('Party contact form validates Indian mobiles and mirrors primary contacts in the save payload', () => {
+  assert.match(page, /function isIndianMobile/);
+  assert.match(page, /Enter valid Indian mobile numbers/);
+  assert.match(page, /raw\.replace\(\/\[\(\)\\s-\]\/g/);
+  assert.match(page, /Array\.isArray\(value\) && value\.length \? value : \[value \|\| fallback\]/);
+  assert.match(page, /email: emails\[0\] \|\| ''/);
+  assert.match(page, /emails, mobile: mobiles\[0\] \|\| ''/);
+  assert.match(page, /mobiles \}/);
+});
+
 test('Party pagination stays available and stacks on narrow screens', () => {
   assert.match(page, /pages > 1/);
   assert.match(page, /Page \{page\} of \{pages\}/);

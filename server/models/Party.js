@@ -30,7 +30,20 @@ const PartySchema = new mongoose.Schema(
       lowercase: true,
       match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Please enter a valid email address'],
     },
+    emails: {
+      type: [{
+        type: String,
+        trim: true,
+        lowercase: true,
+        match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Please enter a valid email address'],
+      }],
+      default: [],
+    },
     mobile: { type: String, trim: true, default: '' },
+    mobiles: {
+      type: [String],
+      default: [],
+    },
     gstin: { type: String, trim: true, uppercase: true, default: '' },
     address: { type: String, trim: true, default: '' },
     city: { type: String, trim: true, default: '' },

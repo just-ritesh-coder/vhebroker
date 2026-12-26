@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Party, ProposalEmailLog } = require('../models');
-const { getParties, createParty, updatePartyStatus, updateProposalAutomation, getPartyEmailLogs, getPartyStats, checkPartyDuplicates, sendPartyProposal } = require('../controllers/partyController');
+const { getParties, createParty, updatePartyStatus, updateProposalAutomation, getPartyEmailLogs, getPartyStats, checkPartyDuplicates, sendPartyProposal, partyPayload, validatePartyInput } = require('../controllers/partyController');
 const partyRoutes = require('../routes/partyRoutes');
 const proposalEmailService = require('../services/proposalEmailService');
 
@@ -113,7 +113,112 @@ test('lists parties with search, status and pagination', async (t) => {
   assert.equal(result.body.data.pages, 2);
   assert.equal(result.body.data.total, 13);
   assert.equal(receivedQuery.status, 'active');
-  assert.equal(receivedQuery.$or.length, 4);
+  assert.equal(receivedQuery.$or.length, 6);
+});
+
+test('normalizes and persists multiple emails and mobiles while mirroring primary fields', () => {
+  const payload = partyPayload({
+    companyName: 'Acme',
+    emails: ['  PRIMARY@Example.COM ', 'secondary@example.com', 'PRIMARY@example.com'],
+    mobiles: ['+91 98765 43210', '09876543210', '9123456789'],
+  });
+  assert.deepEqual(payload.emails, ['primary@example.com', 'secondary@example.com']);
+  assert.deepEqual(payload.mobiles, ['9876543210', '9123456789']);
+  assert.equal(payload.email, 'primary@example.com');
+  assert.equal(payload.mobile, '9876543210');
+});
+
+test('accepts supported Indian mobile formats and rejects alphabetic or unrelated symbols', () => {
+  const payload = partyPayload({
+    companyName: 'Formats',
+    email: 'formats@example.com',
+    mobiles: ['9876543210', '09876543210', '+91 98765 43210'],
+  });
+  assert.deepEqual(payload.mobiles, ['9876543210']);
+  assert.deepEqual(validatePartyInput({ companyName: 'Formats', email: 'formats@example.com', mobiles: ['abc9876543210'] }).mobiles, 'Please enter valid Indian mobile numbers');
+  assert.deepEqual(validatePartyInput({ companyName: 'Formats', email: 'formats@example.com', mobiles: ['9876543210*'] }).mobiles, 'Please enter valid Indian mobile numbers');
+  assert.deepEqual(validatePartyInput({ companyName: 'Formats', email: 'formats@example.com', mobiles: ['-9876543210'] }).mobiles, 'Please enter valid Indian mobile numbers');
+});
+
+test('empty contact arrays fall back to legacy singular contact values', () => {
+  const payload = partyPayload({ companyName: 'Legacy', email: 'legacy@example.com', emails: [], mobile: '+91 98765 43210', mobiles: [] });
+  assert.deepEqual(payload.emails, ['legacy@example.com']);
+  assert.deepEqual(payload.mobiles, ['9876543210']);
+  assert.equal(payload.email, 'legacy@example.com');
+  assert.equal(payload.mobile, '9876543210');
+});
+
+test('validates Indian mobiles, malformed arrays and duplicate normalized mobiles', () => {
+  assert.deepEqual(validatePartyInput({ companyName: 'Acme', emails: ['one@example.com'], mobiles: ['98765 43210', '09876543210'] }), {
+    mobiles: 'Duplicate mobile numbers are not allowed',
+  });
+  assert.equal(validatePartyInput({ companyName: 'Acme', emails: ['one@example.com'], mobiles: ['5123456789'] }).mobiles, 'Please enter valid Indian mobile numbers');
+  assert.equal(validatePartyInput({ companyName: 'Acme', emails: ['one@example.com'], mobiles: '9876543210' }).mobiles, 'Mobile numbers must be supplied as an array');
+  assert.equal(validatePartyInput({ companyName: 'Acme', emails: [], mobiles: [] }).email, 'Email is required');
+});
+
+test('legacy singular email and mobile payloads remain compatible', () => {
+  const payload = partyPayload({ companyName: 'Legacy', email: ' Legacy@Example.com ', mobile: '+91 98765 43210' });
+  assert.deepEqual(payload.emails, ['legacy@example.com']);
+  assert.deepEqual(payload.mobiles, ['9876543210']);
+  assert.equal(payload.email, 'legacy@example.com');
+  assert.equal(payload.mobile, '9876543210');
+  assert.deepEqual(validatePartyInput({ companyName: 'Legacy', email: 'legacy@example.com', mobile: '9876543210' }), {});
+});
+
+test('search matches secondary email and mobile values', async (t) => {
+  const queries = [];
+  t.mock.method(Party, 'find', (query) => {
+    queries.push(query);
+    return { sort() { return this; }, skip() { return this; }, limit() { return this; }, async lean() { return []; } };
+  });
+  t.mock.method(Party, 'countDocuments', async () => 0);
+  const res = response();
+  await getParties({ query: { q: 'secondary@example.com' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.deepEqual(queries[0].$or.map((item) => Object.keys(item)[0]), ['companyName', 'contactPerson', 'email', 'emails', 'mobile', 'mobiles']);
+});
+
+test('duplicate checking matches a secondary mobile and includes the array in its projection', async (t) => {
+  let projection;
+  t.mock.method(Party, 'find', () => ({ select(value) { projection = value; return this; }, async lean() { return [{ _id: 'party-2', companyName: 'Acme', mobile: '9000000000', mobiles: ['9876543210'], gstin: '', city: 'Pune' }]; } }));
+  const res = response();
+  await checkPartyDuplicates({ body: { mobiles: ['+91 98765 43210'] } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(projection, '_id companyName contactPerson mobile mobiles gstin city');
+  assert.equal(res.result().body.data.classification, 'exact_mobile');
+});
+
+test('duplicate checking includes the singular primary mobile even when it is absent from mobiles[]', async (t) => {
+  t.mock.method(Party, 'find', () => ({ select() { return this; }, async lean() { return [{ _id: 'party-3', companyName: 'Acme', mobile: '9876543210', mobiles: ['9123456789'], gstin: '', city: 'Pune' }]; } }));
+  const res = response();
+  await checkPartyDuplicates({ body: { mobiles: ['98765-43210'] } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(res.result().body.data.classification, 'exact_mobile');
+});
+
+test('proposal sending continues to use the primary legacy email when secondary emails exist', async (t) => {
+  const originalDryRun = process.env.PROPOSAL_EMAIL_DRY_RUN;
+  t.after(() => { if (originalDryRun === undefined) delete process.env.PROPOSAL_EMAIL_DRY_RUN; else process.env.PROPOSAL_EMAIL_DRY_RUN = originalDryRun; });
+  const party = { _id: '507f1f77bcf86cd799439011', companyName: 'Acme', email: 'primary@example.com', emails: ['primary@example.com', 'secondary@example.com'] };
+  let recipient;
+  let sends = 0;
+  t.mock.method(Party, 'findById', async () => party);
+  t.mock.method(Party, 'findByIdAndUpdate', async () => party);
+  t.mock.method(proposalEmailService, 'sendProposalEmail', async ({ party: inputParty }) => { sends += 1; recipient = inputParty.email; return { provider: 'mock', messageId: 'primary-email-test' }; });
+  t.mock.method(ProposalEmailLog, 'create', async (entry) => entry);
+  process.env.PROPOSAL_EMAIL_DRY_RUN = 'false';
+  const res = response();
+  await sendPartyProposal({ params: { id: party._id }, body: { emailFormat: 'daily' }, identity: { accountType: 'employee' } }, res, (error) => { throw error; });
+  assert.equal(res.result().status, 200);
+  assert.equal(recipient, 'primary@example.com');
+  assert.equal(sends, 1);
+
+  process.env.PROPOSAL_EMAIL_DRY_RUN = 'true';
+  const dryRun = response();
+  await sendPartyProposal({ params: { id: party._id }, body: { emailFormat: 'daily' }, identity: { accountType: 'employee' } }, dryRun, (error) => { throw error; });
+  assert.equal(dryRun.result().status, 503);
+  assert.equal(sends, 1, 'dry-run must not call the email provider');
 });
 
 test('authenticated duplicate check returns only the intended Party candidate fields and performs no writes', async (t) => {
@@ -130,7 +235,7 @@ test('authenticated duplicate check returns only the intended Party candidate fi
   await checkPartyDuplicates(req, res, (error) => { throw error; });
   const result = res.result();
   assert.equal(result.status, 200);
-  assert.equal(projection, '_id companyName contactPerson mobile gstin city');
+  assert.equal(projection, '_id companyName contactPerson mobile mobiles gstin city');
   assert.equal(result.body.data.classification, 'exact_gstin');
   assert.equal(result.body.data.autoSelectable, true);
   assert.deepEqual(result.body.data.candidates[0], {
@@ -172,7 +277,7 @@ test('validates required company and email before create', async (t) => {
   assert.equal(res.result().status, 400);
   assert.deepEqual(res.result().body.error.details, {
     companyName: 'Company name is required',
-    email: 'Please enter a valid email address',
+    emails: 'Please enter valid email addresses',
   });
 });
 
